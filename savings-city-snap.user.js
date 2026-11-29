@@ -1,0 +1,391 @@
+// ==UserScript==
+// @name         Savings City – the snap
+// @namespace    savings-city-tweaks
+// @version      1.0
+// @description  🫰 in the disasters menu: a snap of the fingers and a flash – over the next 30 seconds half of the people slowly crumble into brown dust that drifts on a soft wind, sinks to the ground and disappears. Only in your browser – reload to rebuild.
+// @match        https://your-savings-city-host.example/*
+// @run-at       document-start
+// @grant        none
+// ==/UserScript==
+
+/*
+ * Needs savings-city-core (scene, classes, frame loop, sound). Uses residents (skin(p, 'dust'): the
+ * people who crumble, with their colours; alarm, screamAt) and cops (skin(i, 'dust'): officers)
+ * when they're there. No buildings needed.
+ *
+ * How it works
+ * ------------
+ * - One snap at a time: a snap of the fingers, a warm white flash (FLASH s), then for DURATION s
+ *   people turn to dust. When it starts, half (SHARE) of everyone outside (residents not inside,
+ *   down or gone; officers in exit / fight) is counted and that many turns are spread over
+ *   [FIRST, DURATION − CRUMBLE] (a little random). At each turn someone still outside is picked
+ *   at random and taken out of the city (skin(…, 'dust'), so they count in the bodycount); a figure
+ *   of small cubes in their own colours (trousers, shirt, skin, hair; hollow, VOXEL tiles each)
+ *   stands where they were, facing the way they faced.
+ * - Crumbling (CRUMBLE s): the figure first goes ashen (its colours fade towards ASH), then the
+ *   cubes come loose from the head down (a bit random, the side facing the wind a little earlier),
+ *   so the legs go last and nothing floats. A loose cube turns dust brown, tumbles, gets smaller,
+ *   gets a small puff up and then sinks slowly (FALL tiles/s) while the wind carries it.
+ * - The wind: one direction per snap (random), soft (WIND tiles/s) with slow gusts that are the
+ *   same for every piece, so all the dust drifts the same way. A piece never ends up more than
+ *   MAX_DRIFT (3 m) from where its person stood: the wind eases off as it gets near that and the
+ *   distance is clamped. On the ground a piece stops and shrinks away in GROUND_LIFE s.
+ * - People nearby see it happen and run (alarm, PANIC_RADIUS), now and then a scream.
+ * - All cubes are one InstancedMesh (CAP pieces, a ring: the oldest are reused); colours are
+ *   written into its instanceColor array directly.
+ * - Sound: the snap (a sharp click with a low, rolling thump), a soft sandy hiss for each person
+ *   who crumbles (at most a few at a time).
+ * Test hooks: window.scSnap = { start(opts), state, wind }.
+ */
+(function () {
+  'use strict';
+
+  // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall; seconds) ----
+  const DURATION = 30;               // people crumble during this many seconds after the snap
+  const FIRST = 1.2;                 // the first one starts this long after the flash
+  const CRUMBLE = 5;                 // seconds from the first ashen look to the last cube coming loose
+  const ASHEN = 1.2;                 // …of which this many seconds turning ashen before cubes come loose
+  const SHARE = 0.5;                 // share of the people outside that turns to dust
+  const VOXEL = 0.0085;              // cube size (≈ 17 cm)
+  const WIND = 0.022;                // wind speed, tiles/s (≈ 0.45 m/s: a soft breeze)
+  const GUST = 0.35;                 // ± share of the wind speed in slow gusts
+  const MAX_DRIFT = 0.15;            // a piece ends up at most this far from where its person stood (3 m)
+  const FALL = [0.018, 0.032];       // how fast the pieces sink, tiles/s
+  const GROUND_LIFE = [1.2, 2.6];    // seconds a piece lies on the ground before it's gone
+  const FLASH = 1.1;                 // seconds the flash takes to fade
+  const PANIC_RADIUS = 0.7;          // people this close to someone who crumbles run…
+  const PANIC_SECONDS = 6;           // …for this long
+  const ASH = '#8a7d70';             // the ashen colour a figure fades towards
+  const DUST = ['#6b4a2b', '#7a5532', '#5c3d22', '#8a6440', '#735033'];
+  const MAX_HISS = 4;                // at most this many hisses at once
+  const SOUND = true;
+  const CAP = 30000;
+  // -------------------------------------------
+
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const clamp01 = (x) => Math.max(0, Math.min(1, x));
+  const C = () => window.scCore;
+  const RES = () => window.scResidents;
+  const COPS = () => window.scCops;
+  const out = (ctx) => (C() ? C().out(ctx) : ctx.destination);
+  let K = null, scene = null;
+  function noSnow(m) { m.defines = { ...(m.defines || {}), SNOW_COVER: '-0.50' }; return m; }
+
+  const H_PERSON = 0.135;
+  const COP_COLORS = { trousers: '#1f2a4a', shirt: '#3b5a9a', skin: '#e0b48f', hair: '#1f2a4a', bald: false };
+  const ANY = { shirt: '#4f8fd8', trousers: '#2f4a7a', skin: '#eec4a2', hair: '#3d2a1c', bald: false };
+  // the figure (person-local, feet at 0, z = front): [part, x, y, z, w, h, d] (as the cryo statues)
+  const FIGURE = [['legs', -0.0075, 0.024, 0, 0.014, 0.048, 0.018], ['legs', 0.0075, 0.024, 0, 0.014, 0.048, 0.018],
+    ['shirt', 0, 0.076, 0, 0.036, 0.054, 0.024], ['skin', 0, 0.116, 0, 0.022, 0.022, 0.022], ['hair', 0, 0.1305, -0.001, 0.024, 0.007, 0.024]];
+
+  // the cubes of the figure, adult size: [x, y, z, part] (only the outside of each part: hollow)
+  const VOXELS = (() => {
+    const V = [];
+    for (const [kind, cx, cy, cz, w, h, d] of FIGURE) {
+      const nx = Math.max(1, Math.round(w / VOXEL)), ny = Math.max(1, Math.round(h / VOXEL)), nz = Math.max(1, Math.round(d / VOXEL));
+      for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
+        if (i > 0 && i < nx - 1 && j > 0 && j < ny - 1 && k > 0 && k < nz - 1) continue;
+        V.push([cx - w / 2 + (i + 0.5) * (w / nx), cy - h / 2 + (j + 0.5) * (h / ny), cz - d / 2 + (k + 0.5) * (d / nz), kind,
+          Math.min(w / nx, h / ny, d / nz)]);
+      }
+    }
+    return V;
+  })();
+
+  function cubeGeometry() {
+    const v = [[-0.5, -0.5, -0.5], [0.5, -0.5, -0.5], [0.5, 0.5, -0.5], [-0.5, 0.5, -0.5], [-0.5, -0.5, 0.5], [0.5, -0.5, 0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]];
+    const f = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+    const P = []; for (const t of f) for (const i of t) P.push(...v[i]);
+    const g = new K.Geometry();
+    g.setAttribute('position', new K.Attr(new Float32Array(P), 3));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  // ---------- set-up ----------
+  let ready = false, mesh = null, colArr = null, tmpColor = null, ashRGB = null, dustRGB = null;
+  function ensure() {
+    if (ready) return true;
+    const c = C();
+    K = c && c.classes && c.classes();
+    if (!K || !K.Instanced || !K.Geometry || !K.Attr || !K.Color || !K.Lambert || !c.scene) return false;
+    scene = c.scene;
+    tmpColor = new K.Color();
+    const rgb = (hex) => { tmpColor.set(hex); return [tmpColor.r, tmpColor.g, tmpColor.b]; };
+    ashRGB = rgb(ASH); dustRGB = DUST.map(rgb);
+    mesh = new K.Instanced(cubeGeometry(), noSnow(new K.Lambert({ color: '#ffffff' })), CAP);
+    mesh.frustumCulled = false; mesh.name = 'sc-snap-dust'; mesh.userData.scSnap = true; mesh.userData.scPuff = true;
+    const w = new K.Color('#ffffff'); for (let i = 0; i < CAP; i++) mesh.setColorAt(i, w);
+    colArr = mesh.instanceColor.array;
+    mesh.instanceMatrix.array.fill(0); mesh.count = 0;
+    scene.add(mesh);
+    c.onFrame(step);
+    ready = true;
+    return true;
+  }
+
+  // ---------- pieces ----------
+  // per piece: x y z, vx vy vz, ox oz (where its person stood), ground, state (0 free slot, 1 in the
+  // figure, 2 loose, 3 on the ground), t (seconds in this state), loose (figure time it comes
+  // loose), size, fall, yaw, pitch, spin, r0 g0 b0 (own colour), dust (index), person (figure index)
+  const PS = 24;
+  const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, OX = 6, OZ = 7, GR = 8, ST = 9, T = 10, LOOSE = 11, SZ = 12, FL = 13,
+    YAW = 14, PIT = 15, SPIN = 16, R0 = 17, G0 = 18, B0 = 19, DU = 20, FIG = 21, LIFE = 22;
+  const D = new Float32Array(CAP * PS);
+  let next = 0, used = 0;
+  function take() {
+    const i = next; next = (i + 1) % CAP; used = Math.max(used, i + 1);
+    return i;
+  }
+
+  // the figures that are crumbling: { t, x, z } (t: seconds since they started)
+  const figures = [];
+  let snap = null, killed = 0, wind = { x: 1, z: 0 }, windT = 0, hisses = 0;
+
+  function crumble(info) {
+    const col = info.colors || (info.cop ? COP_COLORS : ANY);
+    const sc = (info.h || H_PERSON) / H_PERSON, y0 = typeof info.y === 'number' ? info.y : 0.04;
+    const th = typeof info.th === 'number' ? info.th : 0, cs = Math.cos(th), sn = Math.sin(th);
+    const fig = figures.length; figures.push({ t: 0, x: info.x, z: info.z });
+    const top = H_PERSON * sc;
+    for (const [lx, ly, lz, kind, s] of VOXELS) {
+      if (kind === 'hair' && col.bald) continue;
+      const hex = kind === 'legs' ? col.trousers : kind === 'shirt' ? col.shirt : kind === 'skin' ? col.skin : col.hair;
+      tmpColor.set(hex);
+      const i = take(), b = i * PS;
+      // turned the way they faced (rotY(th), as the cryo statues)
+      const x = info.x + (lx * cs + lz * sn) * sc, z = info.z + (-lx * sn + lz * cs) * sc, y = y0 + ly * sc;
+      D[b + X] = x; D[b + Y] = y; D[b + Z] = z; D[b + VX] = 0; D[b + VY] = 0; D[b + VZ] = 0;
+      D[b + OX] = info.x; D[b + OZ] = info.z; D[b + GR] = y0;
+      D[b + ST] = 1; D[b + T] = 0; D[b + SZ] = s * sc; D[b + FL] = rnd(FALL[0], FALL[1]);
+      D[b + YAW] = 0; D[b + PIT] = 0; D[b + SPIN] = rnd(1.5, 4) * (Math.random() < 0.5 ? -1 : 1);
+      D[b + R0] = tmpColor.r; D[b + G0] = tmpColor.g; D[b + B0] = tmpColor.b;
+      D[b + DU] = (Math.random() * DUST.length) | 0; D[b + FIG] = fig; D[b + LIFE] = rnd(GROUND_LIFE[0], GROUND_LIFE[1]);
+      // when it comes loose: from the head down, a bit random, the side facing the wind a little earlier
+      const up = clamp01((y - y0) / top), windward = ((x - info.x) * -wind.x + (z - info.z) * -wind.z) / 0.02;
+      const f = clamp01(0.68 * (1 - up) + 0.24 * Math.random() - 0.08 * Math.max(-1, Math.min(1, windward)) + 0.04);
+      D[b + LOOSE] = ASHEN + f * (CRUMBLE - ASHEN);
+      // its own colour now
+      colArr[i * 3] = tmpColor.r; colArr[i * 3 + 1] = tmpColor.g; colArr[i * 3 + 2] = tmpColor.b;
+    }
+    // people around see it and run; a scream now and then
+    const res = RES();
+    try {
+      if (res && res.alarm) res.alarm(info.x, info.z, PANIC_RADIUS, PANIC_SECONDS);
+      if (res && res.screamAt && Math.random() < 0.35) res.screamAt(info.x + rnd(-0.2, 0.2), info.z + rnd(-0.2, 0.2), undefined, true);
+    } catch (e) { /* nobody to scare */ }
+    hiss();
+  }
+
+  // someone still outside, at random: taken out of the city, their figure starts to crumble
+  function takeSomeone() {
+    const res = RES(), list = [];
+    if (res && res.people) for (const q of res.people) if (q && q.state !== 'inside' && q.state !== 'down' && q.state !== 'gone') list.push({ who: 'res', q });
+    const cops = (COPS() && typeof COPS().officers === 'function' && COPS().officers()) || [];
+    cops.forEach((c, i) => { if (c && (c.state === 'exit' || c.state === 'fight')) list.push({ who: 'cop', i }); });
+    if (!list.length) return false;
+    const f = list[(Math.random() * list.length) | 0];
+    let info = null;
+    try { info = f.who === 'res' ? res.skin(f.q, 'dust') : COPS().skin(f.i, 'dust'); } catch (e) { console.warn('[snap] take', e); }
+    if (!info) return false;
+    crumble(info);
+    killed++;
+    return true;
+  }
+  function countOutside() {
+    const res = RES();
+    let n = 0;
+    if (res && res.people) for (const q of res.people) if (q && q.state !== 'inside' && q.state !== 'down' && q.state !== 'gone') n++;
+    const cops = (COPS() && typeof COPS().officers === 'function' && COPS().officers()) || [];
+    return n + cops.filter((c) => c && (c.state === 'exit' || c.state === 'fight')).length;
+  }
+
+  // ---------- the snap ----------
+  let flashEl = null;
+  function start(opts = {}) {
+    if (!C()) { alert('De vingerknip heeft het core-script nodig (savings-city-core).'); return null; }
+    if (!ensure()) { alert('De 3D-stad is nog niet geladen.'); return null; }
+    if (snap) return null;
+    const a = typeof opts.wind === 'number' ? opts.wind : Math.random() * Math.PI * 2;
+    wind = { x: Math.cos(a), z: Math.sin(a) };
+    windT = Math.random() * 100;
+    const total = countOutside(), n = Math.floor(total * (opts.share ?? SHARE));
+    const turns = [], span = DURATION - CRUMBLE - FIRST;
+    for (let k = 0; k < n; k++) turns.push(FIRST + span * Math.min(1, (k + Math.random() * 0.9) / n));
+    snap = { t: 0, turns, people: n, total };
+    killed = 0;
+    flash();
+    snapSound();
+    updateButton();
+    return { people: n, outside: total, wind: a };
+  }
+  function flash() {
+    if (!document.body) return;
+    if (!flashEl) {
+      flashEl = document.createElement('div');
+      flashEl.style.cssText = 'position:fixed;inset:0;background:radial-gradient(circle at 50% 45%,#fffaf0 0%,#ffe9c4 55%,#f3c98a 100%);pointer-events:none;z-index:10000;opacity:0';
+      document.body.appendChild(flashEl);
+    }
+    flashEl.style.opacity = '1';
+  }
+
+  function step(dt) {
+    if (!ready) return;
+    dt = Math.min(dt, 0.05);
+    windT += dt;
+    if (snap) {
+      snap.t += dt;
+      const t = snap.t;
+      if (flashEl) flashEl.style.opacity = String(t < 0.06 ? 1 : Math.max(0, 1 - (t - 0.06) / FLASH) ** 2);
+      while (snap.turns.length && snap.turns[0] <= t) {
+        snap.turns.shift();
+        try { takeSomeone(); } catch (e) { console.warn('[snap] turn', e); }
+      }
+      // over when everyone has crumbled and the last dust is down
+      if (!snap.turns.length && t > DURATION && !used) { snap = null; updateButton(); }
+    }
+    for (const f of figures) f.t += dt;
+    stepPieces(dt);
+    if (!snap && figures.length && !used) figures.length = 0;
+  }
+
+  // the wind right now (the same for every piece): its direction, a soft speed with slow gusts
+  function windSpeed() {
+    return WIND * (1 + GUST * (0.6 * Math.sin(windT * 0.55) + 0.4 * Math.sin(windT * 1.37 + 1.3)));
+  }
+
+  function stepPieces(dt) {
+    const m = mesh.instanceMatrix.array;
+    const ws = windSpeed(), wx = wind.x * ws, wz = wind.z * ws;
+    let hi = 0, colorDirty = false;
+    for (let i = 0; i < used; i++) {
+      const b = i * PS, e = i * 16;
+      const st = D[b + ST];
+      if (st === 0) { if (m[e + 15] !== 0) m.fill(0, e, e + 16); continue; }
+      hi = i + 1;
+      let s = D[b + SZ], ci = i * 3;
+      if (st === 1) {                                               // still part of the figure
+        const ft = figures[D[b + FIG]].t;
+        const ash = clamp01(ft / ASHEN) * 0.55 + clamp01((ft - ASHEN) / (CRUMBLE - ASHEN)) * 0.25;
+        colArr[ci] = D[b + R0] + (ashRGB[0] - D[b + R0]) * ash;
+        colArr[ci + 1] = D[b + G0] + (ashRGB[1] - D[b + G0]) * ash;
+        colArr[ci + 2] = D[b + B0] + (ashRGB[2] - D[b + B0]) * ash;
+        colorDirty = true;
+        if (ft >= D[b + LOOSE]) {                                  // it comes loose: a small puff
+          D[b + ST] = 2; D[b + T] = 0;
+          D[b + R0] = colArr[ci]; D[b + G0] = colArr[ci + 1]; D[b + B0] = colArr[ci + 2];
+          D[b + VX] = rnd(-0.008, 0.008) + wx * 0.3; D[b + VY] = rnd(0.004, 0.022); D[b + VZ] = rnd(-0.008, 0.008) + wz * 0.3;
+        }
+      } else if (st === 2) {                                        // loose: drifts on the wind, sinks
+        const t = (D[b + T] += dt);
+        // the wind eases off near MAX_DRIFT from where the person stood
+        const ox = D[b + X] - D[b + OX], oz = D[b + Z] - D[b + OZ], od = Math.hypot(ox, oz);
+        const ease = clamp01((MAX_DRIFT - od) / (MAX_DRIFT * 0.35));
+        const k = Math.min(1, dt * 1.6);                            // air drag: towards the wind's speed
+        const flick = Math.sin(t * 3.1 + i) * 0.004;                // a little flutter across the wind
+        D[b + VX] += (wx * ease - wind.z * flick - D[b + VX]) * k;
+        D[b + VZ] += (wz * ease + wind.x * flick - D[b + VZ]) * k;
+        D[b + VY] += (-D[b + FL] - D[b + VY]) * Math.min(1, dt * 1.2);
+        let x = D[b + X] + D[b + VX] * dt, y = D[b + Y] + D[b + VY] * dt, z = D[b + Z] + D[b + VZ] * dt;
+        const nx = x - D[b + OX], nz = z - D[b + OZ], nd = Math.hypot(nx, nz);
+        if (nd > MAX_DRIFT) { x = D[b + OX] + nx / nd * MAX_DRIFT; z = D[b + OZ] + nz / nd * MAX_DRIFT; }
+        if (y <= D[b + GR] + s * 0.3) { y = D[b + GR] + s * 0.3; D[b + ST] = 3; D[b + T] = 0; }
+        D[b + X] = x; D[b + Y] = y; D[b + Z] = z;
+        D[b + YAW] += D[b + SPIN] * dt; D[b + PIT] += D[b + SPIN] * 0.7 * dt;
+        // dust brown within half a second; a bit smaller as it goes
+        const c = clamp01(t / 0.5), du = dustRGB[D[b + DU]];
+        colArr[ci] = D[b + R0] + (du[0] - D[b + R0]) * c;
+        colArr[ci + 1] = D[b + G0] + (du[1] - D[b + G0]) * c;
+        colArr[ci + 2] = D[b + B0] + (du[2] - D[b + B0]) * c;
+        colorDirty = true;
+        s *= 1 - 0.4 * clamp01(t / 2.5);
+      } else {                                                      // on the ground: shrinks away
+        const t = (D[b + T] += dt), life = D[b + LIFE];
+        if (t >= life) { D[b + ST] = 0; m.fill(0, e, e + 16); continue; }
+        s *= 0.6 * (1 - t / life);
+      }
+      // the matrix: rotY(yaw) · rotX(pitch) · scale s, at x y z
+      const ya = D[b + YAW], pa = D[b + PIT], cy = Math.cos(ya), sy = Math.sin(ya), cp = Math.cos(pa), sp = Math.sin(pa);
+      m[e] = cy * s; m[e + 1] = 0; m[e + 2] = -sy * s; m[e + 3] = 0;
+      m[e + 4] = sy * sp * s; m[e + 5] = cp * s; m[e + 6] = cy * sp * s; m[e + 7] = 0;
+      m[e + 8] = sy * cp * s; m[e + 9] = -sp * s; m[e + 10] = cy * cp * s; m[e + 11] = 0;
+      m[e + 12] = D[b + X]; m[e + 13] = D[b + Y]; m[e + 14] = D[b + Z]; m[e + 15] = 1;
+    }
+    used = hi;
+    if (!used) next = 0;
+    mesh.count = hi;
+    if (hi) mesh.instanceMatrix.needsUpdate = true;
+    if (colorDirty) mesh.instanceColor.needsUpdate = true;
+  }
+
+  // ---------- sound ----------
+  function actx() { const c = C(); return c && c.audio ? c.audio() : null; }
+  function noise(a, seconds) {
+    const buf = a.createBuffer(1, Math.ceil(a.sampleRate * seconds), a.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const src = a.createBufferSource(); src.buffer = buf;
+    return src;
+  }
+  function snapSound() {
+    if (!SOUND) return;
+    try {
+      const a = actx(); if (!a) return;
+      const t = a.currentTime;
+      // the click of the fingers: a very short, bright burst
+      const n = noise(a, 0.06), hp = a.createBiquadFilter(), g = a.createGain();
+      hp.type = 'bandpass'; hp.frequency.value = 2600; hp.Q.value = 1.2;
+      n.connect(hp); hp.connect(g); g.connect(out(a));
+      g.gain.setValueAtTime(0.5, t); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+      n.start(t); n.stop(t + 0.06);
+      // a low, rolling thump that dies away slowly
+      const o = a.createOscillator(), og = a.createGain();
+      o.type = 'sine'; o.frequency.setValueAtTime(90, t + 0.03); o.frequency.exponentialRampToValueAtTime(32, t + 2.2);
+      o.connect(og); og.connect(out(a));
+      og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(0.28, t + 0.08); og.gain.exponentialRampToValueAtTime(0.0001, t + 2.4);
+      o.start(t); o.stop(t + 2.5);
+    } catch {}
+  }
+  // a soft sandy hiss while someone crumbles
+  function hiss() {
+    if (!SOUND || hisses >= MAX_HISS) return;
+    try {
+      const a = actx(); if (!a) return;
+      const t = a.currentTime, len = CRUMBLE - ASHEN + 1.5;
+      const n = noise(a, len), f = a.createBiquadFilter(), g = a.createGain();
+      f.type = 'bandpass'; f.frequency.value = rnd(3500, 5500); f.Q.value = 0.7;
+      n.connect(f); f.connect(g); g.connect(out(a));
+      g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.0001, t + ASHEN * 0.8);
+      g.gain.linearRampToValueAtTime(0.03, t + ASHEN + 0.6); g.gain.linearRampToValueAtTime(0.0001, t + len);
+      n.start(t); n.stop(t + len);
+      hisses++; n.onended = () => { hisses--; };
+    } catch {}
+  }
+
+  // ---------- menu entry ----------
+  const SVG = 'xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="g-ico" aria-hidden="true"';
+  // a hand with thumb and middle finger together, sparks where they snap
+  const ICON = `<svg ${SVG}><path d="M9 21v-4l-3-4a2 2 0 0 1 3-2.5l1 1V5a1.5 1.5 0 0 1 3 0v5"/><path d="M13 10a1.5 1.5 0 0 1 3 0v1a1.5 1.5 0 0 1 3 0v3a7 7 0 0 1-4 7"/><path d="M17 3l1-1.5"/><path d="M20 5.5l1.6-.6"/><path d="M14.5 2.5l-.3-1.5"/></svg>`;
+  function updateButton() { const c = window.scCore; if (c && c.menu) c.menu.update(); }
+  const whenCore = (fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn));
+  whenCore((c) => c.menu && c.menu.add({
+    id: 'snap', order: 27, icon: ICON,
+    label: () => (snap ? 'Vingerknip bezig…' : 'Vingerknip'),
+    active: () => !!snap,
+    onClick: () => { try { actx(); } catch {} if (!snap) start(); },
+  }));
+
+  window.scSnap = {
+    // snap; opts: wind (direction in radians), share (of the people outside)
+    start: (opts) => start(opts || {}),
+    get state() {
+      let loose = 0, figure = 0, ground = 0, far = 0;
+      for (let i = 0; i < used; i++) {
+        const b = i * PS, st = D[b + ST];
+        if (st === 1) figure++; else if (st === 2) loose++; else if (st === 3) ground++;
+        if (st) far = Math.max(far, Math.hypot(D[b + X] - D[b + OX], D[b + Z] - D[b + OZ]));
+      }
+      return { t: snap ? snap.t : null, people: snap ? snap.people : 0, turnsLeft: snap ? snap.turns.length : 0, killed, figure, loose, ground, maxDrift: far };
+    },
+    get wind() { return { x: wind.x, z: wind.z, speed: windSpeed() }; },
+  };
+})();
