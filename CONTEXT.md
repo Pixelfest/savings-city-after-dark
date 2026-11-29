@@ -641,7 +641,9 @@ the sun is up, the real altitude (`sunAltitude()`) below the horizon (the light 
 Colour = the app's light colour scaled to max 1 (so it reddens with the light), fading out within
 the sun's radius of the horizon. **Unlit material fallback:** the core's `classes().Basic` is only
 found when the scene already has a `MeshBasicMaterial` (winter / night); on a summer day it hasn't,
-and the sky dome silently didn't build. `flatMat(K, params)` falls back to a Lambert material whose
+and the sky dome silently didn't build. Since core 1.10 `classes().Basic` is never missing: without a
+`MeshBasicMaterial` in the scene it is `UnlitMaterial`, a Lambert subclass with the same shader
+patch (the black hole and the skinner need `Basic` and did nothing on a summer day). `flatMat(K, params)` falls back to a Lambert material whose
 fragment shader sets `outgoingLight = diffuseColor.rgb`. **Height:** R/F up to `MAX_EYE` 25 tiles
 (≈ 500 m) at `(0.4 + CLIMB_RATE × eye)` tiles/s; above the tallest box top (`maxTop`) or in top-down
 mode there's no collision and speed × eye. `fitDepth()` scales the camera's near plane

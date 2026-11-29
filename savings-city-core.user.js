@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.9
+// @version      1.10
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -156,10 +156,23 @@
     K = {
       Mesh: mesh.constructor, Instanced: inst && inst.constructor, Geometry: base(Object.getPrototypeOf(mesh.geometry), 'translate'),
       Object3D: base(Object.getPrototypeOf(scene), 'add'), Attr: mesh.geometry.attributes.position.constructor,
-      Lambert: lambert.constructor, Basic: basic && basic.constructor, Color: color.constructor,
+      Lambert: lambert.constructor, Basic: basic ? basic.constructor : unlitClass(lambert.constructor), Color: color.constructor,
       M4: mesh.matrix.constructor, V3: mesh.position.constructor, Q: mesh.quaternion.constructor, Euler: scene.rotation.constructor,
     };
     return K;
+  }
+  // The scene only has a MeshBasicMaterial to borrow in some light (winter, night); on a summer day
+  // it has none, and every script that needs an unlit colour (the black hole, the skinner, …)
+  // silently didn't start. So Basic is then a Lambert material whose shader skips the lighting:
+  // same parameters (color, vertexColors, transparent, opacity, blending, side, depthWrite).
+  function unlitClass(Lambert) {
+    return class UnlitMaterial extends Lambert {
+      constructor(params) {
+        super(params);
+        this.onBeforeCompile = (sh) => { sh.fragmentShader = sh.fragmentShader.replace(/vec3 outgoingLight = [^;]*;/, 'vec3 outgoingLight = diffuseColor.rgb;'); };
+        this.customProgramCacheKey = () => 'sc-core-unlit';
+      }
+    };
   }
 
   // ---------- city data ----------
