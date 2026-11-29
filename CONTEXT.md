@@ -835,7 +835,8 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
   `panic`, doors, `walkAway`). When the panic is over (no `panic`, `away`, `burn`, `frozen`, `keep`) and
   they're not inside, they're removed (`temp`, state `gone`), and residents' `topUp(P)` fills the
   app's list up again (`topUpAt` every 0.5 s; `crowdTarget` is the list length after the app's last
-  `populate()`, which the residents wrap). No top-up while a zone that lasts for good exists (the
+  `populate()`, which the residents wrap; `scResidents.shrinkCrowd(n)` lowers it for good, residents
+  2.7, used by the snap so the dusted aren't replaced). No top-up while a zone that lasts for good exists (the
   nuke's ground zero): the dead stay dead and nobody new walks the ruins.
 - **Top-ups never call the app's `populate()`** (residents 2.6). `populate()` rebuilds the list:
   children are moved next to their parents and anyone who doesn't `fits()` (someone in a door,
@@ -1132,7 +1133,7 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
 - `window.scAliens`: `start({ ufos, shots })`, `state` (`t`, `shotsLeft`, `people`, `killed`, `ufos`),
   `ufos` (positions).
 
-## The snap (savings-city-snap 1.1)
+## The snap (savings-city-snap 1.3)
 
 - A 🫰 entry in the core's Rampen menu (`id: 'snap'`, order 27, label "Vingerknip"). Needs only
   the core; residents / cops supply the people. One snap at a time; the timeline runs on the core's
@@ -1142,7 +1143,9 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   outside is counted (residents not inside / down / gone, officers in `exit` / `fight`). That many
   turns are spread over `FIRST` … `DURATION − CRUMBLE` (1.2 … 15 s). Each turn takes someone who's
   still outside then, at random (`skin(…, 'dust')`: sc:kill, cause `dust`); a turn with nobody
-  outside is lost.
+  outside is lost. Nobody panics (1.3): no alarm, no screams – the others walk on. A resident who
+  turns to dust lowers residents' crowd target for good (`scResidents.shrinkCrowd(1)`), so the
+  half-second top-up doesn't send replacements out of the buildings.
 - The figure (1.2): exactly the boxes residents and the app draw a person with (`FIGURE`: legs,
   shirt, head, hair top and back; a child's body `CHILD_W` × narrower and `k` × shorter, its head
   lower) cut into hollow grids of cells of about `VOXEL` (~125 per adult). Each cell is drawn at its
@@ -1150,16 +1153,18 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   crumbles; a loose piece turns into a cube of the same volume in 0.3 s. Turned by `rotY(info.th)`, in the
   colours from `skin()` (officers: fixed cop colours). It fades towards `ASH` for `ASHEN` s, then
   each cube comes loose at its own time over the rest of `CRUMBLE`: mostly top-down (so the legs go
-  last and nothing floats), a bit random, the windward side slightly earlier; people within
-  `PANIC_RADIUS` are alarmed, sometimes a scream, a band-passed noise hiss (at most `MAX_HISS`).
+  last and nothing floats), a bit random, the windward side slightly earlier; a band-passed noise hiss (at most `MAX_HISS`).
 - Loose pieces: a small puff, then the velocity relaxes towards the wind (one direction, `WIND`
   tiles/s with two slow sines as gusts, the same for every piece) and a per-piece sink speed
   (`FALL`); a small flutter across the wind. The wind fades out between 65 % and 100 % of
   `MAX_DRIFT` (0.15 tiles = 3 m) from the person's spot, and the position is clamped to that circle.
   The colour goes to one of the `DUST` browns in 0.5 s; the cube tumbles and shrinks a little. On
   the ground (the person's own ground height) it stops and shrinks away in `GROUND_LIFE` s.
-- All pieces are one Lambert InstancedMesh (`sc-snap-dust`, `CAP` slots, a ring); per-piece state
-  in one Float32Array; colours written straight into `instanceColor.array`.
+- All pieces are one Lambert InstancedMesh (`sc-snap-dust`); a piece takes a free slot (state 0).
+  At the snap the mesh is grown (doubled until it fits, same geometry and material, pieces copied)
+  to hold every figure of this snap at once; `take()` also doubles it if it ever runs out. (Before
+  1.3 it was a 30 000-slot ring: in a full city, after ~240 figures the oldest – still crumbling –
+  were overwritten and vanished.) Per-piece state in one Float32Array; colours written straight into `instanceColor.array`.
 - `window.scSnap`: `start({ wind, share })`, `state` (`t`, `people`, `turnsLeft`, `killed`, pieces
   in `figure` / `loose` / `ground`, `maxDrift`), `wind`.
 - Testing in a hidden browser pane (rAF throttled to ~1/s): replace `requestAnimationFrame` with a

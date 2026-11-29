@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – the snap
 // @namespace    savings-city-tweaks
-// @version      1.2
+// @version      1.3
 // @description  🫰 in the disasters menu: a snap of the fingers and a flash – over the next 20 seconds half of the people slowly crumble into brown dust that drifts on a soft wind, sinks to the ground and disappears. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -31,9 +31,12 @@
  *   same for every piece, so all the dust drifts the same way. A piece never ends up more than
  *   MAX_DRIFT (3 m) from where its person stood: the wind eases off as it gets near that and the
  *   distance is clamped. On the ground a piece stops and shrinks away in GROUND_LIFE s.
- * - People nearby see it happen and run (alarm, PANIC_RADIUS), now and then a scream.
- * - All cubes are one InstancedMesh (CAP pieces, a ring: the oldest are reused); colours are
- *   written into its instanceColor array directly.
+ * - Nobody panics: the others carry on as if nothing happened. The dusted are gone for good:
+ *   residents' crowd target is lowered (scResidents.shrinkCrowd), so nobody walks out of a
+ *   building to replace them.
+ * - All cubes are one InstancedMesh; a piece takes a free slot and the mesh doubles when none is
+ *   left, so a crumbling figure is never cut short. Colours are written into its instanceColor
+ *   array directly.
  * - Sound: the snap (a sharp click with a low, rolling thump), a soft sandy hiss for each person
  *   who crumbles (at most a few at a time).
  * Test hooks: window.scSnap = { start(opts), state, wind }.
@@ -54,13 +57,11 @@
   const FALL = [0.018, 0.032];       // how fast the pieces sink, tiles/s
   const GROUND_LIFE = [1.2, 2.6];    // seconds a piece lies on the ground before it's gone
   const FLASH = 1.1;                 // seconds the flash takes to fade
-  const PANIC_RADIUS = 0.7;          // people this close to someone who crumbles run…
-  const PANIC_SECONDS = 6;           // …for this long
   const ASH = '#8a7d70';             // the ashen colour a figure fades towards
   const DUST = ['#6b4a2b', '#7a5532', '#5c3d22', '#8a6440', '#735033'];
   const MAX_HISS = 4;                // at most this many hisses at once
   const SOUND = true;
-  const CAP = 30000;
+  const CAP = 30000;                 // piece slots at first (the mesh doubles when it needs more)
   // -------------------------------------------
 
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -139,12 +140,39 @@
   const PS = 26;
   const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, OX = 6, OZ = 7, GR = 8, ST = 9, T = 10, LOOSE = 11, SZ = 12, FL = 13,
     YAW = 14, PIT = 15, SPIN = 16, R0 = 17, G0 = 18, B0 = 19, DU = 20, FIG = 21, LIFE = 22, CW = 23, CH = 24, CD = 25;
-  const D = new Float32Array(CAP * PS);
+  let cap = CAP, D = new Float32Array(cap * PS);
   let next = 0, used = 0;
+  // a free slot (state 0), searched from where the last one was taken; none left: the mesh grows
   function take() {
-    const i = next; next = (i + 1) % CAP; used = Math.max(used, i + 1);
+    for (let n = 0; n < cap; n++) {
+      const i = (next + n) % cap;
+      if (D[i * PS + ST] === 0) { next = (i + 1) % cap; used = Math.max(used, i + 1); return i; }
+    }
+    const i = cap;
+    grow(cap * 2);
+    next = i + 1; used = i + 1;
     return i;
   }
+  // room for at least `need` pieces: a bigger mesh (same geometry and material), pieces copied over
+  function grow(need) {
+    let c2 = cap;
+    while (c2 < need) c2 *= 2;
+    if (c2 === cap) return;
+    const D2 = new Float32Array(c2 * PS); D2.set(D); D = D2;
+    const old = mesh;
+    mesh = new K.Instanced(old.geometry, old.material, c2);
+    mesh.frustumCulled = false; mesh.name = old.name; Object.assign(mesh.userData, old.userData);
+    const w = new K.Color('#ffffff'); for (let i = 0; i < c2; i++) mesh.setColorAt(i, w);
+    mesh.instanceColor.array.set(old.instanceColor.array);
+    colArr = mesh.instanceColor.array;
+    mesh.instanceMatrix.array.fill(0); mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+    mesh.count = old.count; mesh.instanceMatrix.needsUpdate = true; mesh.instanceColor.needsUpdate = true;
+    scene.remove(old); scene.add(mesh);
+    try { old.dispose(); } catch (e) { /* (nothing to free) */ }
+    cap = c2;
+  }
+  // pieces in use now (any state but free)
+  function inUse() { let n = 0; for (let i = 0; i < used; i++) if (D[i * PS + ST] !== 0) n++; return n; }
 
   // the figures that are crumbling: { t, x, z } (t: seconds since they started)
   const figures = [];
@@ -180,12 +208,7 @@
       // its own colour now
       colArr[i * 3] = tmpColor.r; colArr[i * 3 + 1] = tmpColor.g; colArr[i * 3 + 2] = tmpColor.b;
     }
-    // people around see it and run; a scream now and then
-    const res = RES();
-    try {
-      if (res && res.alarm) res.alarm(info.x, info.z, PANIC_RADIUS, PANIC_SECONDS);
-      if (res && res.screamAt && Math.random() < 0.35) res.screamAt(info.x + rnd(-0.2, 0.2), info.z + rnd(-0.2, 0.2), undefined, true);
-    } catch (e) { /* nobody to scare */ }
+    // (nobody runs: the others don't seem to notice)
     hiss();
   }
 
@@ -200,6 +223,8 @@
     let info = null;
     try { info = f.who === 'res' ? res.skin(f.q, 'dust') : COPS().skin(f.i, 'dust'); } catch (e) { console.warn('[snap] take', e); }
     if (!info) return false;
+    // gone for good: residents doesn't send someone out of a building to take their place
+    if (f.who === 'res') try { if (res.shrinkCrowd) res.shrinkCrowd(1); } catch (e) { /* (older residents) */ }
     crumble(info);
     killed++;
     return true;
@@ -224,6 +249,7 @@
     const total = countOutside(), n = Math.floor(total * (opts.share ?? SHARE));
     const turns = [], span = DURATION - CRUMBLE - FIRST;
     for (let k = 0; k < n; k++) turns.push(FIRST + span * Math.min(1, (k + Math.random() * 0.9) / n));
+    grow(inUse() + n * VOXELS.length + 1);       // room for everyone at once: no growing mid-snap
     snap = { t: 0, turns, people: n, total };
     killed = 0;
     flash();
