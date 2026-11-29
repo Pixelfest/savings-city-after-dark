@@ -865,7 +865,7 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
 
 Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness (`local/harness.js`).
 
-## Skinner (savings-city-skinner 1.7, residents 2.0, cops 1.12)
+## Skinner (savings-city-skinner 1.8, residents 2.0, cops 1.12)
 
 - A walk-mode weapon (key 5, `scWalkWeapons.push`). Its beam takes the nearest resident
   (`scResidents.hit`) or officer (a cylinder test over `scCops.officers()`) before a wall or car.
@@ -879,18 +879,21 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   jittered grid fill the figure's torso and legs (`flesh()`, new jitter per body), plus organs, a
   skull, ribs, spine and leg bones (`INSIDE`), all within the resident figure's boxes (no arms:
   the figure has none).
-- Phases: peel (0.9 s, a rising ring). The skin is 13 thin panels (`SKIN_PANELS`, 8 cm thick, `SKIN_T`):
-  the four sides of each of the figure's legs, torso and head boxes plus the top of the head. They
-  are pulled straight up off the body, head first (`PULL` body heights), so the outside of the figure
-  vanishes. Since 1.7 there are no plain skin boxes any more. Each panel has the person's own colour
+- Phases: peel (`PEEL_TIME` 1.1 s, a rising ring). The skin is 13 thin panels (`SKIN_PANELS`, 8 cm thick, `SKIN_T`):
+  the four sides of each of the figure's legs, torso and head boxes plus the top of the head, and 4
+  loose flakes. Each is ripped off the body (head first: `delay`; `RIP_TIME` outwards along its
+  side's normal) and then sucked into the gun (`SUCK_TIME`, eased in: faster and faster) along a
+  quadratic curve over a raised midpoint (`SUCK_ARC`), tumbling and shrinking, and vanishes at the
+  muzzle (its slot is given back). The muzzle is followed live: at the shot `gunAnchor(start)` keeps
+  walk mode's muzzle position as an offset from the player in the player's yaw frame; `gunAt(b)`
+  puts it back each frame (fixed at the shot spot when you put the skinner away, drive or leave
+  walk mode). At the end of the peel `dropSkin` frees whatever skin is left (also after `hurry`). Since 1.7 there are no plain skin boxes any more. Each panel has the person's own colour
   (`skinColor`: legs = trousers, torso = shirt, head = skin, top = hair or skin when bald, from
   `skin().colors`; officers get the uniform, `COP_COLORS`). Exposed (1 s, heart pulses). Fall
   (gravity, bounce, push, spin). Pile (20 s, then fade).
-- From the end of the peel the panels (and 4 flakes) break apart and float down (`FLOAT_TIME` 1.8 s,
-  swaying) to land flat on the floor 2–4 m from the body (`FLOAT_DIST`). A panel lies thin side up:
-  `rot1` turns it about x (thin z → up) and spins it in its own plane; a thin-y panel (the top of the
-  head) just spins. The heap stays until it fades. At most 6 bodies are moving and 30 in all; the skin
-  pool holds `CAP_SKIN` = 640 panels (13 + 4 flakes × 30 bodies).
+- (Before 1.8 the panels were pulled straight up and then floated down to the floor 2–4 m away.)
+  At most 6 bodies are moving and 30 in all; the skin pool holds `CAP_SKIN` = 640 pieces (only
+  bodies still peeling use any).
 - The fall calls `scResidents.spatter` for blood and `scResidents.avoid` around the heap.
 - `local/harness.js` + `local/harness-layout.json`: fixed shots (stand at a point, aim at a point,
   fire, report events, screenshots at set times). A shot can name a placed subject (`target`).
