@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.6
+// @version      2.7
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1555,6 +1555,8 @@
       const k = p.k || 1;
       return { x: p.x, z: p.z, y: groundAt(p.x, p.z), k, h: (0.135 - (1 - k) * HEAD_Y) * SCALE, th: p.h, colors: colorsOf(p) };
     },
+    // the app's crowd is n smaller for good: nobody is topped up to replace them (the snap)
+    shrinkCrowd(n = 1) { crowdTarget = Math.max(0, crowdTarget - n); return crowdTarget; },
     // Test hooks: freeze(x, z, facing) pins the walking adult nearest to (x, z) at exactly that
     // spot (returns their id, or -1); unfreeze(id) lets them walk again.
     freeze(x, z, facing = 0) {
