@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – skinner (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.9
+// @version      1.10
 // @description  Adds a sci-fi skinner to walk mode (key 5, click): whoever it hits – a resident or a police officer – loses their skin in a flash of energy: it is ripped off and sucked into the gun. The insides and bones are visible for a second, then all the parts fall in a heap on the floor, as if the skin was the only thing holding them together.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -16,11 +16,11 @@
  * - The shot: a beam from the skinner. It hits the nearest resident or officer on the line before
  *   a wall or car; the beam's arrival skins them (residents' and cops' skin(): they leave the city
  *   and get counted as "skinned" by the bodycount).
- * - Peel (0.5 s, from the click: no bullet to wait for): an energy ring rises through the body. The outside of the figure is cut into thin
- *   side panels (8 cm-thick pieces of skin, one per side of each body part, plus the top of the head,
- *   and a few loose flakes). All at once (a few hundredths of a second apart) each is ripped off the
- *   body and sucked into the gun along a low arc, faster and faster, tumbling and shrinking until it
- *   vanishes in the muzzle – which it follows while you walk or look around. The insides show through.
+ * - Peel (0.5 s, from the click: no bullet to wait for): an energy ring rises through the body. The
+ *   skin is a shell of exactly the person's shape (the boxes they're drawn with, in their colours),
+ *   cut into ~110 small pieces with the insides under it. All at once (within 0.08 s) every piece
+ *   flies off the body in a straight line into the gun, faster and faster, tumbling a little and
+ *   shrinking until it vanishes in the muzzle – which it follows while you walk or look around.
  * - Inside (from the start, under the skin): a red heart that pulses, lungs, liver, stomach,
  *   intestines, muscle, a bone skull with eye sockets, jaw and teeth, ribs, spine and leg bones.
  *   Exposed (1 s): the insides, after the skin is gone.
@@ -39,9 +39,9 @@
   const KEY = 'Digit5';            // select with 5 (or Q / the scroll wheel)
   const INTERVAL = 0.35;           // seconds between two shots
   const RANGE = 1.3;               // tiles (≈ 26 m)
-  const RIP_TIME = 0.04;           // seconds a piece of skin takes to come off the body (a jerk)…
-  const SUCK_TIME = 0.35;          // …and then to be sucked into the gun (faster and faster)
-  const SUCK_ARC = 0.035;          // tiles: how high the skin's path into the gun bends up
+  const SUCK_TIME = 0.35;          // seconds a piece of skin takes from the body into the gun (faster and faster)
+  const SKIN_STAGGER = 0.08;       // the pieces leave the body within this many seconds of each other
+  const SKIN_SPIN = 4;             // rad/s, how much a piece tumbles on its way into the gun
   const PEEL_TIME = 0.5;           // seconds until all skin is off and in the gun
   const EXPOSED_TIME = 1.0;        // seconds the insides are shown before everything falls
   const FALL_MAX = 2.0;            // seconds after which every part has landed, whatever happened
@@ -57,7 +57,7 @@
   const AVOID = 0.035;             // people keep this far (tiles) from a heap
   const ENERGY = '#5ff3ff';        // the cyan energy of the skinner and the ring
   const VOLUME = 0.35;
-  const CAP_BLOBS = 4000, CAP_RODS = 900, CAP_SKIN = 640, CAP_RINGS = 40;   // skin: 13 panels + 4 flakes × 30 bodies
+  const CAP_BLOBS = 4000, CAP_RODS = 900, CAP_SKIN = 800, CAP_RINGS = 40;   // skin: ~112 pieces × MAX_ACTIVE bodies (only while peeling)
   // --------------------------------------------------------------
 
   const H_PERSON = 0.135;          // a standing person (residents' scale)
@@ -308,35 +308,45 @@
     ['rod', 'bone', 2, -0.006, 0.015, 0.002, 0.004, 0.026, 0.004],          // shin bones
     ['rod', 'bone', 0, 0.006, 0.015, 0.002, 0.004, 0.026, 0.004],
   ];
-  // The skin is the outside of the figure, cut into thin panels: one per side of each of the resident
-  // figure's boxes (legs, torso, head: [x, y, z, sx, sy, sz, delay], a little bigger than the figure),
-  // plus the top of the head. Each panel is SKIN_T thick. All come off at once (a few hundredths of a second apart).
-  const SKIN_BOXES = [
-    [0, 0.024, 0, 0.030, 0.048, 0.020, 0.04, 'trousers'],   // legs
-    [0, 0.076, 0, 0.036, 0.055, 0.024, 0.02, 'shirt'],      // torso
-    [0, 0.116, 0, 0.026, 0.024, 0.026, 0, 'skin'],         // head
+  // The skin is a shell of exactly the person's shape: the outside of the boxes residents and the app
+  // draw a person with (legs, shirt, head, and the hair on top and at the back), cut into small
+  // pieces of about SKIN_CELL. Each piece sits flush with the figure's surface and is SKIN_T thick
+  // (inwards), so before it comes off the shell looks just like the person, the insides under it.
+  // [part, x0, y0, z0, w, h, d, faces] in the figure's frame (y up from the floor, +z its front).
+  const LEG = 0.048, TORSO = 0.055, HEAD = 0.022, HEAD_Y = LEG + TORSO + 0.002;
+  const FIGURE = [
+    ['trousers', -0.013, 0, -0.008, 0.026, LEG, 0.016, 'fblr'],
+    ['shirt', -0.016, LEG, -0.01, 0.032, TORSO, 0.02, 'fblrt'],
+    ['skin', -0.011, HEAD_Y, -0.011, HEAD, HEAD, HEAD, 'fblr'],
+    ['hair', -0.012, HEAD_Y + HEAD - 0.003, -0.012, 0.024, 0.009, 0.024, 'fblrt', 'hair'],    // only with hair
+    ['hair', -0.012, HEAD_Y + 0.006, -0.012, 0.024, HEAD - 0.006, 0.006, 'blr', 'hair'],
+    ['skin', -0.011, HEAD_Y, -0.011, HEAD, HEAD, HEAD, 't', 'bald'],                           // top of a bald head
   ];
   // the colours an officer's panels get (cops' figure: navy trousers and cap, blue shirt)
   const COP_COLORS = { trousers: '#1f2a4a', shirt: '#3b5a9a', skin: '#e0b48f', hair: '#1f2a4a', bald: false };
-  const SKIN_T = 0.004;            // thickness of one piece of skin (tiles; ≈ 8 cm)
-  const SKIN_GAP = 0.002;          // how far a panel stands off the box it came from
-  // Panels: { x, y, z (centre in the figure's frame), sx, sy, sz (full sizes), ry (turn about y: the
-  // side faces ±x are turned a quarter), thin ('z' or 'y': the thin axis), delay }.
-  // A panel with thin 'z' has sz = SKIN_T, one with thin 'y' has sy = SKIN_T.
+  const SKIN_T = 0.0015;           // thickness of a piece of skin (tiles; ≈ 3 cm)
+  const SKIN_CELL = 0.012;         // pieces are about this big (tiles; ≈ 24 cm)
+  // Pieces: { x, y, z (centre in the figure's frame), sx, sy, sz (sizes along the figure's axes), part, only }.
   const SKIN_PANELS = (() => {
-    const out = [], t = SKIN_T, g = t / 2 + SKIN_GAP;
-    for (const [x, y, z, sx, sy, sz, delay, part] of SKIN_BOXES) {
-      const hx = sx / 2, hz = sz / 2;
-      out.push({ x, y, z: z + hz + g, sx, sy, sz: t, ry: 0, thin: 'z', delay, part });                   // front
-      out.push({ x, y, z: z - hz - g, sx, sy, sz: t, ry: 0, thin: 'z', delay, part });                   // back
-      out.push({ x: x + hx + g, y, z, sx: sz, sy, sz: t, ry: Math.PI / 2, thin: 'z', delay, part });     // right
-      out.push({ x: x - hx - g, y, z, sx: sz, sy, sz: t, ry: Math.PI / 2, thin: 'z', delay, part });     // left
+    const out = [], T = SKIN_T;
+    const cells = (len) => { const n = Math.max(1, Math.round(len / SKIN_CELL)); return [n, len / n]; };
+    for (const [part, x0, y0, z0, w, h, d, faces, only] of FIGURE) {
+      const [nx, cw] = cells(w), [ny, ch] = cells(h), [nz, cd] = cells(d);
+      for (const f of faces) {
+        if (f === 'f' || f === 'b') {                         // front / back: a grid across x and y
+          const z = f === 'f' ? z0 + d - T / 2 : z0 + T / 2;
+          for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) out.push({ x: x0 + (i + 0.5) * cw, y: y0 + (j + 0.5) * ch, z, sx: cw, sy: ch, sz: T, part, only });
+        } else if (f === 'l' || f === 'r') {                  // sides: across z and y
+          const x = f === 'r' ? x0 + w - T / 2 : x0 + T / 2;
+          for (let k = 0; k < nz; k++) for (let j = 0; j < ny; j++) out.push({ x, y: y0 + (j + 0.5) * ch, z: z0 + (k + 0.5) * cd, sx: T, sy: ch, sz: cd, part, only });
+        } else {                                              // top: across x and z
+          const y = y0 + h - T / 2;
+          for (let i = 0; i < nx; i++) for (let k = 0; k < nz; k++) out.push({ x: x0 + (i + 0.5) * cw, y, z: z0 + (k + 0.5) * cd, sx: cw, sy: T, sz: cd, part, only });
+        }
+      }
     }
-    const [hx, hy, hz] = [SKIN_BOXES[2][3] / 2, SKIN_BOXES[2][4] / 2, SKIN_BOXES[2][5] / 2];
-    out.push({ x: 0, y: SKIN_BOXES[2][1] + hy + g, z: 0, sx: 2 * hx, sy: t, sz: 2 * hz, ry: 0, thin: 'y', delay: 0, part: 'hair' });   // top of the head (hair, or skin when bald)
     return out;
   })();
-  const FLAKES = 4;                // loose flakes of skin, sucked in with the panels
 
   const bodies = [];
   // The red mass that fills the body: overlapping blobs on a jittered grid, packed into the
@@ -411,16 +421,11 @@
     const b = { x: info.x, y: info.y || 0.036, z: info.z, sc, th, a: rnd(0, Math.PI * 2), dx: d.x / l, dz: d.z / l, phase: 'peel', t: 0, parts: [], skin: [], ring: -1, fallT: 0, pileT: 0, fadeT: 0, gone: false,
       gun: gunAnchor(start) };
     b.ring = take(pools.ring, HEX.ring[0]);
-    const spin = () => [rnd(-9, 9), rnd(-9, 9), rnd(-9, 9)];
-    const unit = (x, y, z) => { const n = Math.hypot(x, y, z) || 1; return [x / n, y / n, z / n]; };
+    const bald = !!(info.colors || (info.cop ? COP_COLORS : {})).bald;
     for (const q of SKIN_PANELS) {
+      if ((q.only === 'hair' && bald) || (q.only === 'bald' && !bald)) continue;
       b.skin.push({ slot: take(pools.skin, skinColor(info, q.part)), lx: q.x * sc, ly: q.y * sc, lz: q.z * sc, sx: q.sx * sc, sy: q.sy * sc, sz: q.sz * sc,
-        rx: 0, ry: q.ry, rz: 0, out: q.thin === 'y' ? [0, 1, 0] : unit(q.x, 0.004, q.z), delay: q.delay + rnd(0, 0.03), spin: spin(), arc: rnd(0.6, 1.4) });
-    }
-    for (let k = 0; k < FLAKES; k++) {                      // loose flakes of skin
-      b.skin.push({ slot: take(pools.skin, HEX.skin[1]), lx: rnd(-0.02, 0.02) * sc, ly: rnd(0.03, 0.12) * sc, lz: rnd(-0.015, 0.015) * sc,
-        sx: 0.02 * sc, sy: 0.03 * sc, sz: 0.002 * sc, rx: rnd(0, 6), ry: rnd(0, 6), rz: rnd(0, 6), out: unit(rnd(-1, 1), 0.5, rnd(-1, 1)),
-        delay: rnd(0, 0.06), spin: spin(), arc: rnd(0.6, 1.4) });
+        delay: rnd(0, SKIN_STAGGER), spin: [rnd(-SKIN_SPIN, SKIN_SPIN), rnd(-SKIN_SPIN, SKIN_SPIN), rnd(-SKIN_SPIN, SKIN_SPIN)] });
     }
     showInside(b);                                          // the insides are there from the start, under the skin
     bodies.push(b);
@@ -513,9 +518,9 @@
     if (all || force) { b.phase = 'pile'; b.pileT = 0; }
   }
 
-  // the peel: the energy ring rises; each piece of skin is ripped off the body the moment the shot lands
-  // and sucked into the gun along a low arc, faster and
-  // faster, tumbling and shrinking, until it vanishes in the muzzle
+  // the peel: the energy ring rises; each piece of the skin shell is pulled off the body the moment the
+  // shot lands, straight into the gun (a straight line from where it sat to the muzzle, faster and
+  // faster, tumbling a little and shrinking), and vanishes in the muzzle
   function peel(b) {
     const p = Math.min(1, b.t / PEEL_TIME), sc = b.sc, h = H_PERSON * sc;
     if (b.ring >= 0) {
@@ -527,20 +532,13 @@
     for (const s of b.skin) {
       const t = b.t - s.delay;
       const P0 = local(b, s.lx, s.ly, s.lz);
-      if (t <= 0 || !M) { put(pools.skin, s.slot, P0[0], P0[1], P0[2], s.rx, b.th + s.ry, s.rz, s.sx, s.sy, s.sz); keep.push(s); continue; }
-      // off the body: a jerk outwards (and a little up)
-      const r = Math.min(1, t / RIP_TIME), re = r * (2 - r);
-      const P1 = local(b, s.lx + s.out[0] * 0.012 * sc, s.ly + s.out[1] * 0.012 * sc, s.lz + s.out[2] * 0.012 * sc);
-      const A = [P0[0] + (P1[0] - P0[0]) * re, P0[1] + (P1[1] - P0[1]) * re, P0[2] + (P1[2] - P0[2]) * re];
-      const q = Math.min(1, Math.max(0, (t - RIP_TIME) / SUCK_TIME));
+      if (t <= 0 || !M) { put(pools.skin, s.slot, P0[0], P0[1], P0[2], 0, b.th, 0, s.sx, s.sy, s.sz); keep.push(s); continue; }
+      const q = Math.min(1, t / SUCK_TIME);
       if (q >= 1) { give(pools.skin, s.slot); continue; }    // in the gun
-      // into the gun: a quadratic curve from A over a raised midpoint to the muzzle, accelerating
-      const e = q * q, u = 1 - e, Cx = (A[0] + M[0]) / 2, Cy = Math.max(A[1], M[1]) + SUCK_ARC * s.arc, Cz = (A[2] + M[2]) / 2;
-      const X = u * u * A[0] + 2 * u * e * Cx + e * e * M[0];
-      const Y = u * u * A[1] + 2 * u * e * Cy + e * e * M[1];
-      const Z = u * u * A[2] + 2 * u * e * Cz + e * e * M[2];
-      const k = 1 - 0.85 * e, tt = Math.max(0, t - RIP_TIME * 0.5);
-      put(pools.skin, s.slot, X, Y, Z, s.rx + s.spin[0] * tt * 0.5, b.th + s.ry + s.spin[1] * tt * 0.5, s.rz + s.spin[2] * tt * 0.5, s.sx * k, s.sy * k, s.sz * k);
+      const e = 0.35 * q + 0.65 * q * q;                     // moving at once, then faster and faster
+      const X = P0[0] + (M[0] - P0[0]) * e, Y = P0[1] + (M[1] - P0[1]) * e, Z = P0[2] + (M[2] - P0[2]) * e;
+      const k = 1 - 0.85 * e;
+      put(pools.skin, s.slot, X, Y, Z, s.spin[0] * t, b.th + s.spin[1] * t, s.spin[2] * t, s.sx * k, s.sy * k, s.sz * k);
       keep.push(s);
     }
     b.skin = keep;
