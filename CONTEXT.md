@@ -258,11 +258,11 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 | residents | `window.scResidents` = `{ hit, knockDown, behead, gib, gibAround, alarm, blast, people, ignite, igniteAround, burning, skin, … }`. Since 2.0 `people` = the app's pedestrians + ours (a fresh array), and every call that takes a person accepts the **object or the id** (`hit().index` is the id, stable over time; see "People" below) |
 | drive | uses `scWalk.setDriver` / `onKey` / `setHelp` / `note` / `parkedCars`; takes traffic cars (`car.scTaken = true`, held and proxy hidden); `window.scDrive` = `{ driving, car, getIn, getOut, place }` (camera always behind the car; `car.jumping` during the Tesla jump: Space, the app's barrel roll – `startBarrelRoll`, 1.2 s, 0.16 up, one roll around the length – redone on our own car mesh; Shift is the handbrake) |
 | billboard | shootable via `scWalk.addTarget`, listens to `sc:blast`; `window.scBillboard` = `{ tilesLeft, postsLeft, center }` |
-| cops | `window.scCops` = `{ hearts, dead, officers, cars, spawnCar, hurt, burgers }` |
+| cops | `window.scCops` = `{ hearts, dead, officers, cars, spawnCar, hurt, burgers, skin, freeze, placeAt, ignite }` |
 | flamethrower | registers weapon `flamethrower` (`auto: true`, fires every 0.05 s while held); its fire blobs are one InstancedMesh (unlit); sets residents in a cone along the stream alight (`scResidents.ignite`) |
 | rocket launcher | registers weapon `rocket` with walk mode; every explosion is `scCore.damage({ kind: 'blast', … })`; while it's the selected weapon (`scWalk.weapon`), cuts the building under the crosshair ahead (`scBuildings.prepare` / `expect(p, r, { dir, prio: 'aim' })`), and again when it fires (`prio: 'fire'`) |
 | black hole | registers weapon `blackhole` (key 7); takes people via `scResidents.skin(p, 'blackhole')` / `scCops.skin(i, 'blackhole')`, traffic cars (`scBurst`, proxy hidden, moved off the map like drive's `hideGhost`), props via `scWalk.takeProp`; buildings via `scBuildings.well`; `window.scBlackhole` test hooks |
-| harpoon | registers weapon `harpoon` (key 8); takes residents via `scResidents.skin(p, 'harpoon')`, pins officers with `scCops.pin(i)` (a handle: `set(x, y, z, h, lean)`, `alive`, `release()`), hooks traffic cars (taken like drive does: `scTaken`, proxy hidden, moved off the map); `window.scHarpoon` test hooks |
+| cryo | registers weapon `cryo` (key 8, `auto`); takes residents via `scResidents.skin(p, 'frozen')` and draws them as statues, freezes officers with `scCops.freeze(i)` (a handle: `x, z, h`, `frost(f)`, `gone`, `shatter()`), ices traffic cars (taken like drive does: `scTaken`, proxy hidden, moved off the map); statues are shootable (`scWalk.addTarget`), listen to `sc:blast` / `sc:crush`; `window.scCryo` test hooks |
 | balloon | registers weapon `balloon` (key 9); takes residents via `scResidents.skin(p, 'balloon')`, officers via `scCops.skin(i, 'balloon')`; `scWalk.addTarget` (shooting a balloon pops it), listens to `sc:blast`; `window.scBalloon` test hooks |
 | monster | `scBuildings.list()` / `alive()` / `collapse(bd, { at, push, force, spread })`; dust from `scCore.puff` |
 | meteors | `scBuildings.list()` / `near()` / `prepare()` / `crater()` / `collapse()`, `scResidents.gibAround` / `blast` / `avoid` / `alarm`, `scWalk.wreck` / `igniteCar` / `propsNear` / `knockProp`, `scCore.lampsOut` / `smoke`; sends `sc:blast` and `damage({ kind: 'meteor' })`; `window.scMeteors` test hooks |
@@ -952,37 +952,53 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   Headless: skip drawing between screenshots (`scCore.onDraw(() => skip)`) or the simulation
   crawls (SwiftShader; dt is clamped to 0.05 per frame).
 
-## Kebab harpoon (savings-city-harpoon 1.0, cops 1.16, walk mode 1.37)
+## Cryo gun (savings-city-cryo 1.0, cops 1.17, walk mode 1.41) – replaced the kebab harpoon
 
-- A walk-mode weapon (key 8). The bolt is stepped every frame (speed `BOLT_SPEED`, a little drop):
-  per step the first solid thing on the segment – `rayBuildings`, `hitCar`, `hitProp`, the ground –
-  and before it every person whose body the segment crosses (`skewer`: residents from
-  `scResidents.people` with a bounding-box pre-check, officers from `scCops.officers()`; a cylinder
-  of `HIT_R` from the feet up to the head). Residents are taken with `skin(p, 'harpoon')` and drawn
-  by this script (instanced boxes, as in the black hole); officers stay the cops script's own.
-- On the shaft, victim i sits `TIP_GAP + i × GAP` behind the tip (sliding there), upright, with the
-  shaft through the torso; too low to stand (a bolt in the ground) they tip over towards the ground
-  (`lean`). Twitching is a rotation about the shaft that dies down, then a slump.
-- Cops 1.16 – `scCops.pin(i)`: the officer gets `cop.pinned` and `step` hands them to `stepPinned`
-  before anything else: the harpoon script sets their feet, they turn towards you and shoot with
-  `PINNED_AIM` (0.4 × their aim), and die after `PIN_BLEED` (6–11 s, cause `harpoon`); dead, they
-  hang limp. The officers' hit test uses the pinned height.
-- Cars: a traffic car that's hit becomes ours (batch geometry mesh, the traffic car moved off the
-  map, its driver out via `addRunner`); the bolt is stored in the car's coordinates. While the
-  mouse button is held (own `mousedown`/`mouseup` listeners, capture phase), the car accelerates
-  towards the gun point, turning so the hook trails; let go, it rolls on with friction; it stops
-  against you. A click while a car is hooked doesn't fire (walk mode still sends `sc:shot`). X
-  (`scWalk.onKey`), switching weapons, leaving walk mode, `CABLE_MAX` or a car pulled in all the
-  way cut the cable. Walk mode 1.37 only changes the help text (keys 0–8).
-- Test hooks: `scHarpoon.fire(o, d)`, `reel(on)`, `cut()`, `hooked`, `kebabs` (with `stop`: what
-  it stuck in). Headless, select the weapon first (`keyboard.press('Digit8')`), or the hook is cut
-  at once; `scResidents.freeze` keeps picking the same nearest person, so freeze far apart and set
-  `fx`/`fz` afterwards.
+- A walk-mode weapon (key 8, `auto: true` like the flamethrower: a shot every 0.05 s while the
+  button is held). Each shot finds where the beam ends from the eye along the crosshair –
+  `rayBuildings`, `hitCar`, the ground – and draws it from the muzzle: two additive `Basic` boxes
+  (a unit long along z, matrix written directly), frost flakes (an unlit instanced ring buffer like
+  the flamethrower's blobs) and a `dust` puff with a colour where it ends. The core's `classes()`
+  may not have `Basic` yet early on; the script falls back to walk mode's `classes().Basic`.
+- People: everyone whose body the beam crosses (by the ground plan within `BEAM_R`, and the beam's
+  height between their feet and head) freezes with `FREEZE_CHANCE` per shot: residents via
+  `skin(p, 'frozen')` (sc:kill cause `frozen`), drawn by this script as a statue – the resident
+  figure's boxes in their colours, legs swung ± `step` about the hip, the body leaning into the
+  step (`rotX(lean)` then `rotY(th)`) – frosting over from the feet up in `FROST_TIME` (each part's
+  colour lerps towards `ICE` as the frost front passes its height; two see-through Lambert boxes,
+  `depthWrite: false`, grow up from the feet as the ice shell). `alarm` around them.
+- Cops 1.17 – `scCops.freeze(i)`: the officer gets state `frozen` (not alive: no shooting, not hit
+  by their own target, no fire, not counted as a busy unit), sc:kill cause `frozen`, their own
+  model stays as it was (arms out to the gun) with a cloned material that `frost(f)` tints towards
+  `FROZEN_COLOR`; `shatter()` removes it; `gone` is true once it's removed (also when walk mode
+  stops and the officers are sent home: the cryo script then drops the statue). The harpoon's
+  `pin(i)` and the pinned officers are gone.
+- Shattering: walk mode's `addTarget` (a cylinder per statue; every gun, rockets via `hitTargets`),
+  `sc:blast` (within max(gib, knock, 0.25)), `sc:crush`, you walking into one (`BUMP_R`, moving
+  towards it), and a moving car within `CAR_HIT_R` (traffic with `speed > 0.1`, `scDrive.car`, a
+  sliding iced car). Chunks: an outer box (the colour of the body at that height, icy) and a red box
+  at 0.62 × its size set 0.22 off-centre along one axis, so the red shows on one face; 18 % are
+  mostly red. They tumble (rotation matrix per chunk), bounce once, land with a random yaw and
+  slide (`SLIDE_FRICTION`; `blocked()` bounces them off walls). After `MELT_AFTER` they melt over
+  `MELT_TIME` (sink to 20 %, shrink to 40 %) while a pink blob puddle grows under each; it stays
+  `PUDDLE_TIME` s, then shrinks away.
+- Cars: `CAR_FREEZE` s of beam on a traffic car (not static, not taken, burning or a police car the
+  cops hold) and it's ours like the harpoon's hooked cars were (batch geometry mesh with cloned
+  materials tinted icy, proxy scaled to 0, the traffic car moved off the map); it slides along its
+  heading at the traffic speed it had (0 if it was parked or held), `CAR_FRICTION`, turning at a
+  random `spin`. Its nose stops it at a wall (`blocked`), traffic or a parked car ahead (which stops
+  4 s), another iced car (which gets half its speed) or you; people within 0.085 are knocked down
+  (cause `car`). Traffic that runs into an iced car stops 3 s once, then drives through it. After
+  `ICE_CAR_TIME` the tint fades, the shell shrinks and a water puddle grows. The driver counts as
+  a `frozen` kill (not for an abandoned car).
+- Test hooks: `scCryo.fire(o, d)`, `freezeAt(x, z)`, `shatter(i, dx, dz, speed)`, `statues`,
+  `chunks`, `cars`. Headless: select the weapon first (`Digit8`) or the beam isn't drawn; fire a
+  loop of shots with `scTest.frames(3)` between them (one shot only has a chance to freeze).
 
 ## Balloonator (savings-city-balloon 1.0, walk mode 1.38)
 
 - A walk-mode weapon (key 9). The ampoule is a plain `K.Mesh` (vertex colours) stepped every frame
-  like the harpoon's bolt (`DART_SPEED`, a little drop): per step `rayBuildings`, `hitCar`,
+  like the (former) harpoon's bolt (`DART_SPEED`, a little drop): per step `rayBuildings`, `hitCar`,
   `hitProp`, the ground, a floating balloon (ray–sphere) and the nearest person whose body the
   segment crosses (residents from `scResidents.people` with a bounding-box pre-check, officers from
   `scCops.officers()`, skipping pinned ones). The first of these wins; a solid thing shatters it.
