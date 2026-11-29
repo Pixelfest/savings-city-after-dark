@@ -24,7 +24,12 @@ placeholder `https://your-savings-city-host.example/`.
   (`water`, since the 27 Nov build: tiles of lakes/canals, edited with `POST`/`DELETE /api/water {keys}`).
   While the page is open the app polls `GET /api/city/changes?since=<revision>` → 204 (nothing new),
   `{ reset: true }` (reload `/api/city`) or `{ revision, projects, deleted_projects, roads: {add, remove}, water: {add, remove} }`.
-  Auto layout (2.5) empties `water` in both, places the city next to the welcome sign and blocks `/api/water` edits.
+  Auto layout (3.0) empties `water` in both, places the city next to the welcome sign and blocks `/api/water` edits.
+  Its layout is a street plan first (a boulevard of two roads one tile apart – the app drives that as a pair
+  of one-way roads, see `a_()`-shaped one-way detection; runs of such a pair longer than 12 tiles without a
+  crossing would become a highway – plus blocks), then lots flush against block sides; roads are the sides of
+  the used blocks only. `scAutoLayout.preview({ …settings })` returns a layout for the server city without
+  reloading (for tuning).
   `facing` 0 = N, 1 = E, 2 = S, 3 = W (front door side).
 - The 3D code is in a lazily loaded chunk (`assets/CityCanvas-*.js`); it is not in a "Save page as"
   download – fetch it separately (DevTools → Network) when you need to read it.

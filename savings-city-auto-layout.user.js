@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Savings City – auto layout (tall in the centre)
+// @name         Savings City – auto layout (main street, tall in the centre)
 // @namespace    savings-city-tweaks
-// @version      2.5
-// @description  Shows the city rearranged: tallest buildings in the centre, smaller ones outward, with organically grown streets, next to the welcome sign, without water. View only – nothing is saved to the server.
+// @version      3.0
+// @description  Shows the city rearranged like a real town: a main boulevard from the welcome sign with the tallest buildings along it, city blocks around it, smaller buildings outward, every street part of a loop (no dead ends), no water. View only – nothing is saved to the server.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -21,28 +21,30 @@
  * Building shapes and heights come from the app's own code (found by the core script, savings-city-core),
  * so the layout uses exactly the footprints the app will draw.
  *
- * Algorithm ("ranked organic growth")
- *   The centre of the city is put just outside the welcome sign's free zone (SIGN_GAP tiles), on
- *   the side where the city stood before, so the city sits right next to its sign.
- *   Buildings are placed one at a time, tallest first, so the city grows outward from its centre
- *   like a real town: the tallest end up downtown, the smallest on the edges.
- *   For each building:
- *     1. Try every free spot and all 4 rotations around what's already built. A spot is free when
- *        it keeps GAP tiles from other buildings, stays clear of the welcome sign, and no existing
- *        road would run through it. Score = distance from the centre, with a gentle wobble
- *        (ORGANIC) so the outline isn't a perfect circle.
- *     2. For the best spots, find the cheapest road from the front door to the existing road
- *        network (Dijkstra; existing roads are nearly free, bends cost extra). Pick the spot with
- *        the best score + new-road length. Buildings therefore cluster along streets, and streets
- *        branch off each other like a tree instead of forming a grid.
- *     3. Place it and lay its road. Later buildings may never cut through existing roads, so
- *        every door stays connected.
- *   Then (RING_ROAD):
- *     4. A ring road is drawn around the city, RING_MARGIN tiles outside the outer buildings. The
- *        outline is smoothed (dents filled, spikes trimmed) and goes around the welcome sign's zone.
- *     5. Every dead end is extended with new road (at most CONNECT_MAX tiles) until it meets the
- *        ring or a part of the network that is far away along the roads, which creates loops.
- *     6. Whatever is still separate is joined to the main network.
+ * Algorithm ("planned town": street plan first, then lots)
+ *   1. Street plan. A main boulevard runs through the middle of the plan: two parallel roads one
+ *      tile apart (the app drives these as a divided road, one way each). Cross streets every
+ *      BLOCK_W tiles and parallel streets at BLOCK_D tiles cut the land into city blocks; blocks
+ *      near the boulevard are deep (room for big buildings back to back), outer blocks shallower.
+ *      The rows along the boulevard share its crossings; further out each row is shifted a little
+ *      (SHIFT), giving T-junctions instead of one rigid grid.
+ *   2. Lots. Only the k blocks nearest the centre may be used, k as small as possible (binary
+ *      search), so the outer blocks fill up instead of getting a house here and there. Buildings
+ *      are placed one at a time, tallest first. Every building stands inside one block, flush
+ *      against one of the block's sides with its front door on that street, and keeps GAP tiles
+ *      from its neighbours in the block (two buildings of DENSE_FLOORS or more may stand wall to
+ *      wall, like a real downtown). Of all such spots (every allowed block, every rotation)
+ *      the one with the lowest score wins: distance from the centre, measured so the city stretches
+ *      along the boulevard (STRETCH), minus a bonus for facing the boulevard (MAIN_BONUS) and for
+ *      closing up to a neighbour or a block corner (SNUG, so frontages fill up without slivers).
+ *      So the tallest buildings line the boulevard downtown, smaller ones fill the blocks outward,
+ *      and small buildings later fill the gaps the big ones left.
+ *   3. Consolidation. Thinly used blocks are emptied when their buildings fit in the gaps of the
+ *      other used blocks (and the rest of the city stays in one piece), so the edge stays compact.
+ *   4. Roads = the four sides of every block that has a building (plus the boulevard). Every road
+ *      is part of a block's loop, so there are no dead ends and everything is connected.
+ *   5. The whole plan is moved next to the welcome sign, on the side where the city stood before,
+ *      with the boulevard pointing at the sign; the boulevard runs up to it (ENTRANCE).
  *
  * While the layout is on, requests that would save positions or roads are blocked, so the
  * real (server) city is never changed. Turn the layout off to place buildings or roads.
@@ -51,17 +53,19 @@
   'use strict';
 
   // ---- settings -------------------------------------------------------------------------
-  const GAP = 1;            // empty tiles between buildings (0 = may touch; roads need 1 to pass between)
-  const ORGANIC = 0.35;     // 0 = round, tidy blob; higher = more irregular outline and placement
-  const ROAD_WEIGHT = 0.6;  // how strongly buildings prefer spots that need little new road
-  const TURN_COST = 0.6;    // higher = straighter roads with fewer bends
-  const CANDIDATES = 14;    // best spots per building that get a road check
-  const SIGN_MARGIN = 5;    // tiles to keep free around the welcome sign (app rule)
-  const SIGN_GAP = 2;       // centre of the city: this many tiles beyond the sign's free zone
-  const RING_ROAD = false;  // road around the whole city, with the loose ends connected to it
-  const RING_MARGIN = 2;    // tiles between the outermost buildings and the ring road
-  const CONNECT_MAX = 12;   // longest new road (tiles) used to connect a dead end
-  const MIN_LOOP = 8;       // a dead end only connects to road at least this far away along the roads
+  const GAP = 1;              // empty tiles between buildings in the same block …
+  const DENSE_FLOORS = 10;    // … except between two buildings this tall or taller: downtown stands wall to wall
+  const BLOCK_W = [8, 7, 9, 8, 7, 9];   // block lengths along the boulevard (tiles), repeated
+  const BLOCK_D = [7, 6, 5, 5, 4, 4, 4, 4, 4, 4, 4, 4]; // block depths, from the boulevard outward
+  const SHIFT = 3;            // the outer rows of blocks are shifted up to this many tiles along the boulevard
+  const STRETCH = 0.75;       // < 1: the city is longer along the boulevard than across it
+  const ORGANIC = 2;          // wobble (in tiles) in which blocks are used first, so the outline isn't a neat oval
+  const MAIN_BONUS = 3;       // how much a building likes a spot on the boulevard (in tiles of distance)
+  const SNUG = 1.2;           // bonus per side that closes up to a neighbour or a block corner
+  const CONSOLIDATE = 0.5;    // empty used blocks filled less than this (share of the block), if their buildings fit elsewhere
+  const SIGN_MARGIN = 5;      // tiles to keep free around the welcome sign (app rule)
+  const SIGN_GAP = 4;         // empty tiles between the sign's free zone and the city
+  const ENTRANCE = true;      // run the boulevard on up to the welcome sign's free zone
   // ---------------------------------------------------------------------------------------
 
   const KEY = 'sc-tweaks:layout';
@@ -78,30 +82,9 @@
 
   // ---------- layout ----------
   // Facing = side of the front door: 0=N 1=E 2=S 3=W.
-  const DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];          // moves between grid points: E S W N
-
-  // Small deterministic pseudo-random number in [0,1) per string, so the layout is stable.
-  function rand(str) {
-    let h = 2166136261;
-    for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
-    return ((h >>> 0) % 100000) / 100000;
-  }
-
-  // Min-heap for Dijkstra.
-  class Heap {
-    constructor() { this.a = []; }
-    get size() { return this.a.length; }
-    push(x) { const a = this.a; a.push(x); let i = a.length - 1;
-      while (i) { const p = (i - 1) >> 1; if (a[p][0] <= a[i][0]) break; [a[p], a[i]] = [a[i], a[p]]; i = p; } }
-    pop() { const a = this.a, top = a[0], last = a.pop();
-      if (a.length) { a[0] = last; let i = 0;
-        for (;;) { const l = 2 * i + 1, r = l + 1; let m = i;
-          if (l < a.length && a[l][0] < a[m][0]) m = l; if (r < a.length && a[r][0] < a[m][0]) m = r;
-          if (m === i) break; [a[m], a[i]] = [a[i], a[m]]; i = m; } }
-      return top; }
-  }
-
-  function layout(m, projects) {
+  const DEFAULTS = { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE };
+  function layout(m, projects, o = DEFAULTS) {
+    const { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE } = { ...DEFAULTS, ...o };
     const placed = m.v(projects);                       // only projects that are on the map
     if (!placed.length || !placed[0].fp || typeof placed[0].fp.w !== 'number') throw new Error('unexpected footprint data');
     const byId = new Map(projects.map((p) => [p.id, p]));
@@ -111,279 +94,249 @@
       try { const c = m.S(fp); if (Array.isArray(c) && c.length) return c; } catch {}
       const c = []; for (let x = 0; x < fp.w; x++) for (let y = 0; y < fp.d; y++) c.push([x, y]); return c;
     };
+    const tk = (x, y) => x + ',' + y;
+    // small deterministic pseudo-random number in [0,1) per string, so the layout is stable
+    const rand = (str) => { let h = 2166136261;
+      for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+      return ((h >>> 0) % 100000) / 100000; };
 
     const items = placed.map((b) => {
-      const p = byId.get(b.id);
-      return { id: String(b.id), base: b.fp.base ?? b.fp, floors: floors(p), hours: hours(p), oldX: b.gx, oldY: b.gy };
+      const p = byId.get(b.id), base = b.fp.base ?? b.fp;
+      // the four rotations: size, cells and door edges relative to the corner (doors move with the building)
+      const rots = [0, 1, 2, 3].map((f) => {
+        const fp = m.A(base, f);
+        const doors = m.a(0, 0, base, f).map((k) => { const [x, y, t] = k.split(','); return [+x, +y, t]; });
+        return { f, w: fp.w, d: fp.d, cells: cellsOf(fp), doors };
+      });
+      return { id: String(b.id), base, rots, floors: floors(p), hours: hours(p), oldX: b.gx, oldY: b.gy };
     });
     items.sort((a, b) => b.floors - a.floors || b.hours - a.hours || a.id.localeCompare(b.id));   // tallest first
 
     const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
     const ox = mean(items.map((i) => i.oldX)), oy = mean(items.map((i) => i.oldY));   // where the city stood
 
-    // Area around the welcome sign where nothing may go.
+    // Welcome sign: its free zone, and which way the boulevard runs (towards where the city stood).
     const sign = Array.isArray(m.n) ? m.n : [];
-    let nearSign = () => false, cx = Math.round(ox), cy = Math.round(oy);
+    let zone = null, horiz = true, dir = 1;
     if (sign.length) {
-      const x0 = Math.min(...sign.map((t) => t[0])) - SIGN_MARGIN, x1 = Math.max(...sign.map((t) => t[0])) + SIGN_MARGIN;
-      const y0 = Math.min(...sign.map((t) => t[1])) - SIGN_MARGIN, y1 = Math.max(...sign.map((t) => t[1])) + SIGN_MARGIN;
-      nearSign = (x, y) => x >= x0 && x <= x1 && y >= y0 && y <= y1;
-      // centre of the city: from the middle of the sign towards where the city stood, just past the free zone
-      const sx = (x0 + x1 + 1) / 2, sy = (y0 + y1 + 1) / 2;
-      let dx = ox - sx, dy = oy - sy; const len = Math.hypot(dx, dy);
-      if (len < 1e-6) { dx = dy = Math.SQRT1_2; } else { dx /= len; dy /= len; }
-      const reach = Math.min(Math.abs(dx) > 1e-6 ? (x1 + 1 - x0) / 2 / Math.abs(dx) : Infinity,
-        Math.abs(dy) > 1e-6 ? (y1 + 1 - y0) / 2 / Math.abs(dy) : Infinity);       // centre → edge of the zone
-      cx = Math.round(sx + dx * (reach + SIGN_GAP)); cy = Math.round(sy + dy * (reach + SIGN_GAP));
+      zone = { x0: Math.min(...sign.map((t) => t[0])) - SIGN_MARGIN, x1: Math.max(...sign.map((t) => t[0])) + SIGN_MARGIN,
+        y0: Math.min(...sign.map((t) => t[1])) - SIGN_MARGIN, y1: Math.max(...sign.map((t) => t[1])) + SIGN_MARGIN };
+      zone.cx = (zone.x0 + zone.x1 + 1) / 2; zone.cy = (zone.y0 + zone.y1 + 1) / 2;
+      const dx = ox - zone.cx, dy = oy - zone.cy;
+      horiz = Math.abs(dx) >= Math.abs(dy);
+      dir = (horiz ? dx : dy) >= 0 ? 1 : -1;
     }
 
-    const occ = new Map();        // tile "x,y" → building id
-    const keepOut = new Set();    // tiles within GAP of a building (no other building there)
-    const roads = new Set();      // road keys "x,y,h|v"
-    const nodes = new Set();      // grid points that are on a road
-    let bx0 = cx, bx1 = cx, by0 = cy, by1 = cy;   // bounding box of everything so far
-    const tk = (x, y) => x + ',' + y;
+    // ---- 1. street plan, in plan coordinates: u along the boulevard, v across (boulevard = lines v 0 and 1)
+    const NU = 9;
+    const us = [-Math.floor(BLOCK_W[0] / 2)];
+    for (let i = 0, u = us[0]; i < NU; i++) us.push(u += BLOCK_W[i % BLOCK_W.length]);
+    for (let i = 1, u = us[0]; i <= NU; i++) us.unshift(u -= BLOCK_W[i % BLOCK_W.length]);
+    const vs = [0, 1];
+    for (let i = 0, v = 0; i < BLOCK_D.length; i++) vs.unshift(v -= BLOCK_D[i]);
+    for (let i = 0, v = 1; i < BLOCK_D.length; i++) vs.push(v += BLOCK_D[i]);
+    const toWorld = (u0, u1, v0, v1) => (horiz ? { x0: u0, x1: u1, y0: v0, y1: v1 } : { x0: v0, x1: v1, y0: u0, y1: u1 });
 
-    // The two tiles on either side of a road edge.
-    const sides = (k) => { const [x, y, t] = k.split(','); const a = +x, b = +y;
-      return t === 'h' ? [tk(a, b - 1), tk(a, b)] : [tk(a - 1, b), tk(a, b)]; };
-    const edgeKey = (x, y, d) => d === 0 ? `${x},${y},h` : d === 1 ? `${x},${y},v` : d === 2 ? `${x - 1},${y},h` : `${x},${y - 1},v`;
-    const edgeOk = (k) => { const [p, q] = sides(k);
-      if (occ.has(p) && occ.has(q)) return false;                       // would run between/through buildings
-      const [x, y] = k.split(',').map(Number); return !nearSign(x, y); };
-    const addRoad = (k) => { roads.add(k); const [x, y, t] = k.split(','); const a = +x, b = +y;
-      nodes.add(tk(a, b)); nodes.add(t === 'h' ? tk(a + 1, b) : tk(a, b + 1)); };
-
-    // Cheapest road from the door to the existing network (Dijkstra with a turn penalty,
-    // existing roads are almost free, so new roads branch off old ones like real streets).
-    function route(doorKeys, limit) {
-      if (!nodes.size) return [];
-      const src = new Set(); for (const k of doorKeys) { const [x, y, t] = k.split(',').map((v, i) => i < 2 ? +v : v);
-        src.add(tk(x, y)); src.add(t === 'h' ? tk(x + 1, y) : tk(x, y + 1)); }
-      for (const s of src) if (nodes.has(s)) return [];
-      const X0 = bx0 - 6, X1 = bx1 + 6, Y0 = by0 - 6, Y1 = by1 + 6;
-      const dist = new Map(), prev = new Map(), h = new Heap();
-      for (const s of src) { const [x, y] = s.split(',').map(Number); const st = `${x},${y},-1`; dist.set(st, 0); h.push([0, x, y, -1]); }
-      while (h.size) {
-        const [c, x, y, d] = h.pop(); const st = `${x},${y},${d}`;
-        if (c > dist.get(st) || c > limit) continue;
-        if (nodes.has(tk(x, y)) && d !== -1) {               // reached the network: walk back
-          const path = []; let cur = st;
-          while (prev.has(cur)) { const [k, p] = prev.get(cur); path.push(k); cur = p; }
-          return path;
-        }
-        for (let nd = 0; nd < 4; nd++) {
-          const nx = x + DIRS[nd][0], ny = y + DIRS[nd][1];
-          if (nx < X0 || nx > X1 || ny < Y0 || ny > Y1) continue;
-          const k = edgeKey(x, y, nd); if (!edgeOk(k)) continue;
-          const nc = c + (roads.has(k) ? 0.05 : 1) + (d !== -1 && d !== nd ? TURN_COST : 0);
-          const ns = `${nx},${ny},${nd}`;
-          if (nc < (dist.get(ns) ?? Infinity)) { dist.set(ns, nc); prev.set(ns, [k, st]); h.push([nc, nx, ny, nd]); }
-        }
+    const blocks = [];
+    const medianJ = vs.indexOf(0);
+    for (let j = 0; j + 1 < vs.length; j++) {
+      // the rows along the boulevard share its crossings; further out each row of blocks is shifted
+      // a little (T-junctions instead of one rigid grid)
+      const ring = j < medianJ ? medianJ - 1 - j : j - medianJ - 1;
+      const shift = ring >= 1 ? Math.round((2 * rand('row' + j) - 1) * SHIFT) : 0;
+      for (let i = 0; i + 1 < us.length; i++) {
+      const v0 = vs[j], v1 = vs[j + 1];
+      const b = { i, j, ...toWorld(us[i] + shift, us[i + 1] + shift, v0, v1), median: v0 === 0 && v1 === 1, items: [], used: 0 };
+      b.area = (b.x1 - b.x0) * (b.y1 - b.y0);
+      // which door side looks out on the boulevard (−1: none)
+      b.mainSide = v1 === 0 ? (horiz ? 2 : 1) : v0 === 1 ? (horiz ? 0 : 3) : -1;
+      // road edges along each side, by facing (0=N 1=E 2=S 3=W)
+      const n = [], e = [], s = [], w = [];
+      for (let x = b.x0; x < b.x1; x++) { n.push(`${x},${b.y0},h`); s.push(`${x},${b.y1},h`); }
+      for (let y = b.y0; y < b.y1; y++) { w.push(`${b.x0},${y},v`); e.push(`${b.x1},${y},v`); }
+      b.sides = [new Set(n), new Set(e), new Set(s), new Set(w)];
+      blocks.push(b);
       }
-      return null;   // no connection possible
     }
+    // blocks that touch (at a side or a corner) share road
+    const touch = (a, b) => a !== b && a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1;
 
-    for (const it of items) {
-      // 1. collect free spots near the centre, for all 4 rotations
-      const cands = [];
-      for (let f = 0; f < 4; f++) {
-        const fp = m.A(it.base, f), cells = cellsOf(fp);
-        for (let gx = bx0 - fp.w - GAP - 2; gx <= bx1 + GAP + 2; gx++) {
-          for (let gy = by0 - fp.d - GAP - 2; gy <= by1 + GAP + 2; gy++) {
-            let ok = true;
-            const mine = new Set();
-            for (const [a, b] of cells) { const x = gx + a, y = gy + b, k = tk(x, y);
-              if (occ.has(k) || keepOut.has(k) || nearSign(x, y)) { ok = false; break; } mine.add(k); }
-            if (!ok) continue;
-            const doors = m.a(gx, gy, it.base, f);
-            if (!doors.length || doors.some((k) => { const [p, q] = sides(k); return occ.has(p) || occ.has(q) || nearSign(+k.split(',')[0], +k.split(',')[1]); })) continue;
-            // existing roads may run along the building, never through it
-            let through = false;
-            for (const [a, b] of cells) { const x = gx + a, y = gy + b;
-              if ((roads.has(`${x},${y + 1},h`) && mine.has(tk(x, y + 1))) || (roads.has(`${x + 1},${y},v`) && mine.has(tk(x + 1, y)))) { through = true; break; } }
-            if (through) continue;
-            const mx = gx + fp.w / 2 - 0.5 - cx, my = gy + fp.d / 2 - 0.5 - cy;
-            // distance from the centre, slightly stretched and wobbled so the outline isn't a perfect circle
-            const ang = Math.atan2(my, mx);
-            const wobble = 1 + ORGANIC * (0.6 * Math.sin(3 * ang + 1.3) + 0.4 * Math.sin(5 * ang + 0.4));
-            const score = Math.hypot(mx, my) / wobble + ORGANIC * 1.5 * rand(`${it.id}:${gx}:${gy}:${f}`);
-            cands.push({ score, gx, gy, f, fp, cells, doors });
-          }
-        }
-      }
-      cands.sort((a, b) => a.score - b.score);
+    // ---- 2. lots
+    const occ = new Map();        // tile → building id
+    const near = new Map();       // tile → number of buildings in the same block within GAP of it
+    const nearLow = new Map();    // the same, counting only buildings below DENSE_FLOORS
+    const dense = (it) => it.floors >= DENSE_FLOORS;   // tall buildings may stand wall to wall
+    const inBlock = (b, x, y) => x >= b.x0 && x < b.x1 && y >= b.y0 && y < b.y1;
 
-      // 2. among the best spots, prefer one close to an existing road
+    // score of a building centre: distance from the plan's centre, stretched along the boulevard
+    const dist = (mx, my) => { const u = horiz ? mx : my, v = (horiz ? my : mx) - 0.5; return Math.hypot(u * STRETCH, v); };
+
+    function bestSpot(it, allowed) {
       let best = null;
-      for (const c of cands.slice(0, CANDIDATES)) {
-        const path = route(c.doors, best ? (best.total - c.score) / ROAD_WEIGHT : Infinity);
-        if (path === null) continue;
-        const total = c.score + ROAD_WEIGHT * path.filter((k) => !roads.has(k)).length;
-        if (!best || total < best.total) best = { ...c, path, total };
-      }
-      if (!best) throw new Error('no room for ' + it.id);
-
-      // 3. commit
-      Object.assign(it, { gx: best.gx, gy: best.gy, facing: best.f });
-      for (const [a, b] of best.cells) {
-        const x = best.gx + a, y = best.gy + b; occ.set(tk(x, y), it.id);
-        for (let dx = -GAP; dx <= GAP; dx++) for (let dy = -GAP; dy <= GAP; dy++) keepOut.add(tk(x + dx, y + dy));
-      }
-      for (const k of [...best.doors, ...best.path]) addRoad(k);
-      bx0 = Math.min(bx0, best.gx); by0 = Math.min(by0, best.gy);
-      bx1 = Math.max(bx1, best.gx + best.fp.w); by1 = Math.max(by1, best.gy + best.fp.d);
-    }
-
-    if (RING_ROAD) ringRoad();
-
-    // ---------- ring road around the city + connecting the loose ends ----------
-    function ringRoad() {
-      const doorSet = new Set();
-      for (const it of items) for (const k of m.a(it.gx, it.gy, it.base, it.facing)) doorSet.add(k);
-
-      // 1. the area the ring encloses: everything within RING_MARGIN tiles of a building,
-      //    rounded off and with holes and notches filled
-      const pad = RING_MARGIN + 8;
-      const X0 = bx0 - pad, Y0 = by0 - pad, W = bx1 - bx0 + 2 * pad, H = by1 - by0 + 2 * pad;
-      const idx = (x, y) => (y - Y0) * W + (x - X0);
-      const inGrid = (x, y) => x >= X0 && y >= Y0 && x < X0 + W && y < Y0 + H;
-      const dilate = (src, r) => {
-        const out = new Uint8Array(W * H), rr = (r + 0.5) ** 2, R = Math.ceil(r);
-        for (let y = Y0; y < Y0 + H; y++) for (let x = X0; x < X0 + W; x++) {
-          if (!src[idx(x, y)]) continue;
-          for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++)
-            if (dx * dx + dy * dy <= rr && inGrid(x + dx, y + dy)) out[idx(x + dx, y + dy)] = 1;
-        }
-        return out;
-      };
-      const invert = (a) => a.map((v) => 1 - v);
-      const core = new Uint8Array(W * H);
-      for (const k of occ.keys()) { const [x, y] = k.split(',').map(Number); core[idx(x, y)] = 1; }
-      // dilate by margin + 3, then erode by 3 ("closing"): smooths dents in the outline
-      let area = invert(dilate(invert(dilate(core, RING_MARGIN + 3)), 3));
-      const keep = dilate(core, RING_MARGIN);
-      for (let i = 0; i < area.length; i++) area[i] |= keep[i];
-      // the welcome-sign zone (+1) is pulled inside if the ring would get close to it
-      const zone = [];
-      for (let y = Y0; y < Y0 + H; y++) for (let x = X0; x < X0 + W; x++)
-        if (nearSign(x, y) || nearSign(x + 1, y) || nearSign(x, y + 1) || nearSign(x + 1, y + 1)) zone.push(idx(x, y));
-      if (zone.length) {
-        const zoneSet = new Set(zone), near = dilate(area, 2);
-        if (zone.some((i) => near[i])) for (let y = Y0; y < Y0 + H; y++) for (let x = X0; x < X0 + W; x++) {
-          if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].some(([dx, dy]) => inGrid(x + dx, y + dy) && zoneSet.has(idx(x + dx, y + dy)))) area[idx(x, y)] = 1;
-        }
-      }
-      // fill notches (outside tiles mostly surrounded) and trim spikes, so the ring has few zigzags
-      const n4 = (a, x, y) => [[1, 0], [-1, 0], [0, 1], [0, -1]].reduce((s, [dx, dy]) => s + (inGrid(x + dx, y + dy) ? a[idx(x + dx, y + dy)] : 0), 0);
-      for (let pass = 0, changed = true; changed && pass < 30; pass++) {
-        changed = false;
-        for (let y = Y0 + 1; y < Y0 + H - 1; y++) for (let x = X0 + 1; x < X0 + W - 1; x++) {
-          const i = idx(x, y), c = n4(area, x, y);
-          if (!area[i] && c >= 3) { area[i] = 1; changed = true; }
-          else if (area[i] && !keep[i] && c <= 1) { area[i] = 0; changed = true; }
-        }
-      }
-      // fill holes: whatever can't be reached from the edge of the grid is inside
-      const outside = new Uint8Array(W * H), stack = [];
-      for (let x = X0; x < X0 + W; x++) stack.push([x, Y0], [x, Y0 + H - 1]);
-      for (let y = Y0; y < Y0 + H; y++) stack.push([X0, y], [X0 + W - 1, y]);
-      while (stack.length) {
-        const [x, y] = stack.pop(); if (!inGrid(x, y)) continue;
-        const i = idx(x, y); if (outside[i] || area[i]) continue;
-        outside[i] = 1; stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);
-      }
-      const inside = (x, y) => inGrid(x, y) && !outside[idx(x, y)];
-
-      // 2. the ring = every grid line between an inside and an outside tile
-      for (let y = Y0; y < Y0 + H; y++) for (let x = X0; x < X0 + W; x++) {
-        if (!inside(x, y)) continue;
-        const edges = [];
-        if (!inside(x, y - 1)) edges.push(`${x},${y},h`);
-        if (!inside(x, y + 1)) edges.push(`${x},${y + 1},h`);
-        if (!inside(x - 1, y)) edges.push(`${x},${y},v`);
-        if (!inside(x + 1, y)) edges.push(`${x + 1},${y},v`);
-        for (const k of edges) if (edgeOk(k)) addRoad(k);
-      }
-
-      // road graph helpers
-      const graph = () => {
-        const adj = new Map();
-        const add = (a, b, k) => { (adj.get(a) || adj.set(a, []).get(a)).push([b, k]); };
-        for (const k of roads) { const [x, y, t] = k.split(','); const a = tk(+x, +y), b = t === 'h' ? tk(+x + 1, +y) : tk(+x, +y + 1); add(a, b, k); add(b, a, k); }
-        return adj;
-      };
-      const bounds = [X0, Y0, X0 + W, Y0 + H];
-      // Dijkstra over grid points; edgeCost(k) → number, or null when not allowed
-      function search(srcs, isTarget, edgeCost, limit) {
-        const dist = new Map(), prev = new Map(), h = new Heap();
-        for (const s of srcs) { const [x, y] = s.split(',').map(Number); dist.set(`${x},${y},-1`, 0); h.push([0, x, y, -1]); }
-        while (h.size) {
-          const [c, x, y, d] = h.pop(); const st = `${x},${y},${d}`;
-          if (c > dist.get(st) || c > limit) continue;
-          if (d !== -1 && isTarget(tk(x, y))) {
-            const path = []; let cur = st;
-            while (prev.has(cur)) { const [k, p] = prev.get(cur); path.push(k); cur = p; }
-            return path;
-          }
-          for (let nd = 0; nd < 4; nd++) {
-            const nx = x + DIRS[nd][0], ny = y + DIRS[nd][1];
-            if (nx < bounds[0] || nx > bounds[2] || ny < bounds[1] || ny > bounds[3]) continue;
-            const k = edgeKey(x, y, nd); if (!edgeOk(k)) continue;
-            const ec = edgeCost(k); if (ec == null) continue;
-            const nc = c + ec + (d !== -1 && d !== nd ? TURN_COST : 0), ns = `${nx},${ny},${nd}`;
-            if (nc < (dist.get(ns) ?? Infinity)) { dist.set(ns, nc); prev.set(ns, [k, st]); h.push([nc, nx, ny, nd]); }
+      for (const b of blocks) {
+        if (b.median || !allowed(b)) continue;
+        const bw = b.x1 - b.x0, bd = b.y1 - b.y0;
+        for (const r of it.rots) {
+          if (r.w > bw || r.d > bd) continue;
+          const f = r.f;
+          // positions flush against side f of the block
+          const spots = [];
+          if (f === 0 || f === 2) { const gy = f === 0 ? b.y0 : b.y1 - r.d; for (let gx = b.x0; gx <= b.x1 - r.w; gx++) spots.push([gx, gy]); }
+          else { const gx = f === 3 ? b.x0 : b.x1 - r.w; for (let gy = b.y0; gy <= b.y1 - r.d; gy++) spots.push([gx, gy]); }
+          for (const [gx, gy] of spots) {
+            let ok = true;
+            const keepOut = dense(it) ? nearLow : near;
+            for (const [a, c] of r.cells) { const k = tk(gx + a, gy + c); if (occ.has(k) || keepOut.has(k)) { ok = false; break; } }
+            if (!ok) continue;
+            if (!r.doors.every(([x, y, t]) => b.sides[f].has(`${x + gx},${y + gy},${t}`))) continue;
+            let score = dist(gx + r.w / 2 - 0.5, gy + r.d / 2 - 0.5);
+            if (f === b.mainSide) score -= MAIN_BONUS;
+            // snug: the tiles just beside the building along its street are a block end, a neighbour or its gap
+            const ends = f === 0 || f === 2
+              ? [[gx - 1, f === 0 ? gy : gy + r.d - 1], [gx + r.w, f === 0 ? gy : gy + r.d - 1]]
+              : [[f === 3 ? gx : gx + r.w - 1, gy - 1], [f === 3 ? gx : gx + r.w - 1, gy + r.d]];
+            for (const [x, y] of ends) if (!inBlock(b, x, y) || near.has(tk(x, y))) score -= SNUG;
+            score += 1e-4 * (Math.abs(gx) + Math.abs(gy) + f);   // deterministic tie-break
+            if (!best || score < best.score) best = { score, b, r, gx, gy };
           }
         }
-        return null;
       }
+      return best;
+    }
 
-      // 3. loose ends: extend each dead end with new road until it meets the ring or a part of
-      //    the network that is far away along the roads (so it makes a real loop, not a U-turn)
-      const leaves = () => { const adj = graph(); return [[...adj].filter(([, e]) => e.length === 1).map(([n]) => n).sort(), adj]; };
-      const [first] = leaves();
-      for (const leaf of first) {
-        const adj = graph();
-        const e = adj.get(leaf); if (!e || e.length !== 1) continue;      // already fixed by an earlier link
-        const [nb, k] = e[0];
-        if (doorSet.has(k) && adj.get(nb).length >= 3) continue;         // little stub of a door next to a junction
-        const hops = new Map([[leaf, 0]]), q = [leaf];                    // road distance from this dead end
-        while (q.length) { const a = q.shift(), hd = hops.get(a); if (hd >= MIN_LOOP) continue;
-          for (const [b] of adj.get(a) || []) if (!hops.has(b)) { hops.set(b, hd + 1); q.push(b); } }
-        const path = search([leaf], (n) => n !== leaf && nodes.has(n) && !(hops.get(n) < MIN_LOOP),
-          (k2) => (roads.has(k2) ? null : 1), CONNECT_MAX);
-        if (path) for (const k2 of path) addRoad(k2);
-      }
-
-      // 4. make sure everything is one network (the ring may still be separate)
-      for (let guard = 0; guard < 20; guard++) {
-        const adj = graph(), comp = new Map(); let id = 0;
-        for (const n of adj.keys()) {
-          if (comp.has(n)) continue;
-          const st = [n]; comp.set(n, id);
-          while (st.length) for (const [b] of adj.get(st.pop())) if (!comp.has(b)) { comp.set(b, id); st.push(b); }
-          id++;
+    // mark (+1) or unmark (−1) a building's tiles and the gap around it (inside its own block only)
+    const bump = (m, k, d) => { const n = (m.get(k) || 0) + d; n ? m.set(k, n) : m.delete(k); };
+    function mark(it, d) {
+      const b = it.block;
+      for (const [a, c] of it.rot.cells) {
+        const x = it.gx + a, y = it.gy + c;
+        d > 0 ? occ.set(tk(x, y), it.id) : occ.delete(tk(x, y));
+        for (let dx = -GAP; dx <= GAP; dx++) for (let dy = -GAP; dy <= GAP; dy++) {
+          if (!inBlock(b, x + dx, y + dy)) continue;
+          const k = tk(x + dx, y + dy); bump(near, k, d); if (!dense(it)) bump(nearLow, k, d);
         }
-        if (id <= 1) break;
-        const size = Array(id).fill(0); for (const c of comp.values()) size[c]++;
-        const main = size.indexOf(Math.max(...size));
-        const other = [...comp].filter(([, c]) => c !== main).map(([n]) => n);
-        const path = search(other, (n) => comp.get(n) === main, (k2) => (roads.has(k2) ? 0.05 : 1), Infinity);
-        if (!path) break;
-        for (const k2 of path) addRoad(k2);
       }
     }
+    function put(it, s) {
+      Object.assign(it, { gx: s.gx, gy: s.gy, facing: s.r.f, block: s.b, rot: s.r });
+      s.b.items.push(it); s.b.used += s.r.cells.length;
+      mark(it, 1);
+    }
+    function take(it) {
+      mark(it, -1);
+      const b = it.block;
+      b.items.splice(b.items.indexOf(it), 1); b.used -= it.rot.cells.length;
+      it.block = null;
+    }
+
+    // Only the k blocks nearest the centre may be built on: the smallest k that holds every building
+    // (binary search), so the outer blocks fill up too instead of getting a house here and there.
+    const nearest = blocks.filter((b) => !b.median)
+      .map((b) => ({ b, s: dist((b.x0 + b.x1) / 2 - 0.5, (b.y0 + b.y1) / 2 - 0.5) + ORGANIC * rand('block' + b.i + ',' + b.j) }))
+      .sort((p, q) => p.s - q.s).map((p) => p.b);
+    const placeAll = (k) => {
+      occ.clear(); near.clear(); nearLow.clear();
+      for (const b of blocks) { b.items = []; b.used = 0; }
+      const allowed = new Set(nearest.slice(0, k));
+      for (const it of items) {
+        const s = bestSpot(it, (b) => allowed.has(b));
+        if (!s) return false;
+        put(it, s);
+      }
+      return true;
+    };
+    let lo = 1, hi = nearest.length;
+    if (!placeAll(hi)) throw new Error('no room for all buildings');
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (placeAll(mid)) hi = mid; else lo = mid + 1; }
+    placeAll(hi);
+
+    // which blocks get roads: used ones, plus the boulevard next to them
+    const isUsed = (b) => b.items.length > 0;
+    const roadBlocks = () => blocks.filter((b) => isUsed(b) || (b.median && blocks.some((n) => isUsed(n) && touch(b, n)
+      && Math.min(b.x1, n.x1) - Math.max(b.x0, n.x0) + Math.min(b.y1, n.y1) - Math.max(b.y0, n.y0) > 0)));   // along a side
+    // the road blocks form one piece (blocks touching at a side or a corner share road)
+    const connected = (list) => {
+      if (!list.length) return true;
+      const seen = new Set([list[0]]), st = [list[0]];
+      while (st.length) { const b = st.pop(); for (const n of list) if (!seen.has(n) && touch(b, n)) { seen.add(n); st.push(n); } }
+      return seen.size === list.length;
+    };
+
+    // ---- 3. consolidation: empty thinly used blocks whose buildings fit in the other used blocks
+    for (let changed = true, guard = 0; changed && guard < 40; guard++) {
+      changed = false;
+      const thin = blocks.filter((b) => isUsed(b) && b.used / b.area < CONSOLIDATE).sort((a, b) => a.used / a.area - b.used / b.area);
+      for (const b of thin) {
+        const moving = [...b.items];
+        const was = moving.map((it) => ({ b, r: it.rot, gx: it.gx, gy: it.gy }));
+        for (const it of moving) take(it);
+        const moved = [];
+        for (const it of moving) {
+          const s = bestSpot(it, (o) => o !== b && isUsed(o));
+          if (!s) break;
+          put(it, s); moved.push(it);
+        }
+        if (moved.length === moving.length && connected(roadBlocks())) { changed = true; break; }
+        // didn't work out: put everything back where it was
+        for (const it of moved) take(it);
+        moving.forEach((it, n) => put(it, was[n]));
+      }
+    }
+
+    // ---- 4. roads: the sides of every block in use
+    const roads = new Set();
+    for (const b of roadBlocks()) for (const side of b.sides) for (const k of side) roads.add(k);
+
+    // ---- 5. move it all next to the welcome sign
+    const rb = roadBlocks();
+    const ext = { x0: Math.min(...rb.map((b) => b.x0)), x1: Math.max(...rb.map((b) => b.x1)),
+      y0: Math.min(...rb.map((b) => b.y0)), y1: Math.max(...rb.map((b) => b.y1)) };
+    let dx, dy;
+    const entrance = [];
+    if (zone) {
+      const across = Math.round((horiz ? zone.cy : zone.cx) - 0.5);       // boulevard median lines up with the sign
+      if (horiz) {
+        dy = across;
+        dx = dir > 0 ? zone.x1 + 1 + SIGN_GAP - ext.x0 : zone.x0 - SIGN_GAP - ext.x1;
+        if (ENTRANCE) {   // the two carriageways up to the zone, joined at the end (a loop, not a dead end)
+          const [a, z] = dir > 0 ? [zone.x1 + 2, ext.x0 + dx] : [ext.x1 + dx, zone.x0 - 1];
+          if (a < z) { for (let x = a; x < z; x++) entrance.push(`${x},${dy},h`, `${x},${dy + 1},h`);
+            entrance.push(`${dir > 0 ? a : z},${dy},v`); }
+        }
+      } else {
+        dx = across;
+        dy = dir > 0 ? zone.y1 + 1 + SIGN_GAP - ext.y0 : zone.y0 - SIGN_GAP - ext.y1;
+        if (ENTRANCE) {
+          const [a, z] = dir > 0 ? [zone.y1 + 2, ext.y0 + dy] : [ext.y1 + dy, zone.y0 - 1];
+          if (a < z) { for (let y = a; y < z; y++) entrance.push(`${dx},${y},v`, `${dx + 1},${y},v`);
+            entrance.push(`${dx},${dir > 0 ? a : z},h`); }
+        }
+      }
+    } else { dx = Math.round(ox); dy = Math.round(oy); }
+
+    const out = new Set(entrance);
+    for (const k of roads) { const [x, y, t] = k.split(','); out.add(`${+x + dx},${+y + dy},${t}`); }
+    for (const it of items) { it.gx += dx; it.gy += dy; }
+
+    // every front door must touch a road
+    for (const it of items) for (const [x, y, t] of it.rot.doors)
+      if (!out.has(`${x + it.gx},${y + it.gy},${t}`)) { console.warn('[auto-layout] door without road', it.id); break; }
 
     const pos = new Map(items.map((it) => [it.id, it]));
     const newProjects = projects.map((p) => {
       const it = pos.get(String(p.id));
       return it ? { ...p, gx: it.gx, gy: it.gy, facing: it.facing } : p;
     });
-    return { projects: newProjects, roads: [...roads] };
+    return { projects: newProjects, roads: [...out] };
   }
 
   // ---------- fetch interception ----------
   const realFetch = window.fetch.bind(window);
+  // For checking by hand: scAutoLayout.preview({ STRETCH: 0.8, … }) → the layout
+  // for the server's city with other settings (also when the layout is off).
+  window.scAutoLayout = {
+    async preview(settings) { const data = await (await realFetch('/api/city')).json(); return layout(await app(), data.projects, settings); },
+  };
   const apiPath = (input) => {
     try { return new URL(typeof input === 'string' ? input : input.url, location.href).pathname; } catch { return ''; }
   };
