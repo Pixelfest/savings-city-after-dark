@@ -865,7 +865,7 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
 
 Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness (`local/harness.js`).
 
-## Skinner (savings-city-skinner 1.9, residents 2.0, cops 1.12)
+## Skinner (savings-city-skinner 1.10, residents 2.0, cops 1.12)
 
 - A walk-mode weapon (key 5, `scWalkWeapons.push`). Its beam takes the nearest resident
   (`scResidents.hit`) or officer (a cylinder test over `scCops.officers()`) before a wall or car.
@@ -879,20 +879,23 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   jittered grid fill the figure's torso and legs (`flesh()`, new jitter per body), plus organs, a
   skull, ribs, spine and leg bones (`INSIDE`), all within the resident figure's boxes (no arms:
   the figure has none).
-- Phases: peel (`PEEL_TIME` 0.5 s, a rising ring; since 1.9 it starts in the click itself: no tracer, `skin()` is called at once). The skin is 13 thin panels (`SKIN_PANELS`, 8 cm thick, `SKIN_T`):
-  the four sides of each of the figure's legs, torso and head boxes plus the top of the head, and 4
-  loose flakes. Each is ripped off the body (all at once: `delay` ≤ 0.07 s; `RIP_TIME` 0.04 s outwards along its
-  side's normal) and then sucked into the gun (`SUCK_TIME` 0.35 s, eased in: faster and faster) along a
-  quadratic curve over a raised midpoint (`SUCK_ARC`), tumbling and shrinking, and vanishes at the
-  muzzle (its slot is given back). The muzzle is followed live: at the shot `gunAnchor(start)` keeps
-  walk mode's muzzle position as an offset from the player in the player's yaw frame; `gunAt(b)`
-  puts it back each frame (fixed at the shot spot when you put the skinner away, drive or leave
-  walk mode). At the end of the peel `dropSkin` frees whatever skin is left (also after `hurry`). Since 1.7 there are no plain skin boxes any more. Each panel has the person's own colour
-  (`skinColor`: legs = trousers, torso = shirt, head = skin, top = hair or skin when bald, from
-  `skin().colors`; officers get the uniform, `COP_COLORS`). Exposed (1 s, heart pulses). Fall
-  (gravity, bounce, push, spin). Pile (20 s, then fade).
+- Phases: peel (`PEEL_TIME` 0.5 s, a rising ring; it starts in the click itself: no tracer, `skin()`
+  is called at once). The skin (1.10) is a shell of exactly the person's shape: `FIGURE` is the boxes
+  residents and the app draw a person with (legs, shirt, head, hair top and back – the same as the
+  snap's; a bald head gets a skin-coloured top instead of the hair boxes), and `SKIN_PANELS` cuts
+  their visible faces into ~110 pieces of about `SKIN_CELL`, each flush with the surface and
+  `SKIN_T` (3 cm) thick inwards. Children: the whole shell is scaled by `h / H_PERSON`. Each piece
+  leaves within `SKIN_STAGGER` of the click and moves in a straight line from where it sat to the
+  muzzle (`SUCK_TIME` 0.35 s, `e = 0.35q + 0.65q²`: moving at once, faster and faster), tumbling a
+  little (`SKIN_SPIN`) and shrinking, and vanishes there (its slot is given back). The muzzle is
+  followed live: at the shot `gunAnchor(start)` keeps walk mode's muzzle position as an offset from
+  the player in the player's yaw frame; `gunAt(b)` puts it back each frame (fixed at the shot spot
+  when you put the skinner away, drive or leave walk mode). At the end of the peel `dropSkin` frees
+  whatever skin is left (also after `hurry`). Each piece has the person's own colour (`skinColor`:
+  legs = trousers, torso = shirt, head = skin, hair, from `skin().colors`; officers get the uniform,
+  `COP_COLORS`). Exposed (1 s, heart pulses). Fall (gravity, bounce, push, spin). Pile (20 s, then fade).
 - (Before 1.8 the panels were pulled straight up and then floated down to the floor 2–4 m away.)
-  At most 6 bodies are moving and 30 in all; the skin pool holds `CAP_SKIN` = 640 pieces (only
+  At most 6 bodies are moving and 30 in all; the skin pool holds `CAP_SKIN` = 800 pieces (only
   bodies still peeling use any).
 - The fall calls `scResidents.spatter` for blood and `scResidents.avoid` around the heap.
 - `local/harness.js` + `local/harness-layout.json`: fixed shots (stand at a point, aim at a point,
