@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.5
+// @version      2.6
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -83,7 +83,9 @@
   ];
   const BALD = 0.07;              // share of residents without hair
   const FALL_SECONDS = 0.45;      // how long falling over takes when shot (walk mode)
-  const PANIC_SPEED = 2.8;        // running away: this many times faster than walking
+  const PANIC_SPEED = 2.2;        // running away: this many times faster than walking
+  const TOPUP_EXIT = [0.5, 12];   // new people (crowd top-ups) come out of a door within this many seconds
+  const TOPUP_CHILD = 0.18;       // chance a new person has a child with them (as the app)
   const PANIC_ENTER_CHANCE = 0.7; // while running away, chance to dive into a building passing its door
   const RECKLESS = 0.2;           // share of people in a panic who run across the road without looking (the rest glance first)
   const CAR_COLLISIONS = true;    // a moving car that touches a resident knocks them over
@@ -361,6 +363,26 @@
   function applyDensity(P) {
     const want = P.scBase * densityMultiplier();
     if (P.share !== want) { P.share = want; P.populate(); }
+  }
+  // Tops the app's crowd up to crowdTarget without touching the people in it. (Not the app's
+  // populate(): that rebuilds the list – children next to their parents, anyone who doesn't "fit",
+  // like someone going in at a door, put somewhere else – and the app's colours belong to the list
+  // index, so with a crowd that keeps shrinking (a disaster) people kept changing colour and
+  // popping up elsewhere.) New people are added at the end, inside a building, and walk out of a
+  // door within TOPUP_EXIT s; with no doors they're put on a street the app's way.
+  function topUp(P) {
+    if (P.scNoTopUp) return;                                   // (the test city's still crowd)
+    const walkNet = P["net"];
+    if (!walkNet || typeof P.newPerson !== 'function' || typeof P.put !== 'function') { P.populate(); return; }
+    const doors = walkNet.doorList && walkNet.doorList.length;
+    while (P.list.length < crowdTarget) {
+      const e = P.newPerson();
+      P.put(e);
+      if (doors) { e.state = 'inside'; e.timer = rnd(TOPUP_EXIT[0], TOPUP_EXIT[1]); }
+      P.list.push(e);
+      if (P.list.length < crowdTarget && typeof P.makeChild === 'function' && Math.random() < TOPUP_CHILD) P.list.push(P.makeChild(e));
+    }
+    for (const m of P.parts) m.count = P.list.length;
   }
   function hookCrowd(P) {
     P.scHooked = true;
@@ -1226,7 +1248,7 @@
     if (P && !P.scHooked) hookCrowd(P);
     // the app's list is topped up when people have been taken out of it (at most twice a second);
     // not after a nuke (a zone that stays for good): the dead stay dead, nobody new walks the ruins
-    if (P && P.list.length < crowdTarget && t - topUpAt > 500 && !zones.some((z) => z.until === Infinity)) { topUpAt = t; P.populate(); }
+    if (P && P.list.length < crowdTarget && t - topUpAt > 500 && !zones.some((z) => z.until === Infinity)) { topUpAt = t; topUp(P); }
     if (!tip) {
       tip = new M(); bodyM = new M(); headM = new M();
       childBody = new M().makeScale(CHILD_WIDTH, CHILD_HEIGHT, CHILD_WIDTH);
