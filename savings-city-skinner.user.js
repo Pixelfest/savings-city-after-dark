@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – skinner (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.8
+// @version      1.9
 // @description  Adds a sci-fi skinner to walk mode (key 5, click): whoever it hits – a resident or a police officer – loses their skin in a flash of energy: it is ripped off and sucked into the gun. The insides and bones are visible for a second, then all the parts fall in a heap on the floor, as if the skin was the only thing holding them together.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -16,9 +16,9 @@
  * - The shot: a beam from the skinner. It hits the nearest resident or officer on the line before
  *   a wall or car; the beam's arrival skins them (residents' and cops' skin(): they leave the city
  *   and get counted as "skinned" by the bodycount).
- * - Peel (1.1 s): an energy ring rises through the body. The outside of the figure is cut into thin
+ * - Peel (0.5 s, from the click: no bullet to wait for): an energy ring rises through the body. The outside of the figure is cut into thin
  *   side panels (8 cm-thick pieces of skin, one per side of each body part, plus the top of the head,
- *   and a few loose flakes). Piece by piece (head first, then torso and legs) each is ripped off the
+ *   and a few loose flakes). All at once (a few hundredths of a second apart) each is ripped off the
  *   body and sucked into the gun along a low arc, faster and faster, tumbling and shrinking until it
  *   vanishes in the muzzle – which it follows while you walk or look around. The insides show through.
  * - Inside (from the start, under the skin): a red heart that pulses, lungs, liver, stomach,
@@ -39,10 +39,10 @@
   const KEY = 'Digit5';            // select with 5 (or Q / the scroll wheel)
   const INTERVAL = 0.35;           // seconds between two shots
   const RANGE = 1.3;               // tiles (≈ 26 m)
-  const RIP_TIME = 0.12;           // seconds a piece of skin takes to come off the body…
-  const SUCK_TIME = 0.45;          // …and then to be sucked into the gun (faster and faster)
+  const RIP_TIME = 0.04;           // seconds a piece of skin takes to come off the body (a jerk)…
+  const SUCK_TIME = 0.35;          // …and then to be sucked into the gun (faster and faster)
   const SUCK_ARC = 0.035;          // tiles: how high the skin's path into the gun bends up
-  const PEEL_TIME = 1.1;           // seconds until all skin is off and in the gun (head first, legs last)
+  const PEEL_TIME = 0.5;           // seconds until all skin is off and in the gun
   const EXPOSED_TIME = 1.0;        // seconds the insides are shown before everything falls
   const FALL_MAX = 2.0;            // seconds after which every part has landed, whatever happened
   const PILE_TIME = 20;            // seconds a heap stays on the floor…
@@ -143,12 +143,11 @@
       if (wall || car) sparks(end, d);                      // the energy sparks off a wall or a car
       return;
     }
-    w.tracer(start, end, () => {
-      const info = hit.who === 'res'
-        ? (res && typeof res.skin === 'function' ? res.skin(hit.index) : null)
-        : (window.scCops && typeof window.scCops.skin === 'function' ? window.scCops.skin(hit.index) : null);
-      if (info) skinBody(info, d, start);
-    });
+    // no bullet to wait for: the skin is ripped off the moment you click
+    const info = hit.who === 'res'
+      ? (res && typeof res.skin === 'function' ? res.skin(hit.index) : null)
+      : (window.scCops && typeof window.scCops.skin === 'function' ? window.scCops.skin(hit.index) : null);
+    if (info) skinBody(info, d, start);
   }
 
   function sparks(p, d) {
@@ -311,10 +310,10 @@
   ];
   // The skin is the outside of the figure, cut into thin panels: one per side of each of the resident
   // figure's boxes (legs, torso, head: [x, y, z, sx, sy, sz, delay], a little bigger than the figure),
-  // plus the top of the head. Each panel is SKIN_T thick. The head peels first, then the torso, then the legs.
+  // plus the top of the head. Each panel is SKIN_T thick. All come off at once (a few hundredths of a second apart).
   const SKIN_BOXES = [
-    [0, 0.024, 0, 0.030, 0.048, 0.020, 0.4, 'trousers'],   // legs
-    [0, 0.076, 0, 0.036, 0.055, 0.024, 0.2, 'shirt'],      // torso
+    [0, 0.024, 0, 0.030, 0.048, 0.020, 0.04, 'trousers'],   // legs
+    [0, 0.076, 0, 0.036, 0.055, 0.024, 0.02, 'shirt'],      // torso
     [0, 0.116, 0, 0.026, 0.024, 0.026, 0, 'skin'],         // head
   ];
   // the colours an officer's panels get (cops' figure: navy trousers and cap, blue shirt)
@@ -416,12 +415,12 @@
     const unit = (x, y, z) => { const n = Math.hypot(x, y, z) || 1; return [x / n, y / n, z / n]; };
     for (const q of SKIN_PANELS) {
       b.skin.push({ slot: take(pools.skin, skinColor(info, q.part)), lx: q.x * sc, ly: q.y * sc, lz: q.z * sc, sx: q.sx * sc, sy: q.sy * sc, sz: q.sz * sc,
-        rx: 0, ry: q.ry, rz: 0, out: q.thin === 'y' ? [0, 1, 0] : unit(q.x, 0.004, q.z), delay: q.delay + rnd(0, 0.08), spin: spin(), arc: rnd(0.6, 1.4) });
+        rx: 0, ry: q.ry, rz: 0, out: q.thin === 'y' ? [0, 1, 0] : unit(q.x, 0.004, q.z), delay: q.delay + rnd(0, 0.03), spin: spin(), arc: rnd(0.6, 1.4) });
     }
     for (let k = 0; k < FLAKES; k++) {                      // loose flakes of skin
       b.skin.push({ slot: take(pools.skin, HEX.skin[1]), lx: rnd(-0.02, 0.02) * sc, ly: rnd(0.03, 0.12) * sc, lz: rnd(-0.015, 0.015) * sc,
         sx: 0.02 * sc, sy: 0.03 * sc, sz: 0.002 * sc, rx: rnd(0, 6), ry: rnd(0, 6), rz: rnd(0, 6), out: unit(rnd(-1, 1), 0.5, rnd(-1, 1)),
-        delay: rnd(0.05, 0.35), spin: spin(), arc: rnd(0.6, 1.4) });
+        delay: rnd(0, 0.06), spin: spin(), arc: rnd(0.6, 1.4) });
     }
     showInside(b);                                          // the insides are there from the start, under the skin
     bodies.push(b);
@@ -514,8 +513,8 @@
     if (all || force) { b.phase = 'pile'; b.pileT = 0; }
   }
 
-  // the peel: the energy ring rises; each piece of skin is ripped off the body (the head first, so the
-  // insides show through from the top down) and sucked into the gun along a low arc, faster and
+  // the peel: the energy ring rises; each piece of skin is ripped off the body the moment the shot lands
+  // and sucked into the gun along a low arc, faster and
   // faster, tumbling and shrinking, until it vanishes in the muzzle
   function peel(b) {
     const p = Math.min(1, b.t / PEEL_TIME), sc = b.sc, h = H_PERSON * sc;

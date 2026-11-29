@@ -865,7 +865,7 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
 
 Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness (`local/harness.js`).
 
-## Skinner (savings-city-skinner 1.8, residents 2.0, cops 1.12)
+## Skinner (savings-city-skinner 1.9, residents 2.0, cops 1.12)
 
 - A walk-mode weapon (key 5, `scWalkWeapons.push`). Its beam takes the nearest resident
   (`scResidents.hit`) or officer (a cylinder test over `scCops.officers()`) before a wall or car.
@@ -879,10 +879,10 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   jittered grid fill the figure's torso and legs (`flesh()`, new jitter per body), plus organs, a
   skull, ribs, spine and leg bones (`INSIDE`), all within the resident figure's boxes (no arms:
   the figure has none).
-- Phases: peel (`PEEL_TIME` 1.1 s, a rising ring). The skin is 13 thin panels (`SKIN_PANELS`, 8 cm thick, `SKIN_T`):
+- Phases: peel (`PEEL_TIME` 0.5 s, a rising ring; since 1.9 it starts in the click itself: no tracer, `skin()` is called at once). The skin is 13 thin panels (`SKIN_PANELS`, 8 cm thick, `SKIN_T`):
   the four sides of each of the figure's legs, torso and head boxes plus the top of the head, and 4
-  loose flakes. Each is ripped off the body (head first: `delay`; `RIP_TIME` outwards along its
-  side's normal) and then sucked into the gun (`SUCK_TIME`, eased in: faster and faster) along a
+  loose flakes. Each is ripped off the body (all at once: `delay` ≤ 0.07 s; `RIP_TIME` 0.04 s outwards along its
+  side's normal) and then sucked into the gun (`SUCK_TIME` 0.35 s, eased in: faster and faster) along a
   quadratic curve over a raised midpoint (`SUCK_ARC`), tumbling and shrinking, and vanishes at the
   muzzle (its slot is given back). The muzzle is followed live: at the shot `gunAnchor(start)` keeps
   walk mode's muzzle position as an offset from the player in the player's yaw frame; `gunAt(b)`
