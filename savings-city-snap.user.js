@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – the snap
 // @namespace    savings-city-tweaks
-// @version      1.0
-// @description  🫰 in the disasters menu: a snap of the fingers and a flash – over the next 30 seconds half of the people slowly crumble into brown dust that drifts on a soft wind, sinks to the ground and disappears. Only in your browser – reload to rebuild.
+// @version      1.2
+// @description  🫰 in the disasters menu: a snap of the fingers and a flash – over the next 20 seconds half of the people slowly crumble into brown dust that drifts on a soft wind, sinks to the ground and disappears. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -20,8 +20,9 @@
  *   down or gone; officers in exit / fight) is counted and that many turns are spread over
  *   [FIRST, DURATION − CRUMBLE] (a little random). At each turn someone still outside is picked
  *   at random and taken out of the city (skin(…, 'dust'), so they count in the bodycount); a figure
- *   of small cubes in their own colours (trousers, shirt, skin, hair; hollow, VOXEL tiles each)
- *   stands where they were, facing the way they faced.
+ *   in their own colours (trousers, shirt, skin, hair) stands where they were: exactly their shape,
+ *   cut into small cells of about VOXEL that fill it without gaps (so it looks just like them until it
+ *   crumbles; hollow), facing the way they faced.
  * - Crumbling (CRUMBLE s): the figure first goes ashen (its colours fade towards ASH), then the
  *   cubes come loose from the head down (a bit random, the side facing the wind a little earlier),
  *   so the legs go last and nothing floats. A loose cube turns dust brown, tumbles, gets smaller,
@@ -41,7 +42,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall; seconds) ----
-  const DURATION = 30;               // people crumble during this many seconds after the snap
+  const DURATION = 20;               // people crumble during this many seconds after the snap
   const FIRST = 1.2;                 // the first one starts this long after the flash
   const CRUMBLE = 5;                 // seconds from the first ashen look to the last cube coming loose
   const ASHEN = 1.2;                 // …of which this many seconds turning ashen before cubes come loose
@@ -74,19 +75,25 @@
   const H_PERSON = 0.135;
   const COP_COLORS = { trousers: '#1f2a4a', shirt: '#3b5a9a', skin: '#e0b48f', hair: '#1f2a4a', bald: false };
   const ANY = { shirt: '#4f8fd8', trousers: '#2f4a7a', skin: '#eec4a2', hair: '#3d2a1c', bald: false };
-  // the figure (person-local, feet at 0, z = front): [part, x, y, z, w, h, d] (as the cryo statues)
-  const FIGURE = [['legs', -0.0075, 0.024, 0, 0.014, 0.048, 0.018], ['legs', 0.0075, 0.024, 0, 0.014, 0.048, 0.018],
-    ['shirt', 0, 0.076, 0, 0.036, 0.054, 0.024], ['skin', 0, 0.116, 0, 0.022, 0.022, 0.022], ['hair', 0, 0.1305, -0.001, 0.024, 0.007, 0.024]];
+  // the figure exactly as residents and the app draw a person (person-local, feet at 0, faces +z):
+  // [part, x0, y0, z0, w, h, d] from the box's lowest corner; body = legs and shirt (a child's are
+  // narrower and shorter), head = skin and hair (a child's sits lower)
+  const LEG = 0.048, TORSO = 0.055, HEAD = 0.022, HEAD_Y = LEG + TORSO + 0.002, CHILD_W = 0.78;
+  const FIGURE = [['legs', -0.013, 0, -0.008, 0.026, LEG, 0.016], ['shirt', -0.016, LEG, -0.01, 0.032, TORSO, 0.02],
+    ['skin', -0.011, HEAD_Y, -0.011, HEAD, HEAD, HEAD], ['hair', -0.012, HEAD_Y + HEAD - 0.003, -0.012, 0.024, 0.009, 0.024],
+    ['hair', -0.012, HEAD_Y + 0.006, -0.012, 0.024, HEAD - 0.006, 0.006]];
 
-  // the cubes of the figure, adult size: [x, y, z, part] (only the outside of each part: hollow)
+  // the figure cut into cells of about VOXEL: [x, y, z (cell centre), part, w, h, d (cell size)].
+  // The cells fill each box exactly (no gaps: it looks just like the person until it crumbles);
+  // only the outside of each box (hollow).
   const VOXELS = (() => {
     const V = [];
-    for (const [kind, cx, cy, cz, w, h, d] of FIGURE) {
+    for (const [kind, x0, y0, z0, w, h, d] of FIGURE) {
       const nx = Math.max(1, Math.round(w / VOXEL)), ny = Math.max(1, Math.round(h / VOXEL)), nz = Math.max(1, Math.round(d / VOXEL));
+      const cw = w / nx, ch = h / ny, cd = d / nz;
       for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) for (let k = 0; k < nz; k++) {
         if (i > 0 && i < nx - 1 && j > 0 && j < ny - 1 && k > 0 && k < nz - 1) continue;
-        V.push([cx - w / 2 + (i + 0.5) * (w / nx), cy - h / 2 + (j + 0.5) * (h / ny), cz - d / 2 + (k + 0.5) * (d / nz), kind,
-          Math.min(w / nx, h / ny, d / nz)]);
+        V.push([x0 + (i + 0.5) * cw, y0 + (j + 0.5) * ch, z0 + (k + 0.5) * cd, kind, cw, ch, cd]);
       }
     }
     return V;
@@ -127,10 +134,11 @@
   // ---------- pieces ----------
   // per piece: x y z, vx vy vz, ox oz (where its person stood), ground, state (0 free slot, 1 in the
   // figure, 2 loose, 3 on the ground), t (seconds in this state), loose (figure time it comes
-  // loose), size, fall, yaw, pitch, spin, r0 g0 b0 (own colour), dust (index), person (figure index)
-  const PS = 24;
+  // loose), size (as a loose cube), fall, yaw, pitch, spin, r0 g0 b0 (own colour), dust (index),
+  // person (figure index), ground life, cw ch cd (its cell's size in the figure)
+  const PS = 26;
   const X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, OX = 6, OZ = 7, GR = 8, ST = 9, T = 10, LOOSE = 11, SZ = 12, FL = 13,
-    YAW = 14, PIT = 15, SPIN = 16, R0 = 17, G0 = 18, B0 = 19, DU = 20, FIG = 21, LIFE = 22;
+    YAW = 14, PIT = 15, SPIN = 16, R0 = 17, G0 = 18, B0 = 19, DU = 20, FIG = 21, LIFE = 22, CW = 23, CH = 24, CD = 25;
   const D = new Float32Array(CAP * PS);
   let next = 0, used = 0;
   function take() {
@@ -144,21 +152,25 @@
 
   function crumble(info) {
     const col = info.colors || (info.cop ? COP_COLORS : ANY);
-    const sc = (info.h || H_PERSON) / H_PERSON, y0 = typeof info.y === 'number' ? info.y : 0.04;
+    const k = info.k || 1, kw = k < 1 ? CHILD_W : 1, y0 = typeof info.y === 'number' ? info.y : 0.04;
     const th = typeof info.th === 'number' ? info.th : 0, cs = Math.cos(th), sn = Math.sin(th);
     const fig = figures.length; figures.push({ t: 0, x: info.x, z: info.z });
-    const top = H_PERSON * sc;
-    for (const [lx, ly, lz, kind, s] of VOXELS) {
+    const top = info.h || H_PERSON;
+    for (const [lx0, ly0, lz0, kind, cw, ch0, cd] of VOXELS) {
       if (kind === 'hair' && col.bald) continue;
       const hex = kind === 'legs' ? col.trousers : kind === 'shirt' ? col.shirt : kind === 'skin' ? col.skin : col.hair;
       tmpColor.set(hex);
       const i = take(), b = i * PS;
-      // turned the way they faced (rotY(th), as the cryo statues)
-      const x = info.x + (lx * cs + lz * sn) * sc, z = info.z + (-lx * sn + lz * cs) * sc, y = y0 + ly * sc;
+      // a child: body narrower and shorter, head lower (as residents draw them)
+      const body = kind === 'legs' || kind === 'shirt';
+      const lx = lx0 * (body ? kw : 1), lz = lz0 * (body ? kw : 1), ly = body ? ly0 * k : ly0 - (1 - k) * HEAD_Y, ch = ch0 * (body ? k : 1);
+      // turned the way they faced (rotY(th), as residents and the app draw them)
+      const x = info.x + lx * cs + lz * sn, z = info.z - lx * sn + lz * cs, y = y0 + ly;
       D[b + X] = x; D[b + Y] = y; D[b + Z] = z; D[b + VX] = 0; D[b + VY] = 0; D[b + VZ] = 0;
       D[b + OX] = info.x; D[b + OZ] = info.z; D[b + GR] = y0;
-      D[b + ST] = 1; D[b + T] = 0; D[b + SZ] = s * sc; D[b + FL] = rnd(FALL[0], FALL[1]);
-      D[b + YAW] = 0; D[b + PIT] = 0; D[b + SPIN] = rnd(1.5, 4) * (Math.random() < 0.5 ? -1 : 1);
+      D[b + ST] = 1; D[b + T] = 0; D[b + SZ] = Math.cbrt(cw * ch * cd) * (body ? kw : 1);
+      D[b + CW] = cw * (body ? kw : 1); D[b + CH] = ch; D[b + CD] = cd * (body ? kw : 1); D[b + FL] = rnd(FALL[0], FALL[1]);
+      D[b + YAW] = th; D[b + PIT] = 0; D[b + SPIN] = rnd(1.5, 4) * (Math.random() < 0.5 ? -1 : 1);
       D[b + R0] = tmpColor.r; D[b + G0] = tmpColor.g; D[b + B0] = tmpColor.b;
       D[b + DU] = (Math.random() * DUST.length) | 0; D[b + FIG] = fig; D[b + LIFE] = rnd(GROUND_LIFE[0], GROUND_LIFE[1]);
       // when it comes loose: from the head down, a bit random, the side facing the wind a little earlier
@@ -263,7 +275,7 @@
       const st = D[b + ST];
       if (st === 0) { if (m[e + 15] !== 0) m.fill(0, e, e + 16); continue; }
       hi = i + 1;
-      let s = D[b + SZ], ci = i * 3;
+      let s = D[b + SZ], ci = i * 3, sx, sy, sz;
       if (st === 1) {                                               // still part of the figure
         const ft = figures[D[b + FIG]].t;
         const ash = clamp01(ft / ASHEN) * 0.55 + clamp01((ft - ASHEN) / (CRUMBLE - ASHEN)) * 0.25;
@@ -271,6 +283,7 @@
         colArr[ci + 1] = D[b + G0] + (ashRGB[1] - D[b + G0]) * ash;
         colArr[ci + 2] = D[b + B0] + (ashRGB[2] - D[b + B0]) * ash;
         colorDirty = true;
+        sx = D[b + CW]; sy = D[b + CH]; sz = D[b + CD];             // its cell: no gaps
         if (ft >= D[b + LOOSE]) {                                  // it comes loose: a small puff
           D[b + ST] = 2; D[b + T] = 0;
           D[b + R0] = colArr[ci]; D[b + G0] = colArr[ci + 1]; D[b + B0] = colArr[ci + 2];
@@ -299,16 +312,19 @@
         colArr[ci + 2] = D[b + B0] + (du[2] - D[b + B0]) * c;
         colorDirty = true;
         s *= 1 - 0.4 * clamp01(t / 2.5);
+        const q = clamp01(t / 0.3);                                 // from its cell's shape to a cube
+        sx = D[b + CW] + (s - D[b + CW]) * q; sy = D[b + CH] + (s - D[b + CH]) * q; sz = D[b + CD] + (s - D[b + CD]) * q;
       } else {                                                      // on the ground: shrinks away
         const t = (D[b + T] += dt), life = D[b + LIFE];
         if (t >= life) { D[b + ST] = 0; m.fill(0, e, e + 16); continue; }
         s *= 0.6 * (1 - t / life);
+        sx = sy = sz = s;
       }
-      // the matrix: rotY(yaw) · rotX(pitch) · scale s, at x y z
-      const ya = D[b + YAW], pa = D[b + PIT], cy = Math.cos(ya), sy = Math.sin(ya), cp = Math.cos(pa), sp = Math.sin(pa);
-      m[e] = cy * s; m[e + 1] = 0; m[e + 2] = -sy * s; m[e + 3] = 0;
-      m[e + 4] = sy * sp * s; m[e + 5] = cp * s; m[e + 6] = cy * sp * s; m[e + 7] = 0;
-      m[e + 8] = sy * cp * s; m[e + 9] = -sp * s; m[e + 10] = cy * cp * s; m[e + 11] = 0;
+      // the matrix: rotY(yaw) · rotX(pitch) · scale (sx, sy, sz), at x y z
+      const ya = D[b + YAW], pa = D[b + PIT], cy = Math.cos(ya), syw = Math.sin(ya), cp = Math.cos(pa), sp = Math.sin(pa);
+      m[e] = cy * sx; m[e + 1] = 0; m[e + 2] = -syw * sx; m[e + 3] = 0;
+      m[e + 4] = syw * sp * sy; m[e + 5] = cp * sy; m[e + 6] = cy * sp * sy; m[e + 7] = 0;
+      m[e + 8] = syw * cp * sz; m[e + 9] = -sp * sz; m[e + 10] = cy * cp * sz; m[e + 11] = 0;
       m[e + 12] = D[b + X]; m[e + 13] = D[b + Y]; m[e + 14] = D[b + Z]; m[e + 15] = 1;
     }
     used = hi;

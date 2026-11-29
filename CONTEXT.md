@@ -760,7 +760,8 @@ finished buildings facing north (gx 1, 5, 10; hours saved 12 / 40 / 130 → abou
 - **People:** once the app's crowd exists (`view.pedestrians` with a `net`), its `share` is raised
   until it has `?people=` (100) adults, those are kept (no children), placed in rows of 50 on the
   sidewalk lines (± 0.205) of the north road (city side, then outside), then the south road, facing
-  the road, and held: `populate` becomes a no-op (no top-ups, so the dead stay dead), `share` is
+  the road, and held: `populate` becomes a no-op and `scNoTopUp` is set (no top-ups, so the dead
+  stay dead; with `?hold=0` residents' own top-up runs), `share` is
   pinned (the residents' density setting does nothing here), `move` / `steer` skip people with
   `scHold`. Whoever the residents take over (`ownOf`) is theirs as usual.
 - **Cars:** the app's 6 traffic cars (2 per building, no police under 4 buildings) on the south road's
@@ -832,10 +833,19 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
 - **Runners.** A panicking, burning or zone-escaping person keeps walking on *our* copy of the road
   network (`ensurePlaced` puts them on it where they stand; the old walker engine: `step`, `place`,
   `panic`, doors, `walkAway`). When the panic is over (no `panic`, `away`, `burn`, `frozen`, `keep`) and
-  they're not inside, they're removed (`temp`, state `gone`), and the app's `populate()` tops its list
-  up (`topUpAt` every 0.5 s; `crowdTarget` is the list length after the app's last `populate()`, which
-  the residents wrap). No top-up while a zone that lasts for good exists (the nuke's ground zero):
-  the dead stay dead and nobody new walks the ruins.
+  they're not inside, they're removed (`temp`, state `gone`), and residents' `topUp(P)` fills the
+  app's list up again (`topUpAt` every 0.5 s; `crowdTarget` is the list length after the app's last
+  `populate()`, which the residents wrap). No top-up while a zone that lasts for good exists (the
+  nuke's ground zero): the dead stay dead and nobody new walks the ruins.
+- **Top-ups never call the app's `populate()`** (residents 2.6). `populate()` rebuilds the list:
+  children are moved next to their parents and anyone who doesn't `fits()` (someone in a door,
+  `enter`) is `put()` somewhere random – and the colours belong to the *index*, so everyone whose
+  index changed swapped colours, and people popped up elsewhere. With a crowd that shrinks for a
+  while (the snap, the aliens) that ran every 0.5 s: in one test-city snap 226 colour swaps and 43
+  jumps, against 0 and 2 now. `topUp` only appends: `newPerson()`, `put()`, then `state 'inside'`
+  with a `timer` of `TOPUP_EXIT` (0.5–12 s) so they walk out of a door (no doors: where `put()` left
+  them), with a child at `TOPUP_CHILD` (0.18, `makeChild`). `P.scNoTopUp` (the test city with its
+  held crowd) turns it off. `populate()` itself is only called for a density change.
 - **Ids.** Every person has `scId`. `hit()` returns `index: id`; `knockDown`, `skin`, `gib`, `behead`,
   `ignite`, `unfreeze` take the id (or the person object). `find()` also finds a person who was handed over
   since (their id stays with them). Other scripts that held an index into `res.people` pass the object now
@@ -1122,7 +1132,7 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
 - `window.scAliens`: `start({ ufos, shots })`, `state` (`t`, `shotsLeft`, `people`, `killed`, `ufos`),
   `ufos` (positions).
 
-## The snap (savings-city-snap 1.0)
+## The snap (savings-city-snap 1.1)
 
 - A 🫰 entry in the core's Rampen menu (`id: 'snap'`, order 27, label "Vingerknip"). Needs only
   the core; residents / cops supply the people. One snap at a time; the timeline runs on the core's
@@ -1130,11 +1140,14 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
 - At the snap: a click + low thump (`scCore.audio()` / `out()`), a warm white full-screen flash
   (a fixed div, fades in `FLASH` s), a random wind direction, and half (`SHARE`) of everyone
   outside is counted (residents not inside / down / gone, officers in `exit` / `fight`). That many
-  turns are spread over `FIRST` … `DURATION − CRUMBLE` (1.2 … 25 s). Each turn takes someone who's
+  turns are spread over `FIRST` … `DURATION − CRUMBLE` (1.2 … 15 s). Each turn takes someone who's
   still outside then, at random (`skin(…, 'dust')`: sc:kill, cause `dust`); a turn with nobody
   outside is lost.
-- The figure: the cryo statue's `FIGURE` boxes (legs, shirt, head, hair) cut into hollow grids of
-  `VOXEL` cubes (~150 per adult), scaled by `info.h / 0.135`, turned by `rotY(info.th)`, in the
+- The figure (1.2): exactly the boxes residents and the app draw a person with (`FIGURE`: legs,
+  shirt, head, hair top and back; a child's body `CHILD_W` × narrower and `k` × shorter, its head
+  lower) cut into hollow grids of cells of about `VOXEL` (~125 per adult). Each cell is drawn at its
+  exact size (a box, not a cube), so the figure has no gaps and looks just like the person until it
+  crumbles; a loose piece turns into a cube of the same volume in 0.3 s. Turned by `rotY(info.th)`, in the
   colours from `skin()` (officers: fixed cop colours). It fades towards `ASH` for `ASHEN` s, then
   each cube comes loose at its own time over the rest of `CRUMBLE`: mostly top-down (so the legs go
   last and nothing floats), a bit random, the windward side slightly earlier; people within

@@ -19,8 +19,8 @@
 // - Cars: the app's traffic (2 per building = 6) parked nose to tail on the south road.
 //
 // URL options (all optional): ?seed=1 &people=100 &cops=8 &fps=60 (0: real time; default 60 when
-// automated, else 0) &hold=0 (people
-// and cars move as usual) &date=YYYY-MM-DD &time=HH:MM &timelapse=N, plus the usual ?plugins=.
+// automated, else 0) &hold=0 (people and cars move as usual, and residents tops the crowd up
+// again) &date=YYYY-MM-DD &time=HH:MM &timelapse=N, plus the usual ?plugins=.
 //
 // window.scTest: { seed, options, ready, whenReady / whenCops (promises), people, cops, cars, buildings,
 // time() (seconds of page time), frame() (frames so far), frames(n), wait(seconds), reseed(n), view }.
@@ -194,6 +194,7 @@
     const fixedShare = share;
     Object.defineProperty(crowd, 'share', { configurable: true, get: () => fixedShare, set: () => {} });
     crowd.populate = function () {};
+    crowd.scNoTopUp = HOLD;                                    // residents' own top-up too (on with ?hold=0)
     // Held people don't walk or turn (residents take over whoever something happens to).
     const move = crowd.move, steer = crowd.steer;
     crowd.move = function (net, p) { if (p.scHold) return; return move.apply(this, arguments); };
