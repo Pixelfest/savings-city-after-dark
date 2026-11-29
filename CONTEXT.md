@@ -267,6 +267,7 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 | monster | `scBuildings.list()` / `alive()` / `collapse(bd, { at, push, force, spread })`; dust from `scCore.puff` |
 | meteors | `scBuildings.list()` / `near()` / `prepare()` / `crater()` / `collapse()`, `scResidents.gibAround` / `blast` / `avoid` / `alarm`, `scWalk.wreck` / `igniteCar` / `propsNear` / `knockProp`, `scCore.lampsOut` / `smoke`; sends `sc:blast` and `damage({ kind: 'meteor' })`; `window.scMeteors` test hooks |
 | aliens | `scBuildings.list()` / `prepare()` / `alive()` / `covers()` / `ray()` / `crater()` (never `collapse`), `scResidents.people` / `skin(p, 'ufo')` / `alarm`, `scCops.officers()` / `skin(i, 'ufo')`, `scCore.smoke` / `audio`; Rampen entry `aliens`; `window.scAliens` test hooks |
+| snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
 
@@ -1120,3 +1121,33 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   square "pew" per red shot (at most `MAX_ZAPS` per second).
 - `window.scAliens`: `start({ ufos, shots })`, `state` (`t`, `shotsLeft`, `people`, `killed`, `ufos`),
   `ufos` (positions).
+
+## The snap (savings-city-snap 1.0)
+
+- A 🫰 entry in the core's Rampen menu (`id: 'snap'`, order 27, label "Vingerknip"). Needs only
+  the core; residents / cops supply the people. One snap at a time; the timeline runs on the core's
+  frame loop (`snap.t`, dt clamped to 0.05), so it follows game time in the test city.
+- At the snap: a click + low thump (`scCore.audio()` / `out()`), a warm white full-screen flash
+  (a fixed div, fades in `FLASH` s), a random wind direction, and half (`SHARE`) of everyone
+  outside is counted (residents not inside / down / gone, officers in `exit` / `fight`). That many
+  turns are spread over `FIRST` … `DURATION − CRUMBLE` (1.2 … 25 s). Each turn takes someone who's
+  still outside then, at random (`skin(…, 'dust')`: sc:kill, cause `dust`); a turn with nobody
+  outside is lost.
+- The figure: the cryo statue's `FIGURE` boxes (legs, shirt, head, hair) cut into hollow grids of
+  `VOXEL` cubes (~150 per adult), scaled by `info.h / 0.135`, turned by `rotY(info.th)`, in the
+  colours from `skin()` (officers: fixed cop colours). It fades towards `ASH` for `ASHEN` s, then
+  each cube comes loose at its own time over the rest of `CRUMBLE`: mostly top-down (so the legs go
+  last and nothing floats), a bit random, the windward side slightly earlier; people within
+  `PANIC_RADIUS` are alarmed, sometimes a scream, a band-passed noise hiss (at most `MAX_HISS`).
+- Loose pieces: a small puff, then the velocity relaxes towards the wind (one direction, `WIND`
+  tiles/s with two slow sines as gusts, the same for every piece) and a per-piece sink speed
+  (`FALL`); a small flutter across the wind. The wind fades out between 65 % and 100 % of
+  `MAX_DRIFT` (0.15 tiles = 3 m) from the person's spot, and the position is clamped to that circle.
+  The colour goes to one of the `DUST` browns in 0.5 s; the cube tumbles and shrinks a little. On
+  the ground (the person's own ground height) it stops and shrinks away in `GROUND_LIFE` s.
+- All pieces are one Lambert InstancedMesh (`sc-snap-dust`, `CAP` slots, a ring); per-piece state
+  in one Float32Array; colours written straight into `instanceColor.array`.
+- `window.scSnap`: `start({ wind, share })`, `state` (`t`, `people`, `turnsLeft`, `killed`, pieces
+  in `figure` / `loose` / `ground`, `maxDrift`), `wind`.
+- Testing in a hidden browser pane (rAF throttled to ~1/s): replace `requestAnimationFrame` with a
+  queue and call the callbacks in a loop (`__pump(n)`) to run game time quickly.
