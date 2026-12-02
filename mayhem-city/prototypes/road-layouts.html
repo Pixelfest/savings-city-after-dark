@@ -1,0 +1,489 @@
+<!-- PROTOTYPE, throwaway: which road layout should Mayhem City generate? Open this file in a browser. -->
+<title>Mayhem City Road Layouts</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: controls, then one large town plan, then a comparison strip of all layouts */
+:root {
+  --bg: #eef1ec; --fg: #1c2420; --muted: #5d6a62; --panel: #ffffff; --line: #d3dad2; --accent: #b8431f; --on-accent: #fff;
+  --land: #dfe6d5; --road: #4a5056; --walk: #bdbbb2; --mark: #f4f1e4; --park: #7fae5a; --tree: #4f7f3a; --square: #d9c9a3;
+  --lot-s: #e9d3b4; --lot-m: #d9a97c; --lot-l: #b9765a; --lot-line: #6d5a49; --house: #5f4335; --water: #7fb6cc;
+  --display: 'Barlow Condensed', 'Arial Narrow', sans-serif; --body: 'Barlow', system-ui, sans-serif;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #141a17; --fg: #e6ece6; --muted: #98a69d; --panel: #1d2521; --line: #313c36; --accent: #f08a5d; --on-accent: #1c120d;
+  --land: #25302a; --road: #0d1012; --walk: #59605c; --mark: #cfcbbb; --park: #3f6b34; --tree: #6a9a50; --square: #6f654c;
+  --lot-s: #6b5a45; --lot-m: #8a6244; --lot-l: #9c5a42; --lot-line: #1a1511; --house: #e5cdb4; --water: #35697f; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #141a17; --fg: #e6ece6; --muted: #98a69d; --panel: #1d2521; --line: #313c36; --accent: #f08a5d; --on-accent: #1c120d;
+  --land: #25302a; --road: #0d1012; --walk: #59605c; --mark: #cfcbbb; --park: #3f6b34; --tree: #6a9a50; --square: #6f654c;
+  --lot-s: #6b5a45; --lot-m: #8a6244; --lot-l: #9c5a42; --lot-line: #1a1511; --house: #e5cdb4; --water: #35697f; color-scheme: dark }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 var(--body); }
+main { max-width: 1100px; margin: 0 auto; padding-block: 24px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1 { font: 700 34px/1.1 var(--display); margin: 0 0 6px; letter-spacing: .01em; }
+h2 { font: 600 22px/1.2 var(--display); margin: 32px 0 10px; }
+p { margin: 0 0 10px; max-width: 68ch; }
+.muted { color: var(--muted); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; margin: 18px 0 12px; align-items: center; }
+button { font: 600 16px var(--display); letter-spacing: .02em; padding: 7px 14px; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 3px; cursor: pointer; }
+button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+label { display: inline-flex; gap: 6px; align-items: center; color: var(--muted); }
+input[type=number] { width: 80px; font: inherit; background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px; }
+.plan { background: var(--panel); border: 1px solid var(--line); padding: 8px; overflow: hidden; }
+.plan svg { display: block; width: 100%; height: auto; touch-action: none; cursor: grab; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+.legend i { display: inline-block; width: 12px; height: 12px; margin-right: 5px; vertical-align: -1px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { font: 600 15px var(--display); color: var(--muted); }
+tr.on td { background: var(--panel); font-weight: 600; }
+.thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 12px; }
+.thumb { padding: 8px; text-align: left; }
+.thumb svg { display: block; width: 100%; height: auto; }
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Condensed:wght@600;700&display=swap">
+
+<main>
+  <h1>Mayhem City Road Layouts</h1>
+  <p class="muted">Four ways to generate a town of about 100 lots. Same seed, same road width, drawn to scale in metres. Made-up data, prototype only.</p>
+  <div class="bar" id="tabs"></div>
+  <div class="bar">
+    <button id="prev">◀ Seed</button>
+    <label>Seed <input type="number" id="seed" value="7"></label>
+    <button id="next">Seed ▶</button>
+    <label><input type="checkbox" id="houses" checked> Buildings</label>
+    <button id="fit">Fit view</button>
+  </div>
+  <p id="desc"></p>
+  <div class="plan" id="plan"></div>
+  <div class="legend">
+    <span><i style="background:var(--lot-s)"></i>Small lot (under 400 m²)</span>
+    <span><i style="background:var(--lot-m)"></i>Medium (400–800 m²)</span>
+    <span><i style="background:var(--lot-l)"></i>Large, several buildings (over 800 m²)</span>
+    <span><i style="background:var(--park)"></i>Park</span>
+    <span><i style="background:var(--square)"></i>Square</span>
+    <span>Scroll to zoom, drag to pan</span>
+  </div>
+  <h2>Compare</h2>
+  <div class="scroll"><table id="stats"></table></div>
+  <h2>Side by side</h2>
+  <div class="thumbs" id="thumbs"></div>
+</main>
+
+<script>
+'use strict';
+// ---------- random (mulberry32, as in src/core/rng.ts) ----------
+function rng(seed) {
+  let s = seed >>> 0;
+  const next = () => {
+    let t = (s = (s + 0x6d2b79f5) | 0);
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  return { next, range: (a, b) => a + (b - a) * next(), int: (a, b) => a + Math.floor(next() * (b - a + 1)) };
+}
+
+// ---------- geometry: points are [x, z], polygons are convex ----------
+const ROAD = 6.5, WALK = 2, ROW = ROAD + 2 * WALK; // metres: asphalt, one sidewalk, total
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
+const lerp = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+function area(p) { let s = 0; for (let i = 0; i < p.length; i++) { const a = p[i], b = p[(i + 1) % p.length]; s += a[0] * b[1] - b[0] * a[1]; } return s / 2; }
+const ccw = p => (area(p) < 0 ? p.slice().reverse() : p);
+function centroid(p) {
+  let x = 0, z = 0, a = 0;
+  for (let i = 0; i < p.length; i++) { const u = p[i], v = p[(i + 1) % p.length], c = u[0] * v[1] - v[0] * u[1]; a += c; x += (u[0] + v[0]) * c; z += (u[1] + v[1]) * c; }
+  return Math.abs(a) < 1e-9 ? p[0] : [x / (3 * a), z / (3 * a)];
+}
+/** Keeps the part of p where n·x <= d. Edge flags ("this edge is a street") travel with the edges. */
+function clip(p, flags, n, d, newFlag) {
+  const out = [], of = [];
+  for (let i = 0; i < p.length; i++) {
+    const a = p[i], b = p[(i + 1) % p.length], f = flags[i];
+    const da = n[0] * a[0] + n[1] * a[1] - d, db = n[0] * b[0] + n[1] * b[1] - d;
+    if (da <= 0) { out.push(a); of.push(f); if (db > 0) { out.push(lerp(a, b, da / (da - db))); of.push(newFlag); } }
+    else if (db <= 0) { out.push(lerp(a, b, da / (da - db))); of.push(f); }
+  }
+  return { p: out, f: of };
+}
+/** Shrinks a CCW convex polygon: edge i moves inwards by widths[i]. */
+function inset(p, widths) {
+  let poly = p, flags = p.map(() => true);
+  for (let i = 0; i < p.length; i++) {
+    if (!widths[i]) continue;
+    const a = p[i], b = p[(i + 1) % p.length], e = sub(b, a), l = Math.hypot(...e);
+    if (l < 1e-6) continue;
+    const n = [e[1] / l, -e[0] / l]; // outward
+    ({ p: poly, f: flags } = clip(poly, flags, n, n[0] * a[0] + n[1] * a[1] - widths[i], true));
+    if (poly.length < 3) return null;
+  }
+  return poly;
+}
+/** Longest axis and extents of the smallest edge-aligned bounding box. */
+function obb(p) {
+  let best = null;
+  for (let i = 0; i < p.length; i++) {
+    const e = sub(p[(i + 1) % p.length], p[i]), l = Math.hypot(...e);
+    if (l < 1) continue;
+    let u = [e[0] / l, e[1] / l]; let v = [-u[1], u[0]];
+    let a0 = 1e9, a1 = -1e9, b0 = 1e9, b1 = -1e9;
+    for (const q of p) { const a = q[0] * u[0] + q[1] * u[1], b = q[0] * v[0] + q[1] * v[1]; a0 = Math.min(a0, a); a1 = Math.max(a1, a); b0 = Math.min(b0, b); b1 = Math.max(b1, b); }
+    let W = a1 - a0, H = b1 - b0;
+    const size = W * H;
+    if (best && size >= best.size) continue;
+    if (H > W) { [u, v] = [v, u]; [a0, a1, b0, b1] = [b0, b1, a0, a1]; [W, H] = [H, W]; }
+    best = { size, u, v, a0, a1, b0, b1, long: W, short: H };
+  }
+  return best;
+}
+const frontage = (p, f) => p.reduce((s, a, i) => s + (f[i] ? dist(a, p[(i + 1) % p.length]) : 0), 0);
+
+/** Cuts a block into lots. A cut is only taken when both halves keep street frontage. */
+function lots(block, target, r) {
+  const done = [];
+  const stack = [{ p: block, f: block.map(() => true) }];
+  while (stack.length) {
+    const lot = stack.pop(), a = Math.abs(area(lot.p)), o = obb(lot.p);
+    let cut = null;
+    if (o && a > target * 1.5) {
+      // across the long side first; if that strands a half without a street, along it
+      for (const [axis, lo, hi] of [[o.u, o.a0, o.a1], [o.v, o.b0, o.b1]]) {
+        const at = lo + (hi - lo) * r.range(0.42, 0.58);
+        const one = clip(lot.p, lot.f, axis, at, false);
+        const two = clip(lot.p, lot.f, [-axis[0], -axis[1]], -at, false);
+        const ok = h => h.p.length > 2 && frontage(h.p, h.f) >= 8 && Math.abs(area(h.p)) > 120 && obb(h.p).short >= 9;
+        if (ok(one) && ok(two)) { cut = [one, two]; break; }
+      }
+    }
+    if (cut) stack.push(...cut); else done.push(lot);
+  }
+  return done;
+}
+
+// ---------- layouts: each returns { cells: [{p, kind?}], roads: how the cell edges are paved } ----------
+// All layouts make cells whose edges are road centre lines. Roads are then the unique cell edges.
+const TOWN_R = 185; // metres
+
+function grid(r, R) {
+  const cuts = () => { const c = [-R]; while (c[c.length - 1] < R - 40) c.push(c[c.length - 1] + r.range(50, 90)); return c; };
+  const xs = cuts(), zs = cuts();
+  const mid = c => (c[0] + c[c.length - 1]) / 2;
+  const mx = mid(xs), mz = mid(zs), wob = [];
+  // shared jittered corners, so the streets bend slightly
+  const P = xs.map(x => zs.map(z => [x - mx + r.range(-4, 4), z - mz + r.range(-4, 4)]));
+  for (let i = 0; i < xs.length - 1; i++) for (let j = 0; j < zs.length - 1; j++)
+    wob.push({ p: [P[i][j], P[i + 1][j], P[i + 1][j + 1], P[i][j + 1]] });
+  return wob;
+}
+
+function subdivision(r, R) {
+  const start = [];
+  for (let i = 0; i < 9; i++) { const a = (i / 9) * Math.PI * 2, d = R * r.range(0.95, 1.22); start.push([Math.cos(a) * d, Math.sin(a) * d]); }
+  const out = [], stack = [ccw(start)];
+  while (stack.length) {
+    const p = stack.pop(), o = obb(p), a = Math.abs(area(p));
+    const centre = Math.hypot(...centroid(p)) / R; // smaller blocks in the middle
+    if (a < 3200 + 3200 * centre) { out.push({ p }); continue; }
+    let ok = false;
+    for (let tryN = 0; tryN < 12 && !ok; tryN++) {
+      const skew = r.range(-0.3, 0.3);
+      const u = [o.u[0] * Math.cos(skew) - o.u[1] * Math.sin(skew), o.u[0] * Math.sin(skew) + o.u[1] * Math.cos(skew)];
+      const c = centroid(p), at = u[0] * c[0] + u[1] * c[1] + o.long * r.range(-0.1, 0.1);
+      const one = clip(p, p.map(() => true), u, at, true).p, two = clip(p, p.map(() => true), [-u[0], -u[1]], -at, true).p;
+      if (one.length > 2 && two.length > 2 && Math.min(obb(one).short, obb(two).short) > 40) { stack.push(one, two); ok = true; }
+    }
+    if (!ok) out.push({ p });
+  }
+  return out;
+}
+
+function voronoi(r, R) {
+  let sites = [];
+  const spacing = 60;
+  for (let t = 0; t < 4000; t++) {
+    const q = [r.range(-R, R), r.range(-R, R)], d = Math.hypot(...q);
+    const min = spacing * (0.8 + 0.35 * (d / R)); // denser core
+    if (d < R && sites.every(s => dist(s, q) > min)) sites.push(q);
+  }
+  const bound = [];
+  for (let i = 0; i < 16; i++) { const a = (i / 16) * Math.PI * 2; const d = R * r.range(0.98, 1.2); bound.push([Math.cos(a) * d, Math.sin(a) * d]); }
+  const hull = convexHull(bound);
+  const cellsOf = () => sites.map(s => {
+    let p = ccw(hull), f = p.map(() => true);
+    for (const t of sites) {
+      if (t === s) continue;
+      const n = sub(t, s), m = lerp(s, t, 0.5);
+      ({ p, f } = clip(p, f, n, n[0] * m[0] + n[1] * m[1], true));
+    }
+    return p;
+  });
+  sites = cellsOf().map(centroid); // one Lloyd relaxation: evens the cells out
+  return collapseShort(cellsOf(), 20).map(p => ({ p }));
+}
+function convexHull(pts) {
+  const s = pts.slice().sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = list => list.reduce((h, p) => {
+    while (h.length > 1 && (h[h.length - 1][0] - h[h.length - 2][0]) * (p[1] - h[h.length - 2][1]) - (h[h.length - 1][1] - h[h.length - 2][1]) * (p[0] - h[h.length - 2][0]) <= 0) h.pop();
+    h.push(p); return h;
+  }, []).slice(0, -1);
+  return [...half(s), ...half(s.reverse())];
+}
+/** Merges road corners closer than min, so there are no tiny stubs between junctions. */
+function collapseShort(cells, min) {
+  const pts = [], id = new Map();
+  const key = q => Math.round(q[0] * 10) + ',' + Math.round(q[1] * 10);
+  for (const c of cells) for (const q of c) if (!id.has(key(q))) { id.set(key(q), pts.length); pts.push(q); }
+  const parent = pts.map((_, i) => i);
+  const find = i => (parent[i] === i ? i : (parent[i] = find(parent[i])));
+  const edges = [];
+  for (const c of cells) c.forEach((q, i) => edges.push([id.get(key(q)), id.get(key(c[(i + 1) % c.length]))]));
+  const pos = pts.map(q => q.slice()), count = pts.map(() => 1);
+  for (let again = true; again;) {
+    again = false;
+    for (const [a, b] of edges) {
+      const i = find(a), j = find(b);
+      if (i === j || dist(pos[i], pos[j]) >= min) continue;
+      pos[i] = lerp(pos[i], pos[j], count[j] / (count[i] + count[j])); count[i] += count[j]; parent[j] = i; again = true;
+    }
+  }
+  return cells.map(c => c.map(q => pos[find(id.get(key(q)))]).filter((q, i, a) => q !== a[(i + 1) % a.length])).filter(p => p.length > 2);
+}
+
+function radial(r, R) {
+  const spokes = r.int(6, 7), turn = r.range(0, 6.28);
+  const angles = Array.from({ length: spokes }, (_, i) => turn + (i + r.range(-0.15, 0.15)) / spokes * Math.PI * 2);
+  const rings = [28, 78, 132, R * 1.12].map((v, i) => (i ? v * r.range(0.95, 1.05) : v));
+  const cells = [], cache = new Map();
+  // corner of ring k at angle a; cached so neighbouring cells share it exactly
+  const at = (k, a) => {
+    const n = Math.atan2(Math.sin(a), Math.cos(a)), key = k + ':' + n.toFixed(4);
+    if (!cache.has(key)) { const d = rings[k] * (k ? r.range(0.93, 1.07) : 1); cache.set(key, [Math.cos(a) * d, Math.sin(a) * d]); }
+    return cache.get(key);
+  };
+  const inner = [];
+  angles.forEach((a0, i) => {
+    const a1 = i + 1 < spokes ? angles[i + 1] : angles[0] + Math.PI * 2;
+    inner.push(at(0, a0));
+    for (let k = 0; k < rings.length - 1; k++) {
+      // outer rings are wider, so they get extra side streets
+      const parts = Math.max(1, Math.round((a1 - a0) * (rings[k] + rings[k + 1]) / 2 / 78));
+      for (let j = 0; j < parts; j++) {
+        // side streets end on the straight ring street between two spokes, so neighbours share it
+        const on = (ring, t) => lerp(at(ring, a0), at(ring, a1), t);
+        const t0 = j / parts, t1 = (j + 1) / parts;
+        cells.push({ p: [on(k, t0), on(k + 1, t0), on(k + 1, t1), on(k, t1)] });
+      }
+    }
+  });
+  cells.push({ p: inner, kind: 'square' });
+  return cells;
+}
+
+const LAYOUTS = [
+  { id: 'subdivision', name: 'Split blocks', make: subdivision, desc: 'The town outline is split again and again at slightly skewed angles, with smaller blocks in the middle. Long through streets, mostly T-junctions, irregular but easy to drive.' },
+  { id: 'voronoi', name: 'Old town (Voronoi)', make: voronoi, desc: 'Scattered centre points; streets run halfway between them. Organic, medieval feel with no straight avenues and almost only three-way junctions.' },
+  { id: 'radial', name: 'Rings and spokes', make: radial, desc: 'A central square, avenues radiating out and ring streets around it. Strong landmarks and orientation, the classic walled-town or canal-ring shape.' },
+  { id: 'grid', name: 'Loose grid', make: grid, desc: 'Uneven block sizes with slightly shifted corners. The most efficient and the least European.' },
+];
+
+// ---------- town: cells -> roads, blocks, lots, buildings ----------
+function town(layout, seed, target) {
+  const r = rng(seed * 7919 + layout.id.length);
+  const cells = layout.make(r, TOWN_R).map(c => ({ ...c, p: ccw(c.p) })).filter(c => Math.abs(area(c.p)) > 300);
+  // road segments: every cell edge once. Where one cell's edge passes another's corner (T-junction),
+  // split it there, so each piece is a single graph edge.
+  const corners = [];
+  for (const c of cells) for (const q of c.p) if (!corners.some(o => dist(o, q) < 0.6)) corners.push(q);
+  const node = q => corners.findIndex(o => dist(o, q) < 0.6);
+  const edges = new Map();
+  for (const c of cells) c.p.forEach((a, i) => {
+    const b = c.p[(i + 1) % c.p.length], e = sub(b, a), l = Math.hypot(...e);
+    if (l < 0.6) return;
+    const on = [];
+    corners.forEach((q, n) => {
+      const t = ((q[0] - a[0]) * e[0] + (q[1] - a[1]) * e[1]) / (l * l);
+      if (t > -1e-3 && t < 1.001 && Math.abs((q[0] - a[0]) * e[1] - (q[1] - a[1]) * e[0]) / l < 0.6) on.push([t, n]);
+    });
+    on.sort((x, y) => x[0] - y[0]);
+    for (let k = 0; k + 1 < on.length; k++) {
+      const u = on[k][1], v = on[k + 1][1];
+      if (u !== v) edges.set(Math.min(u, v) + '-' + Math.max(u, v), [u, v]);
+    }
+  });
+  const blocks = [];
+  for (const c of cells) {
+    const p = inset(c.p, c.p.map(() => ROW / 2));
+    if (p && Math.abs(area(p)) > 150 && obb(p).short > 8) blocks.push({ p: ccw(p), kind: c.kind });
+  }
+  // one square in the middle (unless the layout has one) and three parks spread out
+  const free = () => blocks.filter(b => !b.kind);
+  const nearest = q => free().sort((a, b) => dist(centroid(a.p), q) - dist(centroid(b.p), q))[0];
+  if (!blocks.some(b => b.kind === 'square')) { const b = nearest([0, 0]); if (b) b.kind = 'square'; }
+  const a0 = r.range(0, 6.28);
+  for (let i = 0; i < 3; i++) { const a = a0 + i * 2.1, b = nearest([Math.cos(a) * 95, Math.sin(a) * 95]); if (b) b.kind = 'park'; }
+
+  // lot size is tuned until the town has about `target` lots, so layouts compare fairly
+  let lo = 150, hi = 3500, best = null;
+  for (let it = 0; it < 14; it++) {
+    const size = (lo + hi) / 2, lr = rng(seed + 31);
+    const all = [];
+    for (const b of free()) {
+      const centre = Math.min(1, Math.hypot(...centroid(b.p)) / TOWN_R); // small lots in the centre, big ones outside
+      for (const l of lots(b.p, size * (0.55 + 0.9 * centre) * lr.range(0.7, 1.4), lr)) all.push(l);
+    }
+    if (!best || Math.abs(all.length - target) < Math.abs(best.length - target)) best = all;
+    if (all.length > target) lo = size; else hi = size;
+  }
+
+  // buildings: a row along the street side, 1-3 per lot depending on its width
+  const br = rng(seed + 5);
+  for (const lot of best) {
+    lot.area = Math.abs(area(lot.p));
+    lot.buildings = [];
+    let s = -1, len = 0;
+    lot.p.forEach((a, i) => { const l = dist(a, lot.p[(i + 1) % lot.p.length]); if (lot.f[i] && l > len) { len = l; s = i; } });
+    lot.front = frontage(lot.p, lot.f);
+    if (s < 0) continue;
+    const inner = inset(lot.p, lot.p.map((_, i) => (lot.f[i] ? 2 : 1)));
+    if (!inner) continue;
+    const a = lot.p[s], b = lot.p[(s + 1) % lot.p.length], u = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], v = [-u[1], u[0]];
+    const count = lot.area > 800 ? Math.min(3, Math.floor(len / 13) || 1) : 1;
+    const depth = br.range(9, 15);
+    for (let i = 0; i < count; i++) {
+      const x0 = len * i / count + 1.2, x1 = len * (i + 1) / count - 1.2;
+      let p = inner, f = inner.map(() => false);
+      const au = a[0] * u[0] + a[1] * u[1], av = a[0] * v[0] + a[1] * v[1];
+      for (const [n, d] of [[u, au + x1], [[-u[0], -u[1]], -(au + x0)], [v, av + 2 + depth]]) ({ p, f } = clip(p, f, n, d, false));
+      if (p.length > 2 && Math.abs(area(p)) > 35) lot.buildings.push(p);
+    }
+  }
+
+  // numbers
+  const deg = new Map();
+  let length = 0, minAngle = 180;
+  const dirs = new Map();
+  for (const [u, v] of edges.values()) {
+    length += dist(corners[u], corners[v]);
+    for (const [a, b] of [[u, v], [v, u]]) {
+      deg.set(a, (deg.get(a) || 0) + 1);
+      if (!dirs.has(a)) dirs.set(a, []);
+      dirs.get(a).push(Math.atan2(corners[b][1] - corners[a][1], corners[b][0] - corners[a][0]));
+    }
+  }
+  for (const list of dirs.values()) {
+    if (list.length < 3) continue;
+    list.sort((a, b) => a - b);
+    list.forEach((a, i) => { const next = i + 1 < list.length ? list[i + 1] : list[0] + Math.PI * 2; minAngle = Math.min(minAngle, (next - a) * 180 / Math.PI); });
+  }
+  const junctions = [...deg.values()].filter(d => d > 2);
+  const stats = {
+    lots: best.length,
+    buildings: best.reduce((s, l) => s + l.buildings.length, 0),
+    streetless: best.filter(l => l.front < 1).length,
+    empty: best.filter(l => !l.buildings.length).length,
+    road: Math.round(length),
+    perLot: Math.round(length / best.length),
+    junctions: junctions.length,
+    maxDeg: Math.max(...deg.values()),
+    minAngle: Math.round(minAngle),
+    short: [...edges.values()].filter(([u, v]) => dist(corners[u], corners[v]) < 18).length,
+    front: Math.round(best.reduce((s, l) => s + l.front, 0) / best.length),
+  };
+  return { corners, edges: [...edges.values()], deg, blocks, lots: best, stats };
+}
+
+// ---------- drawing ----------
+const path = p => 'M' + p.map(q => q[0].toFixed(1) + ' ' + q[1].toFixed(1)).join('L') + 'Z';
+const VIEW = [-250, -250, 500, 500];
+function svg(t, showBuildings, seed, full) {
+  const r = rng(seed + 99), o = [];
+  o.push(`<rect x="-2000" y="-2000" width="4000" height="4000" fill="var(--land)"/>`);
+  const lines = t.edges.map(([u, v]) => `M${t.corners[u][0].toFixed(1)} ${t.corners[u][1].toFixed(1)}L${t.corners[v][0].toFixed(1)} ${t.corners[v][1].toFixed(1)}`).join('');
+  const stroke = (c, w, extra = '') => `<path d="${lines}" fill="none" stroke="var(${c})" stroke-width="${w}" stroke-linecap="round" ${extra}/>`;
+  o.push(stroke('--walk', ROW), stroke('--road', ROAD));
+  if (full) {
+    // centre line dashes and zebra crossings, both stop short of junctions
+    let dash = '', zebra = '';
+    for (const [u, v] of t.edges) {
+      const a = t.corners[u], b = t.corners[v], l = dist(a, b);
+      const ja = t.deg.get(u) > 2 ? 10 : 0, jb = t.deg.get(v) > 2 ? 10 : 0;
+      if (l <= ja + jb + 2) continue;
+      const p = lerp(a, b, ja / l), q = lerp(a, b, 1 - jb / l);
+      dash += `M${p[0].toFixed(1)} ${p[1].toFixed(1)}L${q[0].toFixed(1)} ${q[1].toFixed(1)}`;
+      if (l > 30) for (const [from, has] of [[7.5, ja], [l - 7.5, jb]]) {
+        if (!has) continue;
+        const c = lerp(a, b, from / l), n = [-(b[1] - a[1]) / l, (b[0] - a[0]) / l], h = ROAD / 2 - 0.4;
+        zebra += `M${(c[0] - n[0] * h).toFixed(1)} ${(c[1] - n[1] * h).toFixed(1)}L${(c[0] + n[0] * h).toFixed(1)} ${(c[1] + n[1] * h).toFixed(1)}`;
+      }
+    }
+    o.push(`<path d="${dash}" stroke="var(--mark)" stroke-width="0.35" stroke-dasharray="3 3" fill="none"/>`);
+    o.push(`<path d="${zebra}" stroke="var(--mark)" stroke-width="2.4" stroke-dasharray="0.55 0.55" fill="none"/>`);
+  }
+  for (const b of t.blocks) if (b.kind) {
+    o.push(`<path d="${path(b.p)}" fill="var(${b.kind === 'park' ? '--park' : '--square'})"/>`);
+    const c = centroid(b.p), size = obb(b.p).short;
+    if (b.kind === 'park') for (let i = 0; i < 26; i++) {
+      const q = lerp(c, b.p[r.int(0, b.p.length - 1)], r.range(0, 0.85));
+      o.push(`<circle cx="${q[0].toFixed(1)}" cy="${q[1].toFixed(1)}" r="${r.range(1.4, 3).toFixed(1)}" fill="var(--tree)"/>`);
+    }
+    else o.push(`<circle cx="${c[0]}" cy="${c[1]}" r="${Math.min(5, size / 6)}" fill="var(--water)"/>`);
+  }
+  for (const l of t.lots) {
+    const fill = l.area < 400 ? '--lot-s' : l.area < 800 ? '--lot-m' : '--lot-l';
+    o.push(`<path d="${path(l.p)}" fill="var(${fill})" stroke="var(--lot-line)" stroke-width="0.4"/>`);
+    if (showBuildings) for (const b of l.buildings) o.push(`<path d="${path(b)}" fill="var(--house)"/>`);
+  }
+  if (full) o.push(`<path d="M-230 230h50m-50 -4v8m50 -8v8" stroke="var(--fg)" stroke-width="1.4" fill="none"/><text x="-205" y="223" text-anchor="middle" font-size="10" fill="var(--fg)">50 m</text>`);
+  return o.join('');
+}
+
+// ---------- page ----------
+const $ = id => document.getElementById(id);
+let current = 'subdivision', view = VIEW.slice(), towns = {};
+const big = () => $('plan').querySelector('svg');
+function show() {
+  const seed = Number($('seed').value) || 0, houses = $('houses').checked;
+  const layout = LAYOUTS.find(l => l.id === current);
+  $('tabs').innerHTML = LAYOUTS.map(l => `<button data-id="${l.id}" aria-pressed="${l.id === current}">${l.name}</button>`).join('');
+  $('desc').textContent = layout.desc;
+  $('plan').innerHTML = `<svg viewBox="${view.join(' ')}" role="img" aria-label="${layout.name} town plan">${svg(towns[current], houses, seed, true)}</svg>`;
+  const cols = [['lots', 'Lots'], ['buildings', 'Buildings'], ['streetless', 'Lots without street'], ['road', 'Road (m)'], ['perLot', 'Road per lot (m)'], ['front', 'Avg frontage (m)'], ['junctions', 'Junctions'], ['maxDeg', 'Most arms'], ['minAngle', 'Sharpest angle (°)'], ['short', 'Streets under 18 m']];
+  $('stats').innerHTML = `<tr><th>Layout</th>${cols.map(c => `<th>${c[1]}</th>`).join('')}</tr>` +
+    LAYOUTS.map(l => `<tr class="${l.id === current ? 'on' : ''}"><td>${l.name}</td>${cols.map(c => `<td>${towns[l.id].stats[c[0]]}</td>`).join('')}</tr>`).join('');
+  $('thumbs').innerHTML = LAYOUTS.map(l => `<button class="thumb" data-id="${l.id}"><svg viewBox="${VIEW.join(' ')}" aria-hidden="true">${svg(towns[l.id], houses, seed, false)}</svg>${l.name}</button>`).join('');
+}
+function build() {
+  const seed = Number($('seed').value) || 0;
+  towns = Object.fromEntries(LAYOUTS.map(l => [l.id, town(l, seed, 100)]));
+  show();
+}
+const pick = e => { const b = e.target.closest('button[data-id]'); if (b) { current = b.dataset.id; show(); } };
+$('tabs').addEventListener('click', pick);
+$('thumbs').addEventListener('click', pick);
+$('seed').addEventListener('change', build);
+$('prev').onclick = () => { $('seed').value = Number($('seed').value) - 1; build(); };
+$('next').onclick = () => { $('seed').value = Number($('seed').value) + 1; build(); };
+$('houses').onchange = show;
+$('fit').onclick = () => { view = VIEW.slice(); show(); };
+const apply = () => big().setAttribute('viewBox', view.join(' '));
+$('plan').addEventListener('wheel', e => {
+  e.preventDefault();
+  const box = big().getBoundingClientRect(), k = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+  const x = view[0] + (e.clientX - box.left) / box.width * view[2], y = view[1] + (e.clientY - box.top) / box.height * view[3];
+  view = [x - (x - view[0]) * k, y - (y - view[1]) * k, view[2] * k, view[3] * k];
+  apply();
+}, { passive: false });
+let drag = null;
+$('plan').addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; $('plan').setPointerCapture(e.pointerId); });
+$('plan').addEventListener('pointermove', e => {
+  if (!drag) return;
+  const k = view[2] / big().getBoundingClientRect().width;
+  view[0] -= (e.clientX - drag[0]) * k; view[1] -= (e.clientY - drag[1]) * k; drag = [e.clientX, e.clientY];
+  apply();
+});
+$('plan').addEventListener('pointerup', () => (drag = null));
+build();
+</script>
