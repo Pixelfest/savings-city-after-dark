@@ -39,8 +39,8 @@ export interface MayhemTestApi {
   projection(p?: Projection): Projection;
   detail(level?: DetailLevel): DetailLevel;
   grid(on?: boolean): boolean;
-  /** How the last frame was drawn: people in full and as boxes, and the renderer's counts. */
-  drawing(): { full: number; simple: number; drawCalls: number; triangles: number };
+  /** How the last frame was drawn: people in full, as boxes and outside the view, and the renderer's counts. */
+  drawing(): { full: number; simple: number; hidden: number; drawCalls: number; triangles: number };
   /** Draw a frame now (before a screenshot while paused). */
   render(): void;
   snapshot(): WorldSnapshot;

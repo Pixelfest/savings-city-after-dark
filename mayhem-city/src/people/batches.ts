@@ -1,20 +1,23 @@
 import * as THREE from 'three';
 import type { Pose } from '../core/city';
-import { FarModel } from './farModel';
+import { FarModel, type FarBuffers } from './farModel';
 import type { PersonLook } from './look';
+import { BOX } from './parts';
+import { stride, swingMaterials } from './swing';
 import { applyWalk } from './walk';
 
 /**
- * Draws many people with few draw calls, with less detail further away.
+ * Draws many people with few draw calls: in full when near, as boxes when far, and not at all when
+ * outside the view.
  *
  * Each person's model (`mesh`: rig and named parts) stays the source of truth but is not in the
  * scene. Near people get a slot per part in an InstancedMesh shared by all parts with the same
- * shape (and face texture), with its own matrix and colour. Far people are a handful of boxes
- * (farModel.ts) in one more InstancedMesh. So the draw calls depend on how many different shapes
- * there are, not on how many people.
+ * shape (and face texture), with its own matrix and colour. Far people are a block of boxes
+ * (farModel.ts) in one more InstancedMesh, walked by the graphics card. So the draw calls depend on
+ * how many different shapes there are, not on how many people.
  *
- * Posing happens here, for drawing only: the simulation just advances each walker's `phase`.
- * Only people who change level are moved between batches, so a moving camera stays cheap.
+ * This is about drawing only: nothing in the simulation depends on who is seen. Only people who
+ * change level are moved between batches, and only the instances in use are uploaded.
  */
 export interface Drawn {
   mesh: THREE.Group;
@@ -23,6 +26,20 @@ export interface Drawn {
   /** Where in the stride a walking person is. */
   phase: number;
 }
+
+/** What is being looked from, for one drawn frame. */
+export interface View {
+  /** The camera's position. */
+  eye: THREE.Vector3;
+  /** Metres from the eye; people further away are drawn as boxes. */
+  distance: number;
+  /** What the camera sees; people outside it are not drawn. Without it, everyone is. */
+  frustum?: THREE.Frustum;
+  /** The stride all walkers share; each walker's phase is this plus a fixed offset. */
+  stride?: number;
+}
+
+export type Level = 'full' | 'simple' | 'hidden';
 
 interface Batch {
   mesh: THREE.InstancedMesh;
@@ -33,19 +50,20 @@ interface Batch {
 interface Slot {
   part: THREE.Mesh;
   batch: Batch;
-  /** Where it is in the batch while its person is near. */
+  /** Where it is in the batch while its person is drawn in full. */
   index: number;
 }
 
 interface Entry {
   person: Drawn;
   parts: Slot[];
+  /** Everything in the model that is not a part (root and joints), parents before children. */
+  joints: THREE.Object3D[];
   far: FarModel;
-  /** The first of this person's instances in the far batch; they stay theirs. */
-  farIndex: number;
-  /** Not set until the person has been put in a batch. */
-  near?: boolean;
-  /** The walk phase the instances show now. */
+  /** Which block of the far batch is theirs while drawn as boxes. */
+  block: number;
+  level: Level;
+  /** The walk phase their full instances show now. */
   shown: number;
   /** The model's matrices have been computed (enough, once, for someone standing). */
   placed: boolean;
@@ -53,149 +71,227 @@ interface Entry {
 
 /** How far past the switch distance a person must be to change, so nobody flickers. */
 const HYSTERESIS = 0.05;
-const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
+/** Metres of room around a person before they count as out of view: their shadow reaches in. */
+const MARGIN = 2;
 const matrix = new THREE.Matrix4();
+const sphere = new THREE.Sphere();
 const colorOf = (part: THREE.Mesh): THREE.Color => (part.material as THREE.MeshStandardMaterial).color;
 
 export class PeopleBatches {
   /** What goes in the scene. */
   readonly group = new THREE.Group();
   private readonly entries: Entry[] = [];
-  private farBatch: THREE.InstancedMesh | null = null;
-  private readonly materials = new Map<string, THREE.MeshStandardMaterial>();
+  private readonly byPerson = new Map<Drawn, Entry>();
+  private far: FarBuffers | null = null;
+  /** Who has which block of the far batch. */
+  private readonly blocks: Entry[] = [];
+  private readonly materials = new Map<string, THREE.Material>();
+  private readonly farMaterials = swingMaterials();
   private stale = false;
   private full = 0;
+  /** Instances written this sync: their batches need uploading. */
+  private readonly moved = new Set<THREE.InstancedMesh>();
+  private readonly recoloured = new Set<THREE.InstancedMesh>();
 
   constructor() {
     this.group.name = 'peopleBatches';
   }
 
   add(person: Drawn): void {
-    this.entries.push({ person, parts: [], far: new FarModel(person.mesh, person.look), farIndex: 0, shown: NaN, placed: false });
+    const entry: Entry = { person, parts: [], joints: [], far: new FarModel(person.mesh, person.look), block: 0, level: 'hidden', shown: NaN, placed: false };
+    this.entries.push(entry);
+    this.byPerson.set(person, entry);
     this.stale = true;
   }
 
-  /** How many people are drawn in full and how many as boxes. */
-  counts(): { full: number; simple: number } {
-    return { full: this.full, simple: this.entries.length - this.full };
+  /**
+   * Call after moving, turning or re-posing someone's model from outside (an explosion, say), so
+   * they are drawn where they are now on the next `sync`. Walking on the spot needs no call.
+   */
+  redraw(person: Drawn): void {
+    const entry = this.byPerson.get(person);
+    if (!entry || this.stale) return;
+    this.leave(entry);
+    entry.placed = false;
   }
 
-  /**
-   * Bring the instances up to date for a camera at `eye`: people further than `distance` metres
-   * are drawn simple. Cheap when nothing changed; call before drawing.
-   */
-  sync(eye: THREE.Vector3, distance: number): void {
+  /** How many people are drawn in full, as boxes, and not at all (outside the view). */
+  counts(): { full: number; simple: number; hidden: number } {
+    const simple = this.blocks.length;
+    return { full: this.full, simple, hidden: this.entries.length - this.full - simple };
+  }
+
+  /** Bring the instances up to date for this view. Cheap when nothing changed; call before drawing. */
+  sync(view: View): void {
     if (this.stale) this.build();
-    const changed = new Set<THREE.InstancedMesh>();
+    stride.value = view.stride ?? 0;
     for (const e of this.entries) {
-      const p = e.person.mesh.position;
-      const away = Math.hypot(p.x - eye.x, p.y + e.person.look.height / 2 - eye.y, p.z - eye.z);
-      const near = away <= distance * (e.near === undefined ? 1 : e.near ? 1 + HYSTERESIS : 1 - HYSTERESIS);
-      if (near !== e.near) {
-        if (near) this.showFull(e, changed);
-        else this.showSimple(e, changed);
-      } else if (e.person.pose === 'walking' && e.shown !== e.person.phase) {
-        if (near) this.writeParts(e, changed, false);
-        else this.writeBoxes(e, changed, false);
+      const level = this.levelFor(e, view);
+      if (level !== e.level) {
+        this.leave(e);
+        if (level === 'full') this.enterFull(e);
+        else if (level === 'simple') this.enterSimple(e, view);
+      } else if (level === 'full' && e.person.pose === 'walking' && e.shown !== e.person.phase) {
+        this.writeParts(e);
       }
     }
-    if (this.farBatch) this.farBatch.visible = this.full < this.entries.length;
-    for (const mesh of changed) {
-      // Upload only the instances in use.
-      mesh.instanceMatrix.clearUpdateRanges();
-      mesh.instanceMatrix.addUpdateRange(0, mesh.count * 16);
-      mesh.instanceMatrix.needsUpdate = true;
-      if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    }
+    this.upload();
   }
 
   dispose(): void {
     this.clear();
     this.entries.length = 0;
+    this.byPerson.clear();
     for (const m of this.materials.values()) m.dispose();
     this.materials.clear();
+    this.farMaterials.material.dispose();
+    this.farMaterials.depth.dispose();
   }
 
-  /** Give a person a slot per part, and blank their boxes. */
-  private showFull(e: Entry, changed: Set<THREE.InstancedMesh>): void {
-    if (this.farBatch) {
-      for (let i = 0; i < e.far.count; i++) this.farBatch.setMatrixAt(e.farIndex + i, NOTHING);
-      changed.add(this.farBatch);
-    }
-    for (const slot of e.parts) {
-      slot.index = slot.batch.mesh.count++;
-      slot.batch.owners[slot.index] = slot;
-    }
-    e.near = true;
-    this.full++;
-    this.writeParts(e, changed, true);
+  private levelFor(e: Entry, view: View): Level {
+    const { position } = e.person.mesh;
+    const half = e.person.look.height / 2;
+    sphere.center.set(position.x, position.y + half, position.z);
+    sphere.radius = half + MARGIN;
+    if (view.frustum && !view.frustum.intersectsSphere(sphere)) return 'hidden';
+    const room = e.level === 'full' ? 1 + HYSTERESIS : e.level === 'simple' ? 1 - HYSTERESIS : 1;
+    return sphere.center.distanceTo(view.eye) <= view.distance * room ? 'full' : 'simple';
   }
 
-  /** Take a person out of the part batches (the last instance fills each gap) and show boxes. */
-  private showSimple(e: Entry, changed: Set<THREE.InstancedMesh>): void {
-    if (e.near) {
-      for (const slot of e.parts) {
-        const { batch, index } = slot;
+  /** Take someone out of whatever draws them; the last instances fill the gaps. */
+  private leave(e: Entry): void {
+    if (e.level === 'full') {
+      for (const { batch, index } of e.parts) {
         const last = --batch.mesh.count;
         if (index !== last) {
-          const moved = batch.owners[last];
+          const other = batch.owners[last];
           batch.mesh.getMatrixAt(last, matrix);
           batch.mesh.setMatrixAt(index, matrix);
-          batch.mesh.setColorAt(index, colorOf(moved.part));
-          batch.owners[index] = moved;
-          moved.index = index;
-          changed.add(batch.mesh);
+          batch.mesh.setColorAt(index, colorOf(other.part));
+          batch.owners[index] = other;
+          other.index = index;
+          this.moved.add(batch.mesh);
+          this.recoloured.add(batch.mesh);
         }
         batch.owners.length = last;
       }
       this.full--;
+    } else if (e.level === 'simple' && this.far) {
+      const last = this.blocks.pop()!;
+      if (last !== e) {
+        const size = FarModel.BOXES;
+        const from = last.block * size;
+        const to = e.block * size;
+        const { mesh, pivot, axis } = this.far;
+        mesh.instanceMatrix.array.copyWithin(to * 16, from * 16, (from + size) * 16);
+        mesh.instanceColor?.array.copyWithin(to * 3, from * 3, (from + size) * 3);
+        pivot.array.copyWithin(to * 4, from * 4, (from + size) * 4);
+        axis.array.copyWithin(to * 3, from * 3, (from + size) * 3);
+        last.block = e.block;
+        this.blocks[e.block] = last;
+        this.moved.add(mesh);
+        this.recoloured.add(mesh);
+      }
+      this.far.mesh.count = this.blocks.length * FarModel.BOXES;
     }
-    e.near = false;
-    this.writeBoxes(e, changed, true);
+    e.level = 'hidden';
   }
 
-  private writeParts(e: Entry, changed: Set<THREE.InstancedMesh>, all: boolean): void {
+  private enterFull(e: Entry): void {
+    for (const slot of e.parts) {
+      slot.index = slot.batch.mesh.count++;
+      slot.batch.owners[slot.index] = slot;
+      slot.batch.mesh.setColorAt(slot.index, colorOf(slot.part));
+      this.recoloured.add(slot.batch.mesh);
+    }
+    e.level = 'full';
+    this.full++;
+    this.writeParts(e);
+  }
+
+  private enterSimple(e: Entry, view: View): void {
+    if (!this.far) return;
+    e.block = this.blocks.length;
+    this.blocks.push(e);
+    this.far.mesh.count = this.blocks.length * FarModel.BOXES;
+    // Written once: from here the graphics card walks them.
+    const phase = e.person.pose === 'walking' ? e.person.phase - (view.stride ?? 0) : null;
+    e.far.write(this.far, e.block * FarModel.BOXES, phase);
+    e.level = 'simple';
+    this.moved.add(this.far.mesh);
+    this.recoloured.add(this.far.mesh);
+  }
+
+  /**
+   * Copy a person's parts into their slots. Once placed, only joints can have moved (a walk), so only
+   * they are recomputed; parts hang still from them. A part's own `matrixWorld` is then left behind:
+   * `PeopleModule.posed` brings the whole model up to date.
+   */
+  private writeParts(e: Entry): void {
     const walking = e.person.pose === 'walking';
     if (walking) applyWalk(e.person.mesh, e.person.phase);
-    if (walking || !e.placed) {
+    if (!e.placed) {
       e.person.mesh.updateMatrixWorld(true);
       e.placed = true;
+    } else if (walking) {
+      for (const j of e.joints) {
+        j.updateMatrix();
+        if (j.parent) j.matrixWorld.multiplyMatrices(j.parent.matrixWorld, j.matrix);
+        else j.matrixWorld.copy(j.matrix);
+      }
     }
     for (const { part, batch, index } of e.parts) {
-      batch.mesh.setMatrixAt(index, part.matrixWorld);
-      if (all) batch.mesh.setColorAt(index, colorOf(part));
-      changed.add(batch.mesh);
+      matrix.multiplyMatrices(part.parent!.matrixWorld, part.matrix).toArray(batch.mesh.instanceMatrix.array, index * 16);
+      this.moved.add(batch.mesh);
     }
     e.shown = e.person.phase;
   }
 
-  private writeBoxes(e: Entry, changed: Set<THREE.InstancedMesh>, all: boolean): void {
-    if (!this.farBatch) return;
-    e.far.write(this.farBatch, e.farIndex, e.person.pose === 'walking' ? e.person.phase : null, all);
-    changed.add(this.farBatch);
-    e.shown = e.person.phase;
+  /** Mark what was written for upload, only as far as the batch is in use. */
+  private upload(): void {
+    const mark = (attribute: THREE.BufferAttribute, used: number) => {
+      attribute.clearUpdateRanges();
+      attribute.addUpdateRange(0, used * attribute.itemSize);
+      attribute.needsUpdate = true;
+    };
+    for (const mesh of this.moved) if (mesh.count) mark(mesh.instanceMatrix, mesh.count);
+    for (const mesh of this.recoloured) {
+      if (!mesh.count) continue;
+      if (mesh.instanceColor) mark(mesh.instanceColor, mesh.count);
+      if (mesh === this.far?.mesh) {
+        mark(this.far.pivot, mesh.count);
+        mark(this.far.axis, mesh.count);
+      }
+    }
+    this.moved.clear();
+    this.recoloured.clear();
   }
 
   private clear(): void {
     for (const batch of this.group.children as THREE.InstancedMesh[]) batch.dispose();
+    this.far?.mesh.geometry.dispose();
     this.group.clear();
-    this.farBatch = null;
+    this.far = null;
+    this.blocks.length = 0;
     this.full = 0;
+    this.moved.clear();
+    this.recoloured.clear();
   }
 
   /** Sort every part of every model into batches (after people were added). */
   private build(): void {
     this.clear();
     const byKey = new Map<string, { geometry: THREE.BufferGeometry; map: THREE.Texture | null; parts: [Entry, THREE.Mesh][] }>();
-    let boxes = 0;
     for (const entry of this.entries) {
       entry.parts = [];
-      entry.near = undefined;
-      entry.farIndex = boxes;
-      boxes += entry.far.count;
+      entry.joints = [];
+      entry.level = 'hidden';
       entry.person.mesh.traverse((o) => {
         const part = o as THREE.Mesh;
-        if (!part.isMesh) return;
+        if (!part.isMesh) {
+          entry.joints.push(o);
+          return;
+        }
         const map = (part.material as THREE.MeshStandardMaterial).map;
         const key = `${part.geometry.uuid}:${map?.uuid ?? ''}`;
         let group = byKey.get(key);
@@ -205,24 +301,39 @@ export class PeopleBatches {
     }
 
     for (const [key, { geometry, map, parts }] of byKey) {
-      const batch: Batch = { mesh: this.instanced('near', key, geometry, map, parts.length), owners: [] };
-      batch.mesh.count = 0;
+      let material = this.materials.get(key);
+      // White: each instance brings its own colour.
+      if (!material) this.materials.set(key, (material = new THREE.MeshStandardMaterial({ color: 0xffffff, map, flatShading: true, roughness: 0.85 })));
+      const batch: Batch = { mesh: this.instanced('near', geometry, material, parts.length), owners: [] };
       for (const [entry, part] of parts) entry.parts.push({ part, batch, index: 0 });
     }
-    if (boxes) this.farBatch = this.instanced('far', 'far', FarModel.GEOMETRY, null, boxes);
+    if (this.entries.length) this.far = this.farBuffers(this.entries.length * FarModel.BOXES);
     this.stale = false;
   }
 
-  private instanced(name: string, key: string, geometry: THREE.BufferGeometry, map: THREE.Texture | null, size: number): THREE.InstancedMesh {
-    let material = this.materials.get(key);
-    // White: each instance brings its own colour.
-    if (!material) this.materials.set(key, (material = new THREE.MeshStandardMaterial({ color: 0xffffff, map, flatShading: true, roughness: 0.85 })));
+  private farBuffers(size: number): FarBuffers {
+    // Its own copy of the box: the swing data hangs on the geometry.
+    const geometry = BOX.clone();
+    const pivot = new THREE.InstancedBufferAttribute(new Float32Array(size * 4), 4);
+    const axis = new THREE.InstancedBufferAttribute(new Float32Array(size * 3), 3);
+    pivot.setUsage(THREE.DynamicDrawUsage);
+    axis.setUsage(THREE.DynamicDrawUsage);
+    geometry.setAttribute('aSwingPivot', pivot);
+    geometry.setAttribute('aSwingAxis', axis);
+    const mesh = this.instanced('far', geometry, this.farMaterials.material, size);
+    // Shadows swing along.
+    mesh.customDepthMaterial = this.farMaterials.depth;
+    return { mesh, pivot, axis };
+  }
+
+  private instanced(name: string, geometry: THREE.BufferGeometry, material: THREE.Material, size: number): THREE.InstancedMesh {
     const mesh = new THREE.InstancedMesh(geometry, material, size);
     mesh.name = name;
+    mesh.count = 0;
     mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
-    // People spread over the whole city, so culling a batch as a whole never helps.
+    // Who is in view is decided per person, not per batch.
     mesh.frustumCulled = false;
     this.group.add(mesh);
     return mesh;

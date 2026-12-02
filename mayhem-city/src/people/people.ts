@@ -58,7 +58,7 @@ export interface JointSnapshot {
 }
 
 /**
- * The other people in the world. For now they stay where they are (kinematic capsules, so you can
+ * The other people in the world. For now they stay where they are (fixed capsules, so you can
  * bump into them); walking ones walk on the spot. Each has a model (`mesh`: rig and named parts)
  * that is posed here but not drawn itself; `batches` draws everyone with a few draw calls.
  */
@@ -66,6 +66,8 @@ export class PeopleModule implements GameModule {
   readonly id = 'people';
   readonly people: Person[] = [];
   readonly batches = new PeopleBatches();
+  /** The stride every walker advances by: each one's phase is this plus their own offset. */
+  stride = 0;
 
   /** `style` overrides the model of everyone it fits (`?personStyle=`). */
   constructor(private readonly style?: PersonStyle) {}
@@ -94,8 +96,10 @@ export class PeopleModule implements GameModule {
     mesh.rotation.y = yaw;
 
     const cap = personCapsule(look.height);
+    // Fixed while nobody moves: thousands of movable bodies cost time every step even standing
+    // still. Whatever moves someone (walking about, being hit) changes the body's type then.
     const body = world.physics.createRigidBody(
-      RAPIER.RigidBodyDesc.kinematicPositionBased()
+      RAPIER.RigidBodyDesc.fixed()
         .setTranslation(spec.x, cap.centerY, spec.z)
         .setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0))),
     );
@@ -107,17 +111,27 @@ export class PeopleModule implements GameModule {
   }
 
   update(dt: number): void {
+    const step = dt * WALK_CADENCE * Math.PI * 2;
+    this.stride = (this.stride + step) % (Math.PI * 2);
     for (const p of this.people) {
       if (p.pose !== 'walking') continue;
-      p.phase = (p.phase + dt * WALK_CADENCE * Math.PI * 2) % (Math.PI * 2);
+      p.phase = (p.phase + step) % (Math.PI * 2);
     }
   }
 
-  joints(id: string): JointSnapshot {
-    const person = this.byId(id);
-    // Models are only posed when drawn in full, so pose this one now.
+  /**
+   * This person's model posed as they are right now, matrices included. Use it before anything
+   * acts on the model (hits, breaking apart): people drawn as boxes or not at all are not posed.
+   * After changing it, call `batches.redraw(person)`.
+   */
+  posed(person: Person): THREE.Group {
     if (person.pose === 'walking') applyWalk(person.mesh, person.phase);
-    const rig = rigOf(person.mesh)!;
+    person.mesh.updateMatrixWorld(true);
+    return person.mesh;
+  }
+
+  joints(id: string): JointSnapshot {
+    const rig = rigOf(this.posed(this.byId(id)))!;
     const x = (g?: THREE.Group) => round(g?.rotation.x ?? 0);
     return {
       hipL: x(rig.hipL),

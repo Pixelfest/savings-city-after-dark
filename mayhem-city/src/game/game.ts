@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { PersonStyle } from '../core/city';
 import type { CitySource } from '../core/citySource';
 import { nextTimeScale } from '../core/clock';
@@ -41,6 +42,8 @@ export class Game {
   private stopLoop: (() => void) | null = null;
   private fps = 60;
   private peopleDetailDistance: number | undefined;
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewMatrix = new THREE.Matrix4();
 
   private constructor(
     readonly scenario: Scenario,
@@ -128,8 +131,17 @@ export class Game {
   render(): void {
     this.player.mesh.visible = this.rig.mode !== 'fps';
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
-    // Pose and copy once per drawn frame, however many simulation steps ran.
-    this.people.batches.sync(this.rig.camera.position, this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance);
+    // Pose and copy once per drawn frame, however many simulation steps ran. The camera has only
+    // just moved, so its matrices are brought up to date before asking what it sees.
+    const camera = this.rig.camera;
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    this.people.batches.sync({
+      eye: camera.position,
+      distance: this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance,
+      frustum: this.frustum,
+      stride: this.people.stride,
+    });
     this.renderer.render(this.rig.camera, this.rig.focus(this.player));
     const c = this.world.clock;
     this.hud.update({

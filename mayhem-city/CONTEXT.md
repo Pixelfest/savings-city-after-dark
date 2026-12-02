@@ -109,33 +109,45 @@ draw calls (see below). Thinner people get a thinner capsule (`personCapsule`).
 ## Drawing many people
 
 The model (`person.mesh`: rig and named parts) is the source of truth and is **not in the scene**.
-`people/batches.ts` draws everyone, once per rendered frame (`Game.render`):
+`people/batches.ts` draws everyone, once per rendered frame (`Game.render`), in one of three levels:
 
-- **Near:** every part gets a slot in an `InstancedMesh` shared by all parts with the same geometry
-  and face texture; each instance has its own matrix and colour. A few dozen batches for any number
-  of people.
-- **Far** (beyond `DETAIL[level].peopleDetailDistance` from the camera, or `?lod=<metres>`): 7–8
-  plain boxes per person (`farModel.ts`) in one more `InstancedMesh`. Walkers still swing arms and
-  legs.
-- **Walk poses are applied here, for drawing only.** The simulation just advances `phase`, so a
-  model's joints are only current for near people after a render; `mc.joints(id)` poses first.
-  Code that needs a posed model (destruction) must call `applyWalk` and `updateMatrixWorld`.
-- A standing person is placed once: their matrices are not recomputed when they switch level or
-  the camera moves. Code that moves or re-poses one (people who start walking about) must tell
-  `batches` to redraw them; there is no call for that yet.
+- **Full** (near): every part gets a slot in an `InstancedMesh` shared by all parts with the same
+  geometry and face texture; each instance has its own matrix and colour. A few dozen batches for
+  any number of people.
+- **Simple** (beyond `DETAIL[level].peopleDetailDistance` from the camera, or `?lod=<metres>`): 7–8
+  plain boxes per person (`farModel.ts`) in one more `InstancedMesh`. They are written once; the
+  vertex shader swings arms and legs from one shared stride (`swing.ts`), in the shadow pass too.
+- **Hidden** (outside the camera's view, with 2 m to spare for their shadow): no instances at all.
+
+**Levels are about drawing only** (the user's concern: explosions and the like reach people nobody
+sees). Positions, capsules, walk phase and snapshots never depend on the camera. But a model that
+is not drawn in full has not been posed, so code that acts on people must:
+
+1. get the model with `people.posed(person)` (poses and updates matrices) before reading parts, and
+2. call `people.batches.redraw(person)` after moving, turning or re-posing it, or it keeps being
+   drawn where it was. Boxes only turn about the upright axis: something thrown or broken should
+   leave `batches` and get real meshes.
+
+Also:
+
+- The simulation only advances `phase` (and `people.stride`, the same step). Full walkers are posed
+  by `batches`: only joints are recomputed, so a part's own `matrixWorld` is stale until `posed`.
 - A new part needs no registration: any mesh in a model is picked up. A part's colour is its
   material's colour; its material otherwise (only the face map) comes from the batch.
-- `mc.drawing()` gives `{ full, simple, drawCalls, triangles }`. Tests check draw calls stay low.
+- `swing.ts` patches two lines of three.js shader chunks; a unit test fails if an update moves them.
+- Standing people have **fixed** physics bodies (thousands of movable ones cost milliseconds a step
+  even at rest). Change the body's type for anyone who starts moving.
+- `mc.drawing()` gives `{ full, simple, hidden, drawCalls, triangles }`.
 - The player is still ordinary meshes.
 
-Measured in the desktop app pane (RTX 3070 laptop, medium, 1073×709), one simulation step and one
-frame: `crowd-600` about 5 ms, 11 ms with everyone in full (about 115 draw calls). Drawn mesh by
-mesh, a 600 crowd was 80–95 ms and 23,000 draw calls. A temporary crowd of 4000: 11 ms zoomed
-out, 20 ms zoomed in, about 50 ms if everyone is drawn in full. The time was CPU draw calls;
-resolution made no difference.
-
-Not done, and the next levers if needed: skipping people outside the view, posing near walkers in
-the vertex shader (the GPU does the walk), and an even simpler far-far level.
+Measured with 4000 people on an RTX 3070 laptop (medium, 1073×709). Live loop in headless
+Chromium on that GPU: 60 fps (its cap) at the opening view, zoomed in and zoomed out. Timed with
+the CPU made to wait for the GPU after every frame (which is stricter than live, where they
+overlap): zoomed in 19–26 ms (about 600 full), zoomed out 12–18 ms, whole crowd in view 13 ms,
+everyone in full 50 ms, `crowd-600` 7–9 ms; zoomed in with a 30 m switch distance, 15–16 ms. The
+desktop app pane gave 17–25 fps, but only 17 with the people hidden too, so it is not a good judge.
+What costs most zoomed in is posing and drawing the full people. Next levers: a shorter switch
+distance, or walking full people on the graphics card too (joint chains, far more work than boxes).
 
 ## Test targets
 
@@ -152,7 +164,8 @@ The `man-styles` scenario shows the four man models side by side with name label
 size. `neutral-styles`, `boy-styles`, `girl-styles` and `child-styles` show `man-standing` and
 `woman-standing` for size, then three options each: `neutral-<hoodie|tunic|jacket>-…`,
 `boy-<option>-…`, `girl-<option>-…`, `kid-<option>-…` (`-standing` / `-walking`). `crowd-300` and `crowd-600` are 75% adults and 25% children, genders equal (`man-1`, `woman-1`,
-`neutral-1`, `boy-1`, `girl-1`, `child-1`…), everyone in the default style, about half walking.
+`neutral-1`, `boy-1`, `girl-1`, `child-1`…), everyone in the default style, about half walking. `crowd-4000` (4008 people) is the same at the
+size the game aims for.
 `hair-and-hats` shows each chosen model in every hair and hat (`<kind>-<hair>`).
 
 In the `empty` scenario (`public/cities/empty.json`) the six targets are on a row 6 m north of
@@ -180,7 +193,7 @@ more steps per frame (at most 8). Tests start with `?paused=1` and call `mc.step
 ## Physics
 
 Rapier (`@dimforge/rapier3d-compat`, WebAssembly). The player is a kinematic capsule moved by
-Rapier's character controller (walks, collides, steps up, jumps); other people are kinematic
+Rapier's character controller (walks, collides, steps up, jumps); other people are fixed
 capsules for now. The ground is a fixed slab with walls at the edges of the field.
 Pitfall: while grounded, never ask the character controller for a purely vertical downward move;
 Rapier lets it sink through the ground. Leave staying on the ground to snap-to-ground.
@@ -196,8 +209,7 @@ For debugging, `window.mc.game` is the live `Game` (scene, physics, modules).
   was hit: fracture patterns around the impact point (several variants per object), loose parts
   (doors, wheels, roofs), dents for small hits, ragdolls for people. Pieces sleep, go static
   and fade within the detail level's budget. People are already built from named parts
-  (`personModel.ts`) for this: a person who is hit leaves `batches` and gets real meshes (or loses
-  parts by hiding their instances).
+  (`personModel.ts`) for this: a person who is hit leaves `batches` and gets real meshes.
 
 ## Testing
 

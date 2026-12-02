@@ -102,6 +102,14 @@ export const SCENARIOS: Scenario[] = [
     city: 'crowd-600',
     setup: (game) => overview(game, -27, 55),
   },
+  {
+    id: 'crowd-4000',
+    title: 'Crowd of 4000',
+    description:
+      'The size the game aims for (4008, to split evenly): 3006 adults and 1002 children, genders equal, about half walking. Slow to load. A speed check: zoom, pan and turn.',
+    city: 'crowd-4000',
+    setup: (game) => overview(game, -30, 55),
+  },
 ];
 
 /** Look at a whole crowd: from `distance` metres, at the ground `z` metres south of the origin. */
