@@ -1,33 +1,41 @@
 import * as THREE from 'three';
 import { personDims, type PersonLook } from './look';
-import { BOX } from './parts';
 import { rigOf } from './walk';
 
 /**
  * The same person from far away: two legs, a torso, two arms, a head, hair and for some a skirt,
- * all plain boxes in the colours of the full model. No face, knees or elbows; walkers swing their
- * arms and legs.
+ * all plain boxes in the colours of the full model. No face, knees or elbows. The boxes are written
+ * standing; walkers' arms and legs are swung by the graphics card (swing.ts).
  */
 interface Box {
   color: THREE.Color;
   /** Where the box turns, from the person's feet. */
   x: number;
   y: number;
-  z: number;
-  /** The box's centre, below or above that point. */
+  /** The box's centre, relative to that point. */
   drop: number;
+  z: number;
   size: THREE.Vector3;
-  /** Which way it swings while walking: 0 stays still. In radians at the top of the stride. */
+  /** How far it swings while walking, in radians at the top of the stride; 0 stays still. */
   swing: number;
+}
+
+/** The instance data of the distant people. */
+export interface FarBuffers {
+  mesh: THREE.InstancedMesh;
+  pivot: THREE.InstancedBufferAttribute;
+  axis: THREE.InstancedBufferAttribute;
 }
 
 const matrix = new THREE.Matrix4();
 const root = new THREE.Matrix4();
-const turn = new THREE.Matrix4();
 const place = new THREE.Matrix4();
+const point = new THREE.Vector3();
+const NOTHING = new THREE.Matrix4().makeScale(0, 0, 0);
 
 export class FarModel {
-  static readonly GEOMETRY = BOX;
+  /** Instances per person; whoever needs fewer boxes leaves the rest empty. */
+  static readonly BOXES = 8;
   private readonly boxes: Box[] = [];
 
   constructor(
@@ -61,25 +69,33 @@ export class FarModel {
     if (skirt) add(skirt, 0, d.legH, -d.legH * 0.12, d.hipW * 1.2, d.legH * 0.32, d.torsoD * 1.3);
   }
 
+  /** How many of the instances show a box. */
   get count(): number {
     return this.boxes.length;
   }
 
   /**
-   * Write the instances, starting at `first`. `phase` is the walk's (null when standing);
-   * `all` also writes the colours and the boxes that never move.
+   * Write the person where they are now, into the `BOXES` instances from `first`. `phase` is where
+   * they are in the stride relative to the shared one, or null when they stand still.
    */
-  write(batch: THREE.InstancedMesh, first: number, phase: number | null, all: boolean): void {
+  write(out: FarBuffers, first: number, phase: number | null): void {
     const m = this.model;
-    root.makeRotationY(m.rotation.y).setPosition(m.position);
-    const stride = phase === null ? 0 : Math.sin(phase);
-    this.boxes.forEach((b, i) => {
-      if (!all && b.swing === 0) return;
-      matrix.copy(root).multiply(place.makeTranslation(b.x, b.y, b.z));
-      if (b.swing !== 0) matrix.multiply(turn.makeRotationX(b.swing * stride));
-      matrix.multiply(place.makeTranslation(0, b.drop, 0)).scale(b.size);
-      batch.setMatrixAt(first + i, matrix);
-      if (all) batch.setColorAt(first + i, b.color);
-    });
+    const yaw = m.rotation.y;
+    root.makeRotationY(yaw).setPosition(m.position);
+    for (let i = 0; i < FarModel.BOXES; i++) {
+      const b = this.boxes[i];
+      const at = first + i;
+      if (!b) {
+        out.mesh.setMatrixAt(at, NOTHING);
+        out.pivot.setXYZW(at, 0, 0, 0, 0);
+        continue;
+      }
+      matrix.copy(root).multiply(place.makeTranslation(b.x, b.y + b.drop, b.z)).scale(b.size);
+      out.mesh.setMatrixAt(at, matrix);
+      out.mesh.setColorAt(at, b.color);
+      point.set(b.x, b.y, b.z).applyMatrix4(root);
+      out.pivot.setXYZW(at, point.x, point.y, point.z, phase === null ? 0 : b.swing);
+      out.axis.setXYZ(at, Math.cos(yaw), -Math.sin(yaw), phase ?? 0);
+    }
   }
 }

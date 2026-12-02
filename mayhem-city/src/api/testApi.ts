@@ -44,8 +44,10 @@ export interface MayhemTestApi {
   projection(p?: Projection): Projection;
   detail(level?: DetailLevel): DetailLevel;
   grid(on?: boolean): boolean;
-  /** How the last frame was drawn: people in full and as boxes, and the renderer's counts. */
-  drawing(): { full: number; simple: number; drawCalls: number; triangles: number };
+  /** The derived town (blocks, lots, front doors), or null without streets. */
+  town(): Game['roads']['town'];
+  /** How the last frame was drawn: people in full, as boxes and outside the view, and the renderer's counts. */
+  drawing(): { full: number; simple: number; hidden: number; drawCalls: number; triangles: number };
   /** Draw a frame now (before a screenshot while paused). */
   render(): void;
   snapshot(): WorldSnapshot;
@@ -68,6 +70,7 @@ export interface WorldSnapshot {
   people: ReturnType<Game['people']['snapshot']>;
   pistol: ReturnType<Game['pistol']['snapshot']>;
   physics: { bodies: number; colliders: number };
+  roads: ReturnType<Game['roads']['snapshot']>;
 }
 
 declare global {
@@ -145,6 +148,7 @@ export function createTestApi(game: Game): MayhemTestApi {
       return game.ground.grid.visible;
     },
     drawing: () => ({ ...game.people.batches.counts(), drawCalls: game.renderer.gl.info.render.calls, triangles: game.renderer.gl.info.render.triangles }),
+    town: () => game.roads.town,
     render: () => game.render(),
     snapshot() {
       const cam = game.rig.state();
@@ -159,6 +163,7 @@ export function createTestApi(game: Game): MayhemTestApi {
         camera: { ...cam, x: round(cam.x, 2), y: round(cam.y, 2), z: round(cam.z, 2) },
         player: game.player.snapshot(),
         people: game.people.snapshot(),
+        roads: game.roads.snapshot(),
         pistol: game.pistol.snapshot(),
         physics: { bodies: game.world.physics.bodies.len(), colliders: game.world.physics.colliders.len() },
       };

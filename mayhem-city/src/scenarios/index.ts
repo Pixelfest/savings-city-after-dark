@@ -97,6 +97,22 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
+    id: 'town-voronoi',
+    title: 'Old town streets',
+    description:
+      'A generated old town: streets with sidewalks, centre lines and zebra crossings, about 100 lots, a square and three parks. You start on a street beside the square. Add &seed=2 (or any number) for another town.',
+    city: 'town-voronoi',
+    setup: (game) => {
+      game.ground.grid.visible = false;
+      const spot = game.roads.viewpoint();
+      if (spot) game.player.teleport(spot.x, spot.z, spot.facing);
+      game.rig.distance = 420;
+      game.rig.pitch = (72 * Math.PI) / 180;
+      game.rig.target.set(0, 0, 0);
+      game.rig.placeTop();
+    },
+  },
+  {
     id: 'crowd-300',
     title: 'Crowd of 300',
     description: '225 adults (75 men, 75 women, 75 neutral) and 75 children (25 boys, 25 girls, 25 neutral) north of you, about half of them walking on the spot. A speed check.',
@@ -109,6 +125,14 @@ export const SCENARIOS: Scenario[] = [
     description: '450 adults (150 men, 150 women, 150 neutral) and 150 children (50 boys, 50 girls, 50 neutral) north of you, about half of them walking on the spot. A speed check.',
     city: 'crowd-600',
     setup: (game) => overview(game, -27, 55),
+  },
+  {
+    id: 'crowd-4000',
+    title: 'Crowd of 4000',
+    description:
+      'The size the game aims for (4008, to split evenly): 3006 adults and 1002 children, genders equal, about half walking. Slow to load. A speed check: zoom, pan and turn.',
+    city: 'crowd-4000',
+    setup: (game) => overview(game, -30, 55),
   },
 ];
 

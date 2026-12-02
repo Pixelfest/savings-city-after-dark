@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { PersonStyle } from '../core/city';
 import type { CitySource } from '../core/citySource';
 import { nextTimeScale } from '../core/clock';
@@ -9,6 +10,7 @@ import { PeopleModule } from '../people/people';
 import { PlayerModule, idleIntent } from '../player/player';
 import { getScenario, type Scenario } from '../scenarios';
 import { GroundModule } from '../world/ground';
+import { RoadsModule } from '../world/roads/roadsModule';
 import { CameraRig, type Projection, type ViewMode } from './cameraRig';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -45,6 +47,8 @@ export class Game {
   private stopLoop: (() => void) | null = null;
   private fps = 60;
   private peopleDetailDistance: number | undefined;
+  private readonly frustum = new THREE.Frustum();
+  private readonly viewMatrix = new THREE.Matrix4();
 
   private constructor(
     readonly scenario: Scenario,
@@ -56,6 +60,7 @@ export class Game {
     readonly player: PlayerModule,
     readonly people: PeopleModule,
     readonly ground: GroundModule,
+    readonly roads: RoadsModule,
     readonly pistol: PistolModule,
     private readonly canvas: HTMLCanvasElement,
     public detail: DetailLevel,
@@ -68,6 +73,7 @@ export class Game {
     const city = await o.citySource.load(scenario.city);
     const world = await World.create(city, o.seed ?? city.seed);
     const ground = await world.add(new GroundModule());
+    const roads = await world.add(new RoadsModule());
     const people = await world.add(new PeopleModule(o.personStyle));
     const player = await world.add(new PlayerModule(o.personStyle));
     // After the player, so a shot leaves from where you are after this step.
@@ -79,7 +85,7 @@ export class Game {
     let game: Game | null = null;
     const hud = new Hud(o.hudRoot, (level) => game?.setDetail(level));
     const input = new Input(o.canvas, (code) => game?.onKey(code), (button, kind) => game?.onButton(button, kind));
-    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, pistol, o.canvas, o.detail);
+    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, roads, pistol, o.canvas, o.detail);
 
     game.peopleDetailDistance = o.peopleDetailDistance;
     world.clock.paused = !!o.paused;
@@ -139,11 +145,23 @@ export class Game {
   render(): void {
     this.player.mesh.visible = this.rig.mode !== 'fps';
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
-    // Pose and copy once per drawn frame, however many simulation steps ran.
-    this.people.batches.sync(this.rig.camera.position, this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance);
+    const camera = this.rig.camera;
+    // In the top view the haze starts at what you look at, so zooming out does not fade the town away.
+    // First, because it moves the near and far planes, which decide what the camera sees.
+    this.renderer.prepare(camera, this.rig.mode === 'top' ? this.rig.distance : 0);
+    // Pose and copy once per drawn frame, however many simulation steps ran. The camera has only
+    // just moved, so its matrices are brought up to date before asking what it sees.
+    camera.updateMatrixWorld();
+    this.frustum.setFromProjectionMatrix(this.viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    this.people.batches.sync({
+      eye: camera.position,
+      distance: this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance,
+      frustum: this.frustum,
+      stride: this.people.stride,
+    });
     const armed = this.rig.mode === 'fps';
     if (armed) this.viewModel.update(this.pistol, this.rig.perspective, this.renderer.sunDirection);
-    this.renderer.render(this.rig.camera, this.rig.focus(this.player), armed ? this.viewModel : undefined);
+    this.renderer.render(camera, this.rig.focus(this.player), armed ? this.viewModel : undefined);
     const c = this.world.clock;
     this.hud.update({
       scenario: this.scenario.id,

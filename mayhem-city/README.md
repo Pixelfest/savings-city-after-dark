@@ -17,7 +17,8 @@ URL options: `?scenario=empty&seed=7&detail=low&view=fps&projection=ortho&paused
 
 **Scenario picker:** `http://localhost:5173/scenarios.html` (also the "Scenarios" link in the
 game). Scenarios: `empty`, `shooting-range`, `man-styles`, `woman-styles`, `neutral-styles`, `boy-styles`,
-`girl-styles`, `child-styles`, `hair-and-hats`, `crowd-300`, `crowd-600`.
+`girl-styles`, `child-styles`, `hair-and-hats`, `town-voronoi` (a generated old town with streets
+and about 100 lots; `&seed=2` gives another), `crowd-300`, `crowd-600`, `crowd-4000`.
 `&personStyle=` gives everyone that model fits, you included: `classic`, `jointed`, `soft`,
 `cartoon` (men), `casual`, `dress`, `sporty` (women), `hoodie`, `tunic`, `jacket` (neutral),
 `boy-shorts`, `boy-cap`, `boy-sport`, `girl-dress`, `girl-ponytail`, `girl-dungarees`, `kid-bowl`,
