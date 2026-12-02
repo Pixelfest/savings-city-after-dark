@@ -14,15 +14,17 @@ Read this before changing anything in `mayhem-city/`. The repository's privacy r
   tests work for all of it.
 - **Variation**: people, cars and buildings are generated from a seed, so the city looks alive
   but is the same on every run.
+- **Scale**: By default everything should created on scale, a normal male adult is 180cm. A door is 230cm high. A floor is typically 300cm high. A car is typically 440cm long 180cm wide and 160cm high. Use these measurements as guidelines but allow deviations for special cases.
 
 ## Layout
 
 | Path | What |
 |---|---|
 | `src/core/` | No DOM. `clock.ts` (simulation clock), `rng.ts` (seeded random), `city.ts` (city file format + validation), `citySource.ts` (where city files come from), `detail.ts` (detail levels and budgets), `module.ts` (the module interface), `world.ts` (clock + rng + Rapier + scene + modules). |
-| `src/world/`, `src/people/`, `src/player/` | Modules: ground, other people, you. |
+| `src/world/`, `src/people/`, `src/player/` | Modules: ground, other people, you. `people/batches.ts` draws the crowd. |
 | `src/game/` | The page side: `game.ts` (ties it together), `loop.ts` (the only real-time code), `cameraRig.ts`, `renderer.ts`, `input.ts`, `hud.ts`. |
-| `src/scenarios/` | Test scenarios (city file + setup), opened with `?scenario=`. |
+| `src/scenarios/` | Test scenarios (city file + setup), opened with `?scenario=` or from the picker page. |
+| `scenarios.html`, `src/menu.ts` | The scenario picker: built from the `SCENARIOS` list, so a new scenario shows up by itself. |
 | `src/api/testApi.ts` | `window.mc`, the API tests and agents drive the game with. |
 | `public/cities/*.json` | City files. |
 | `tests/unit/` | vitest, no browser. `tests/e2e/`: Playwright against the dev server. |
@@ -45,6 +47,129 @@ Read this before changing anything in `mayhem-city/`. The repository's privacy r
 6. UI text is English. Units are metres; x east, z south (north is -z), y up; `facing` in the city
    file is degrees (0 north, 90 east), `rotation.y = -facing` in radians (`core/math.ts`).
 
+## People, kinds and poses
+
+A person is a look (`look.ts`: `randomLook(rng, kind, style)`, proportions in `personDims`) built
+into a model by `buildPerson(look, pose)` (`personModel.ts`).
+
+- **Kind:** `male`, `female`, `neutral` (adult), `boy`, `girl` and `child` (the neutral child).
+  Heights: a normal man is 1.80 m, so male 1.66–1.94, female 1.5–1.82, neutral 1.58–1.88, all
+  children 1.05–1.35. The height is the first thing drawn from the seed, so with one seed the neutral
+  adult is always between the woman and the man.
+- **Style:** the model. `classic` is the first all-box one (fits every kind; its woman and girl wear
+  a skirt). The others have knees and elbows and share one skeleton, so a style only decides which
+  shapes hang from it. `STYLE_KIND` says which kind each style is for, `DEFAULT_STYLE` what a person
+  wears unnamed (both in `core/city.ts`).
+
+  | Kind | Styles | Default (chosen) | File |
+  |---|---|---|---|
+  | male | `jointed` (A), `soft` (B), `cartoon` (C) | `jointed`, you included | `styles.ts` |
+  | female | `casual`, `dress`, `sporty` | `casual` | `women.ts` |
+  | neutral | `hoodie`, `tunic`, `jacket` | `tunic` | `others.ts` |
+  | boy | `boy-shorts`, `boy-cap`, `boy-sport` | `boy-shorts` | `others.ts` |
+  | girl | `girl-dress`, `girl-ponytail`, `girl-dungarees` | `girl-dress` | `others.ts` |
+  | child | `kid-bowl`, `kid-hoodie`, `kid-beanie` | `kid-bowl` | `others.ts` |
+
+- **Man A** (`jointed`): box head with no ears.
+- **`casual`, the chosen woman**: trousers, short sleeves, a bob with a fringe, on man A's setup.
+  No modeled bust, on purpose (the user had it removed).
+- **The options in `others.ts`** are outfits (clothes and face) on the same skeleton; their
+  proportions are in `look.ts`. Child styles must state child proportions (a style overrides the
+  kind's), or they come out as small adults.
+- Long skirts and tunics would be pierced by the legs, so hems are short or flared and walk with
+  shorter steps.
+- **Hair and hats are an option, never part of the model** (the user's rule: they must have no
+  impact on how models are used or destroyed). Each kind has a list (`HAIR_FOR` in `core/city.ts`);
+  one is drawn from the seed unless the city file sets `hair`. Builders are in `people/hair.ts`, and
+  everything they make hangs in one group named `headgear` beside the head. Rig, body parts, height,
+  capsule and walk are identical whichever it is (`tests/unit/hair.test.ts`). Nothing may depend on
+  a particular hair part; destruction takes the whole group with the head. The round-headed
+  `classic`, `soft` and `cartoon` only have four shapes (`roundHeadHair`). Keep a few variants for
+  every kind.
+- **Faces are textures** (`face.ts`): 8×8 pixel art, no filtering, no modeled eyes, nose or
+  mouth. One 16×8 image holds the face and a plain white half; the head's UVs show the face on the
+  front and white elsewhere, so a head stays **one material and one draw call**, shared per face
+  and skin colour. Don't give a face its own material on one side of a box: three.js then draws
+  the box six times. Redraw a face by editing `FACES`.
+- **Parts** are separate named meshes (`head`, `torso`, `legL`, `shinL`, `armL`, `forearmL`…) so
+  they can later come apart. Geometries are shared unit shapes that are only scaled (`parts.ts`).
+- **Pose and walking** (`walk.ts`): every style has the same rig (`userData.rig`), `applyWalk`
+  moves it and `GAITS` says how much per style. The body bobs on an inner `body` group, so a
+  person's position never changes. `PeopleModule.update` advances walking people on the
+  simulation clock (people with the same `seed` walk in step); the player's legs follow how far
+  you really moved.
+- A city file person can set `kind`, `pose`, `style` and `hair` (defaults `male`, `standing`, and
+  `DEFAULT_STYLE` for the kind). Walking people walk on the spot. `?personStyle=` gives everyone
+  the style fits (you included) that style.
+
+Parts per model (seed 2426 / 29129): man classic 14 meshes / 184 triangles, jointed 22 / 264, soft
+24 / 1336, cartoon 25 / 964; woman casual 22 / 264, dress 24 / 288, sporty 23 / 276. Parts are not
+draw calls (see below). Thinner people get a thinner capsule (`personCapsule`).
+
+## Drawing many people
+
+The model (`person.mesh`: rig and named parts) is the source of truth and is **not in the scene**.
+`people/batches.ts` draws everyone, once per rendered frame (`Game.render`):
+
+- **Near:** every part gets a slot in an `InstancedMesh` shared by all parts with the same geometry
+  and face texture; each instance has its own matrix and colour. A few dozen batches for any number
+  of people.
+- **Far** (beyond `DETAIL[level].peopleDetailDistance` from the camera, or `?lod=<metres>`): 7–8
+  plain boxes per person (`farModel.ts`) in one more `InstancedMesh`. Walkers still swing arms and
+  legs.
+- **Walk poses are applied here, for drawing only.** The simulation just advances `phase`, so a
+  model's joints are only current for near people after a render; `mc.joints(id)` poses first.
+  Code that needs a posed model (destruction) must call `applyWalk` and `updateMatrixWorld`.
+- A standing person is placed once: their matrices are not recomputed when they switch level or
+  the camera moves. Code that moves or re-poses one (people who start walking about) must tell
+  `batches` to redraw them; there is no call for that yet.
+- A new part needs no registration: any mesh in a model is picked up. A part's colour is its
+  material's colour; its material otherwise (only the face map) comes from the batch.
+- `mc.drawing()` gives `{ full, simple, drawCalls, triangles }`. Tests check draw calls stay low.
+- The player is still ordinary meshes.
+
+Measured in the desktop app pane (RTX 3070 laptop, medium, 1073×709), one simulation step and one
+frame: `crowd-600` about 5 ms, 11 ms with everyone in full (about 115 draw calls). Drawn mesh by
+mesh, a 600 crowd was 80–95 ms and 23,000 draw calls. A temporary crowd of 4000: 11 ms zoomed
+out, 20 ms zoomed in, about 50 ms if everyone is drawn in full. The time was CPU draw calls;
+resolution made no difference.
+
+Not done, and the next levers if needed: skipping people outside the view, posing near walkers in
+the vertex shader (the GPU does the walk), and an even simpler far-far level.
+
+## Test targets
+
+Every person in the city file has an `id`, and tests find them by that id, never by index:
+
+- `mc.targets()` lists the ids in city-file order.
+- `mc.target(id)` returns that person now: `{ id, kind, pose, style, x, y, z, facing, height }`. It
+  throws for an unknown id, so a typo fails the test instead of passing silently.
+- `mc.joints(id)` returns their joint angles and bob, to check the walk.
+
+The `man-styles` scenario shows the four man models side by side with name labels:
+`man-<style>-standing` faces you and `man-<style>-walking` is side-on, all with the same seed.
+`woman-styles` is the same for `woman-<option>-…`, with man A (`man-standing`, `man-walking`) for
+size. `neutral-styles`, `boy-styles`, `girl-styles` and `child-styles` show `man-standing` and
+`woman-standing` for size, then three options each: `neutral-<hoodie|tunic|jacket>-…`,
+`boy-<option>-…`, `girl-<option>-…`, `kid-<option>-…` (`-standing` / `-walking`). `crowd-300` and `crowd-600` are 75% adults and 25% children, genders equal (`man-1`, `woman-1`,
+`neutral-1`, `boy-1`, `girl-1`, `child-1`…), everyone in the default style, about half walking.
+`hair-and-hats` shows each chosen model in every hair and hat (`<kind>-<hair>`).
+
+In the `empty` scenario (`public/cities/empty.json`) the six targets are on a row 6 m north of
+you, facing you, in the same order as the list: `man-standing` (0, -6), `man-walking` (1.5, -6),
+`woman-standing` (-4, -6), `woman-walking` (-5.5, -6), `child-standing` (4, -6),
+`child-walking` (5.5, -6). The player starts at (0, 0) facing north, so the walk test bumps into
+`man-standing` first.
+
+## Looking around
+
+First person: one press of the left button captures the mouse (pointer lock), the mouse then looks
+around, and Esc releases it. The capture is requested on `pointerdown`, not `click`, so a mouse that
+moves while clicking still captures. Where the browser refuses (the built-in pane of the desktop app
+does, and some embedded views), dragging with a button held looks around instead, and the hint says
+the capture was refused. Browsers also refuse for about a second after Esc, so a very quick second
+click can need repeating.
+
 ## Simulation clock
 
 `SimClock` has a base step of 1/60 s and a time scale (0…4). Slow motion makes the steps smaller
@@ -63,15 +188,16 @@ For debugging, `window.mc.game` is the live `Game` (scene, physics, modules).
 
 ## Plans for scale and destruction (not built yet)
 
-- **Many things**: intact people, cars and repeated props become `InstancedMesh`es with
-  per-instance colour and scale; their state lives in flat typed arrays. Asleep or far-away
-  things have no awake physics body.
+- **Many things**: people are instanced already (above). Cars and repeated props should follow the
+  same way. With thousands of people their state should move to flat typed arrays, and asleep or
+  far-away things should have no awake physics body.
 - **Destruction**: when an object is hit hard enough, its instance is swapped for pieces, and
   those become Rapier bodies. How it breaks depends on the object and on where and how hard it
   was hit: fracture patterns around the impact point (several variants per object), loose parts
   (doors, wheels, roofs), dents for small hits, ragdolls for people. Pieces sleep, go static
   and fade within the detail level's budget. People are already built from named parts
-  (`personModel.ts`) for this.
+  (`personModel.ts`) for this: a person who is hit leaves `batches` and gets real meshes (or loses
+  parts by hiding their instances).
 
 ## Testing
 

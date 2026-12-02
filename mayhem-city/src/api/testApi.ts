@@ -2,6 +2,7 @@ import { DETAIL_LEVELS, isDetailLevel, type DetailLevel } from '../core/detail';
 import { round } from '../core/math';
 import type { Projection, ViewMode } from '../game/cameraRig';
 import type { Game } from '../game/game';
+import type { JointSnapshot, PersonSnapshot } from '../people/people';
 import type { PlayerIntent } from '../player/player';
 import { idleIntent } from '../player/player';
 import { SCENARIOS } from '../scenarios';
@@ -28,10 +29,18 @@ export interface MayhemTestApi {
   setInput(input: Partial<PlayerIntent> & { facing?: number }): void;
   clearInput(): void;
   teleport(x: number, z: number, facing?: number): void;
+  /** Ids of the people you can target, in the order of the city file. */
+  targets(): string[];
+  /** One person by id, as they are now (position, facing, kind, pose). Throws on an unknown id. */
+  target(id: string): PersonSnapshot;
+  /** Joint angles of one person (to check the walk animation). */
+  joints(id: string): JointSnapshot;
   view(mode?: ViewMode): ViewMode;
   projection(p?: Projection): Projection;
   detail(level?: DetailLevel): DetailLevel;
   grid(on?: boolean): boolean;
+  /** How the last frame was drawn: people in full and as boxes, and the renderer's counts. */
+  drawing(): { full: number; simple: number; drawCalls: number; triangles: number };
   /** Draw a frame now (before a screenshot while paused). */
   render(): void;
   snapshot(): WorldSnapshot;
@@ -97,6 +106,9 @@ export function createTestApi(game: Game): MayhemTestApi {
       game.player.teleport(x, z, facing);
       game.render();
     },
+    targets: () => game.people.people.map((p) => p.id),
+    target: (id) => game.people.describe(game.people.byId(id)),
+    joints: (id) => game.people.joints(id),
     view(mode) {
       if (mode) game.setView(mode);
       return game.rig.mode;
@@ -119,6 +131,7 @@ export function createTestApi(game: Game): MayhemTestApi {
       if (on !== undefined) game.ground.grid.visible = on;
       return game.ground.grid.visible;
     },
+    drawing: () => ({ ...game.people.batches.counts(), drawCalls: game.renderer.gl.info.render.calls, triangles: game.renderer.gl.info.render.triangles }),
     render: () => game.render(),
     snapshot() {
       const cam = game.rig.state();

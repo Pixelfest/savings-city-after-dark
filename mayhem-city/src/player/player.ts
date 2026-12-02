@@ -1,10 +1,11 @@
 import RAPIER, { type Collider, type KinematicCharacterController, type RigidBody } from '@dimforge/rapier3d-compat';
 import * as THREE from 'three';
+import { DEFAULT_STYLE, styleFits, type PersonStyle } from '../core/city';
 import { DEG, facingToYaw, round, yawToFacing } from '../core/math';
 import type { GameModule } from '../core/module';
 import { GRAVITY, type World } from '../core/world';
 import { personCapsule } from '../people/people';
-import { buildPerson, personDims, randomLook, type PersonLook } from '../people/personModel';
+import { applyWalk, buildPerson, personDims, randomLook, type PersonLook } from '../people/personModel';
 
 export const WALK_SPEED = 4;
 export const RUN_SPEED = 8;
@@ -37,10 +38,19 @@ export class PlayerModule implements GameModule {
   private vy = 0;
   private centerY = 0;
   private eyeY = 0;
+  /** Walk animation: where in the stride, and how much of it (0 standing). */
+  private stride = 0;
+  private swing = 0;
+  private lastX = 0;
+  private lastZ = 0;
+
+  /** `style` is used when it is a man's style; you are a man. */
+  constructor(private readonly style?: PersonStyle) {}
 
   init(world: World): void {
     const spawn = world.city.player;
-    this.look = randomLook(world.rng.fork('player'));
+    const style = this.style && styleFits(this.style, 'male') ? this.style : DEFAULT_STYLE.male;
+    this.look = randomLook(world.rng.fork('player'), 'male', style);
     this.mesh = buildPerson(this.look);
     this.mesh.name = 'player';
     world.scene.add(this.mesh);
@@ -59,6 +69,7 @@ export class PlayerModule implements GameModule {
     this.controller.setApplyImpulsesToDynamicBodies(true);
     this.yaw = facingToYaw(spawn.facing);
     this.syncMesh();
+    this.rememberPosition();
   }
 
   update(dt: number): void {
@@ -87,8 +98,25 @@ export class PlayerModule implements GameModule {
     this.body.setNextKinematicTranslation({ x: t.x + m.x, y: t.y + m.y, z: t.z + m.z });
   }
 
-  afterPhysics(): void {
+  afterPhysics(dt: number): void {
     this.syncMesh();
+    this.animate(dt);
+  }
+
+  /** Walk the legs from how far you really moved, so they stop when something blocks you. */
+  private animate(dt: number): void {
+    if (dt <= 0) return;
+    const speed = Math.hypot(this.mesh.position.x - this.lastX, this.mesh.position.z - this.lastZ) / dt;
+    this.rememberPosition();
+    const target = this.grounded ? Math.min(1.25, speed / 1.4) : 0;
+    this.swing += (target - this.swing) * Math.min(1, dt * 10);
+    this.stride = (this.stride + dt * Math.min(2.2, speed * 0.45) * Math.PI * 2) % (Math.PI * 2);
+    applyWalk(this.mesh, this.stride, this.swing < 0.01 ? 0 : this.swing);
+  }
+
+  private rememberPosition(): void {
+    this.lastX = this.mesh.position.x;
+    this.lastZ = this.mesh.position.z;
   }
 
   /** Put the player somewhere at once (tests, respawn). */
@@ -99,6 +127,7 @@ export class PlayerModule implements GameModule {
     this.vy = 0;
     if (facing !== undefined) this.yaw = facingToYaw(facing);
     this.syncMesh();
+    this.rememberPosition();
   }
 
   /** World position of the eyes, for the first-person camera. */

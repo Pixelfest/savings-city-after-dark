@@ -58,9 +58,15 @@ export class CameraRig {
     return this.mode === 'fps' ? player.position : this.target;
   }
 
+  /**
+   * Mouse look. With the pointer captured (click) the mouse moves the view; without it (the
+   * browser refused the capture, or it is not allowed) dragging with a button held does the same.
+   */
   private updateFps(input: FrameInput, player: PlayerModule): void {
-    player.yaw -= input.look.x * LOOK_SENSITIVITY;
-    this.fpsPitch = clamp(this.fpsPitch - input.look.y * LOOK_SENSITIVITY, -85 * DEG, 85 * DEG);
+    const dx = input.look.x + input.pan.x + input.rotate.x;
+    const dy = input.look.y + input.pan.y + input.rotate.y;
+    player.yaw -= dx * LOOK_SENSITIVITY;
+    this.fpsPitch = clamp(this.fpsPitch - dy * LOOK_SENSITIVITY, -85 * DEG, 85 * DEG);
     this.followPlayer(player);
   }
 

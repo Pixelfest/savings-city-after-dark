@@ -1,3 +1,4 @@
+import type { PersonStyle } from '../core/city';
 import type { CitySource } from '../core/citySource';
 import { nextTimeScale } from '../core/clock';
 import { DETAIL, saveDetailLevel, type DetailLevel } from '../core/detail';
@@ -22,8 +23,12 @@ export interface GameOptions {
   detail: DetailLevel;
   view?: ViewMode;
   projection?: Projection;
+  /** Give everyone it fits, you included, this model. */
+  personStyle?: PersonStyle;
   /** Start paused (tests do this, then use mc.step). */
   paused?: boolean;
+  /** Overrides the detail level's distance (metres) beyond which people are drawn simple. */
+  peopleDetailDistance?: number;
 }
 
 /** Ties the world to the page: rendering, cameras, input, HUD and the frame loop. */
@@ -31,8 +36,11 @@ export class Game {
   /** Set while a test drives the player (`mc.setInput`); the keyboard is ignored then. */
   inputOverride = false;
   readonly errors: string[] = [];
+  /** The last mouse capture was refused by the browser (the hint then says so). */
+  private captureRefused = false;
   private stopLoop: (() => void) | null = null;
   private fps = 60;
+  private peopleDetailDistance: number | undefined;
 
   private constructor(
     readonly scenario: Scenario,
@@ -53,8 +61,8 @@ export class Game {
     const city = await o.citySource.load(scenario.city);
     const world = await World.create(city, o.seed ?? city.seed);
     const ground = await world.add(new GroundModule());
-    const people = await world.add(new PeopleModule());
-    const player = await world.add(new PlayerModule());
+    const people = await world.add(new PeopleModule(o.personStyle));
+    const player = await world.add(new PlayerModule(o.personStyle));
 
     const renderer = new Renderer(o.canvas, world.scene, DETAIL[o.detail]);
     const rig = new CameraRig();
@@ -64,13 +72,22 @@ export class Game {
     const input = new Input(o.canvas, (code) => game?.onKey(code));
     game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, o.canvas, o.detail);
 
+    game.peopleDetailDistance = o.peopleDetailDistance;
     world.clock.paused = !!o.paused;
     rig.mode = o.view ?? scenario.view ?? 'top';
     rig.projection = o.projection ?? scenario.projection ?? 'perspective';
     rig.lookAt(player.position.x, player.position.z - 3);
-    o.canvas.addEventListener('click', () => {
-      if (rig.mode === 'fps' && !input.pointerLocked) void o.canvas.requestPointerLock?.();
+    // First person: one press of the left button captures the mouse; Esc releases it. On the press,
+    // not the click, so a mouse that moves a little while clicking still captures.
+    const created = game;
+    o.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || rig.mode !== 'fps' || input.pointerLocked) return;
+      // Browsers may refuse (then dragging still looks around); the refusal is not an error.
+      const request = o.canvas.requestPointerLock() as unknown;
+      if (request instanceof Promise) request.catch(() => undefined);
     });
+    document.addEventListener('pointerlockerror', () => (created.captureRefused = true));
+    document.addEventListener('pointerlockchange', () => (created.captureRefused = false));
     window.addEventListener('resize', () => game?.resize());
     game.resize();
     await scenario.setup?.(game);
@@ -111,6 +128,8 @@ export class Game {
   render(): void {
     this.player.mesh.visible = this.rig.mode !== 'fps';
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
+    // Pose and copy once per drawn frame, however many simulation steps ran.
+    this.people.batches.sync(this.rig.camera.position, this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance);
     this.renderer.render(this.rig.camera, this.rig.focus(this.player));
     const c = this.world.clock;
     this.hud.update({
@@ -124,6 +143,7 @@ export class Game {
       fps: this.fps,
       detail: this.detail,
       pointerLocked: this.input.pointerLocked,
+      captureRefused: this.captureRefused,
     });
   }
 
@@ -146,6 +166,10 @@ export class Game {
   onKey(code: string): void {
     const c = this.world.clock;
     switch (code) {
+      case 'Escape':
+        // Browsers release the mouse on Esc themselves; this covers views that pass the key on.
+        if (this.input.pointerLocked) document.exitPointerLock();
+        break;
       case 'KeyV':
         this.setView(this.rig.mode === 'fps' ? 'top' : 'fps');
         break;

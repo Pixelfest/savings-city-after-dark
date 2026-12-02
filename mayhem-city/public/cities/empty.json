@@ -6,6 +6,11 @@
   "ground": { "size": 200 },
   "player": { "x": 0, "z": 0, "facing": 0 },
   "people": [
-    { "id": "person-1", "x": 0, "z": -6, "facing": 180 }
+    { "id": "man-standing", "kind": "male", "pose": "standing", "x": 0, "z": -6, "facing": 180 },
+    { "id": "man-walking", "kind": "male", "pose": "walking", "x": 1.5, "z": -6, "facing": 180 },
+    { "id": "woman-standing", "kind": "female", "pose": "standing", "x": -4, "z": -6, "facing": 180 },
+    { "id": "woman-walking", "kind": "female", "pose": "walking", "x": -5.5, "z": -6, "facing": 180 },
+    { "id": "child-standing", "kind": "child", "pose": "standing", "x": 4, "z": -6, "facing": 180 },
+    { "id": "child-walking", "kind": "child", "pose": "walking", "x": 5.5, "z": -6, "facing": 180 }
   ]
 }

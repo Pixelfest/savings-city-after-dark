@@ -1,0 +1,18 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Girl options side by side",
+  "seed": 1,
+  "ground": { "size": 200 },
+  "player": {"x": 0, "z": 4, "facing": 0},
+  "people": [
+    {"id": "man-standing", "kind": "male", "style": "jointed", "hair": "short", "seed": 29129, "pose": "standing", "x": -5.8, "z": -6, "facing": 180},
+    {"id": "woman-standing", "kind": "female", "style": "casual", "hair": "bob", "seed": 29129, "pose": "standing", "x": -4.5, "z": -6, "facing": 180},
+    {"id": "girl-dress-standing", "kind": "girl", "style": "girl-dress", "hair": "pigtails", "seed": 29129, "pose": "standing", "x": -2.4, "z": -6, "facing": 180},
+    {"id": "girl-dress-walking", "kind": "girl", "style": "girl-dress", "hair": "pigtails", "seed": 29129, "pose": "walking", "x": -1.1, "z": -6, "facing": 90},
+    {"id": "girl-ponytail-standing", "kind": "girl", "style": "girl-ponytail", "hair": "ponytail", "seed": 29129, "pose": "standing", "x": 1.0, "z": -6, "facing": 180},
+    {"id": "girl-ponytail-walking", "kind": "girl", "style": "girl-ponytail", "hair": "ponytail", "seed": 29129, "pose": "walking", "x": 2.3, "z": -6, "facing": 90},
+    {"id": "girl-dungarees-standing", "kind": "girl", "style": "girl-dungarees", "hair": "clip", "seed": 29129, "pose": "standing", "x": 4.4, "z": -6, "facing": 180},
+    {"id": "girl-dungarees-walking", "kind": "girl", "style": "girl-dungarees", "hair": "clip", "seed": 29129, "pose": "walking", "x": 5.7, "z": -6, "facing": 90}
+  ]
+}

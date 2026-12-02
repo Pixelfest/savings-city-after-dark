@@ -17,6 +17,19 @@ describe('city files', () => {
     for (const s of SCENARIOS) expect(cityFiles).toContain(`${s.city}.json`);
   });
 
+  it('people can have a body kind and a pose, and only known ones', () => {
+    const base = { format: 'mayhem-city', version: 1, name: 'x', seed: 1, ground: { size: 50 }, player: { x: 0, z: 0, facing: 0 } };
+    expect(validateCity({ ...base, people: [{ id: 'a', x: 0, z: 0, facing: 0, kind: 'child', pose: 'walking' }] })).toEqual([]);
+    expect(validateCity({ ...base, people: [{ id: 'a', x: 0, z: 0, facing: 0, kind: 'robot', pose: 'run' }] })).toEqual([
+      'people[0].kind: expected one of male, female, neutral, boy, girl, child',
+      'people[0].pose: expected one of standing, walking',
+    ]);
+    expect(validateCity({ ...base, people: [{ id: 'a', x: 0, z: 0, facing: 0, style: 'soft' }] })).toEqual([]);
+    expect(validateCity({ ...base, people: [{ id: 'a', x: 0, z: 0, facing: 0, kind: 'female', style: 'soft' }] })).toEqual([
+      'people[0].style: "soft" is not a style for female people',
+    ]);
+  });
+
   it('lists every problem in a bad file', () => {
     const errors = validateCity({
       format: 'other',

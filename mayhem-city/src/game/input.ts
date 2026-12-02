@@ -39,7 +39,8 @@ export class Input {
     on(window, 'blur', () => this.keys.clear());
     on(canvas, 'pointerdown', (e) => {
       this.button = e.button;
-      canvas.setPointerCapture(e.pointerId);
+      // Keeps a drag going outside the canvas. Not allowed (it throws) while the mouse is captured.
+      if (!this.pointerLocked) canvas.setPointerCapture(e.pointerId);
     });
     on(canvas, 'pointerup', (e) => {
       this.button = -1;

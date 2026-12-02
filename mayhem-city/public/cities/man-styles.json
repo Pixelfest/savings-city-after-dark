@@ -1,0 +1,18 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Man models side by side",
+  "seed": 1,
+  "ground": { "size": 200 },
+  "player": { "x": 0, "z": 4, "facing": 0 },
+  "people": [
+    {"id": "man-classic-standing", "style": "classic", "hair": "short", "pose": "standing", "seed": 2426, "x": -5.8, "z": -6, "facing": 180},
+    {"id": "man-classic-walking", "style": "classic", "hair": "short", "pose": "walking", "seed": 2426, "x": -4.5, "z": -6, "facing": 90},
+    {"id": "man-jointed-standing", "style": "jointed", "hair": "short", "pose": "standing", "seed": 2426, "x": -2.4, "z": -6, "facing": 180},
+    {"id": "man-jointed-walking", "style": "jointed", "hair": "short", "pose": "walking", "seed": 2426, "x": -1.1, "z": -6, "facing": 90},
+    {"id": "man-soft-standing", "style": "soft", "hair": "short", "pose": "standing", "seed": 2426, "x": 1.0, "z": -6, "facing": 180},
+    {"id": "man-soft-walking", "style": "soft", "hair": "short", "pose": "walking", "seed": 2426, "x": 2.3, "z": -6, "facing": 90},
+    {"id": "man-cartoon-standing", "style": "cartoon", "hair": "short", "pose": "standing", "seed": 2426, "x": 4.4, "z": -6, "facing": 180},
+    {"id": "man-cartoon-walking", "style": "cartoon", "hair": "short", "pose": "walking", "seed": 2426, "x": 5.7, "z": -6, "facing": 90}
+  ]
+}

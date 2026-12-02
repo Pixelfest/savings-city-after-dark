@@ -17,12 +17,14 @@ async function boot(page: Page, query = 'scenario=empty&paused=1&detail=low') {
 
 const snap = (page: Page) => page.evaluate(() => window.mc!.snapshot()) as Promise<WorldSnapshot>;
 
-test('empty scenario: you and one other person, nothing moves on its own', async ({ page }) => {
+const TARGET_IDS = ['man-standing', 'man-walking', 'woman-standing', 'woman-walking', 'child-standing', 'child-walking'];
+
+test('empty scenario: you and six test people, nothing moves on its own', async ({ page }) => {
   const errors = await boot(page);
   const before = await snap(page);
   expect(before.scenario).toBe('empty');
-  expect(before.people).toHaveLength(1);
-  expect(before.people[0]).toMatchObject({ id: 'person-1', x: 0, z: -6 });
+  expect(before.people.map((p) => p.id)).toEqual(TARGET_IDS);
+  expect(before.people[0]).toMatchObject({ id: 'man-standing', x: 0, z: -6 });
   await page.evaluate(() => window.mc!.wait(3));
   const after = await snap(page);
   expect(after.time).toBeCloseTo(3, 1);
@@ -87,6 +89,58 @@ test('first person view and orthographic top view render without errors', async 
   s = await snap(page);
   expect(s.camera).toMatchObject({ mode: 'top', projection: 'ortho' });
   await page.screenshot({ path: 'test-results/empty-ortho.png' });
+  expect(errors).toEqual([]);
+});
+
+test('first person: one click captures the mouse, even if it moves a bit; Esc releases it', async ({ page }) => {
+  const errors = await boot(page);
+  await page.evaluate(() => window.mc!.view('fps'));
+  const locked = () => page.evaluate(() => document.pointerLockElement?.id ?? null);
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.mouse.move(646, 365); // a hand that is not quite still
+  await page.mouse.up();
+  await expect.poll(locked).toBe('view');
+  await page.mouse.click(640, 360); // clicking while captured keeps it, without errors
+  await expect.poll(locked).toBe('view');
+  await page.keyboard.press('Escape');
+  await expect.poll(locked).toBe(null);
+  expect(errors).toEqual([]);
+});
+
+test('first person: where the browser refuses capture, dragging still looks around', async ({ page }) => {
+  const errors = await boot(page);
+  await page.evaluate(() => {
+    window.mc!.view('fps');
+    document.querySelector<HTMLCanvasElement>('#view')!.requestPointerLock = () => Promise.reject(new Error('refused'));
+  });
+  const before = (await snap(page)).player.facing;
+  await page.mouse.move(640, 360);
+  await page.mouse.down();
+  await page.mouse.move(740, 360, { steps: 10 });
+  await page.mouse.up();
+  await page.waitForTimeout(200); // the look is applied in the frame loop, which runs while paused too
+  const after = (await snap(page)).player.facing;
+  expect(Math.abs(after - before)).toBeGreaterThan(5);
+  expect(errors).toEqual([]);
+});
+
+test('test targets: every kind standing and walking, found by id', async ({ page }) => {
+  const errors = await boot(page);
+  expect(await page.evaluate(() => window.mc!.targets())).toEqual(TARGET_IDS);
+  const got = await page.evaluate((ids) => ids.map((id) => window.mc!.target(id)), TARGET_IDS);
+  expect(got.map(({ kind, pose }) => `${kind}/${pose}`)).toEqual(['male/standing', 'male/walking', 'female/standing', 'female/walking', 'child/standing', 'child/walking']);
+  const unknown = await page.evaluate(() => {
+    try {
+      window.mc!.target('nobody');
+      return 'found';
+    } catch {
+      return 'threw';
+    }
+  });
+  expect(unknown).toBe('threw');
+  await page.evaluate(() => window.mc!.view('top'));
+  await page.screenshot({ path: 'test-results/empty-targets.png' });
   expect(errors).toEqual([]);
 });
 

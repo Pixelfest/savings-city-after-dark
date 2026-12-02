@@ -1,0 +1,18 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Neutral child options side by side",
+  "seed": 1,
+  "ground": { "size": 200 },
+  "player": {"x": 0, "z": 4, "facing": 0},
+  "people": [
+    {"id": "man-standing", "kind": "male", "style": "jointed", "hair": "short", "seed": 29129, "pose": "standing", "x": -5.8, "z": -6, "facing": 180},
+    {"id": "woman-standing", "kind": "female", "style": "casual", "hair": "bob", "seed": 29129, "pose": "standing", "x": -4.5, "z": -6, "facing": 180},
+    {"id": "kid-bowl-standing", "kind": "child", "style": "kid-bowl", "hair": "bowl", "seed": 29129, "pose": "standing", "x": -2.4, "z": -6, "facing": 180},
+    {"id": "kid-bowl-walking", "kind": "child", "style": "kid-bowl", "hair": "bowl", "seed": 29129, "pose": "walking", "x": -1.1, "z": -6, "facing": 90},
+    {"id": "kid-hoodie-standing", "kind": "child", "style": "kid-hoodie", "hair": "messy", "seed": 29129, "pose": "standing", "x": 1.0, "z": -6, "facing": 180},
+    {"id": "kid-hoodie-walking", "kind": "child", "style": "kid-hoodie", "hair": "messy", "seed": 29129, "pose": "walking", "x": 2.3, "z": -6, "facing": 90},
+    {"id": "kid-beanie-standing", "kind": "child", "style": "kid-beanie", "hair": "beanie", "seed": 29129, "pose": "standing", "x": 4.4, "z": -6, "facing": 180},
+    {"id": "kid-beanie-walking", "kind": "child", "style": "kid-beanie", "hair": "beanie", "seed": 29129, "pose": "walking", "x": 5.7, "z": -6, "facing": 90}
+  ]
+}

@@ -1,0 +1,18 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Woman options side by side",
+  "seed": 1,
+  "ground": { "size": 200 },
+  "player": {"x": 0, "z": 4, "facing": 0},
+  "people": [
+    {"id": "man-standing", "kind": "male", "style": "jointed", "hair": "short", "seed": 2426, "pose": "standing", "x": -5.8, "z": -6, "facing": 180},
+    {"id": "man-walking", "kind": "male", "style": "jointed", "hair": "short", "seed": 2426, "pose": "walking", "x": -4.5, "z": -6, "facing": 90},
+    {"id": "woman-casual-standing", "kind": "female", "style": "casual", "hair": "bob", "seed": 29129, "pose": "standing", "x": -2.4, "z": -6, "facing": 180},
+    {"id": "woman-casual-walking", "kind": "female", "style": "casual", "hair": "bob", "seed": 29129, "pose": "walking", "x": -1.1, "z": -6, "facing": 90},
+    {"id": "woman-dress-standing", "kind": "female", "style": "dress", "hair": "flowing", "seed": 29129, "pose": "standing", "x": 1.0, "z": -6, "facing": 180},
+    {"id": "woman-dress-walking", "kind": "female", "style": "dress", "hair": "flowing", "seed": 29129, "pose": "walking", "x": 2.3, "z": -6, "facing": 90},
+    {"id": "woman-sporty-standing", "kind": "female", "style": "sporty", "hair": "ponytail", "seed": 29129, "pose": "standing", "x": 4.4, "z": -6, "facing": 180},
+    {"id": "woman-sporty-walking", "kind": "female", "style": "sporty", "hair": "ponytail", "seed": 29129, "pose": "walking", "x": 5.7, "z": -6, "facing": 90}
+  ]
+}

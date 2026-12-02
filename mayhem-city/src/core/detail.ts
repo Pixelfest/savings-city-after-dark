@@ -14,6 +14,8 @@ export interface DetailSettings {
   shadowMapSize: number;
   /** Metres; fog ends and the camera stops drawing here. */
   viewDistance: number;
+  /** Metres from the camera; people further away are drawn as a few boxes. */
+  peopleDetailDistance: number;
   /** Most loose debris pieces alive at once. */
   maxDebris: number;
   /** Most physics bodies awake at once; the rest are frozen. */
@@ -23,10 +25,10 @@ export interface DetailSettings {
 }
 
 export const DETAIL: Record<DetailLevel, DetailSettings> = {
-  low: { maxPixelRatio: 0.75, antialias: false, shadows: false, shadowMapSize: 512, viewDistance: 250, maxDebris: 300, maxActiveBodies: 150, maxParticles: 1000 },
-  medium: { maxPixelRatio: 1, antialias: true, shadows: true, shadowMapSize: 1024, viewDistance: 400, maxDebris: 800, maxActiveBodies: 400, maxParticles: 3000 },
-  high: { maxPixelRatio: 1.5, antialias: true, shadows: true, shadowMapSize: 2048, viewDistance: 600, maxDebris: 2000, maxActiveBodies: 1000, maxParticles: 8000 },
-  ultra: { maxPixelRatio: 2, antialias: true, shadows: true, shadowMapSize: 4096, viewDistance: 900, maxDebris: 5000, maxActiveBodies: 2500, maxParticles: 20000 },
+  low: { maxPixelRatio: 0.75, antialias: false, shadows: false, shadowMapSize: 512, viewDistance: 250, peopleDetailDistance: 20, maxDebris: 300, maxActiveBodies: 150, maxParticles: 1000 },
+  medium: { maxPixelRatio: 1, antialias: true, shadows: true, shadowMapSize: 1024, viewDistance: 400, peopleDetailDistance: 40, maxDebris: 800, maxActiveBodies: 400, maxParticles: 3000 },
+  high: { maxPixelRatio: 1.5, antialias: true, shadows: true, shadowMapSize: 2048, viewDistance: 600, peopleDetailDistance: 65, maxDebris: 2000, maxActiveBodies: 1000, maxParticles: 8000 },
+  ultra: { maxPixelRatio: 2, antialias: true, shadows: true, shadowMapSize: 4096, viewDistance: 900, peopleDetailDistance: 110, maxDebris: 5000, maxActiveBodies: 2500, maxParticles: 20000 },
 };
 
 export const DEFAULT_DETAIL: DetailLevel = 'medium';

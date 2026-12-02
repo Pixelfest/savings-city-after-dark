@@ -29,8 +29,12 @@ body {
 .hud-status {
   flex: 1;
 }
-.hud-detail {
+.hud-detail,
+.hud-link {
   pointer-events: auto;
+}
+.hud-link {
+  color: #fff;
 }
 .hud-detail select {
   margin-left: 4px;
