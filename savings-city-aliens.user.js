@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – alien invasion
 // @namespace    savings-city-tweaks
-// @version      1.0
+// @version      1.1
 // @description  👽 in the disasters menu: retro flying saucers come over the city and attack for 10 seconds. Green laser beams blast holes in the buildings (at most 4 per building), thin red beams vaporize half of the people into rising, shrinking particles in their own colours. Then the saucers fly off. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -41,6 +41,10 @@
  *   swirl up, getting smaller, into nothing.
  * - Beams and particles are instanced (one InstancedMesh each for the beams' cores and glows, one
  *   for the particles).
+ * - 1.1: a hit is a Hollywood explosion (the rocket launcher's fireball, burning debris, smoke column and
+ *   shake via scRockets.bang, plus a green plasma ring and sparks), the crater is bigger, and the last
+ *   shot on some buildings (COLLAPSE_SHARE) brings them down. People flash white-hot, dissolve into a
+ *   swirling column of specks and sparks that speeds up to the saucer, with a red ring on the ground.
  * - Sound: a warbling hum while the saucers are there, a "pew" for every shot (green lower, red
  *   higher; at most a few red ones per second).
  * Test hooks: window.scAliens = { start(opts), state, ufos }.
@@ -63,13 +67,16 @@
   const MIN_GAP = 1.1;               // stations keep at least this far apart
   const SHOTS = [2, 4];              // shots per building (random in this range; at most 4)
   const MAX_TARGETS = 60;            // at most this many buildings are shot at
-  const HOLE = [0.13, 0.2];          // crater radius per shot
+  const HOLE = [0.18, 0.28];          // crater radius per shot
+  const COLLAPSE_SHARE = 0.35;       // share of the shot buildings that comes down on its last shot
+  const FIREBALLS = true;            // a rocket-style fireball, smoke column and shake at every hit (needs the rocket launcher script)
   const PEOPLE_SHARE = 0.5;          // share of the people outside that is vaporized
-  const PARTICLES = 46;              // particles per vaporized person
-  const VAPOR_LIFE = [1.1, 2.3];     // seconds a particle floats up before it's gone
+  const PARTICLES = 110;             // particles per vaporized person
+  const SPARKS = 34;                 // glowing white/red sparks that shoot up out of them
+  const VAPOR_LIFE = [1.6, 3.4];     // seconds a particle floats up before it's gone
   const MAX_ZAPS = 8;                // at most this many red "pew" sounds per second
   const SOUND = true;
-  const CAP_GREEN = 96, CAP_RED = 600, CAP_PARTS = 16000;
+  const CAP_GREEN = 96, CAP_RED = 600, CAP_PARTS = 30000;
   // -------------------------------------------
 
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -323,7 +330,10 @@
   function vaporize(info) {
     const col = info.colors || (info.cop ? COP_COLORS : ANY);
     const k = info.k || 1, h = info.h || 0.135, y0 = info.y ?? 0.04;
-    const swirl = rnd(1.5, 3) * (Math.random() < 0.5 ? -1 : 1);
+    const swirl = rnd(2, 4) * (Math.random() < 0.5 ? -1 : 1);
+    // the body flashes white-hot for a moment
+    for (let n = 0; n < 10; n++) emit(info.x + rnd(-0.008, 0.008), y0 + rnd(0, h), info.z + rnd(-0.008, 0.008), { size: rnd(0.025, 0.045), life: rnd(0.12, 0.22), color: n % 2 ? '#ffffff' : '#ffb0a0' });
+    // …then dissolves into specks in its own colours that swirl up, faster and faster, as a column
     for (let n = 0; n < PARTICLES; n++) {
       const u = Math.random();
       let hex, r;
@@ -333,13 +343,23 @@
       else { hex = col.skin; r = 0.011; }
       const a = Math.random() * Math.PI * 2, d = Math.sqrt(Math.random()) * r * k;
       emit(info.x + Math.cos(a) * d, y0 + u * h, info.z + Math.sin(a) * d, {
-        vx: Math.cos(a) * rnd(0.01, 0.04), vy: rnd(0.03, 0.1), vz: Math.sin(a) * rnd(0.01, 0.04),
-        g: -rnd(0.08, 0.2), swirl, cx: info.x, cz: info.z,
-        size: rnd(0.008, 0.014), life: rnd(VAPOR_LIFE[0], VAPOR_LIFE[1]), delay: (1 - u) * 0.12 * Math.random(), color: hex,
+        vx: Math.cos(a) * rnd(0.02, 0.08), vy: rnd(0.04, 0.14), vz: Math.sin(a) * rnd(0.02, 0.08),
+        g: -rnd(0.2, 0.6), swirl, cx: info.x, cz: info.z,
+        size: rnd(0.008, 0.016), life: rnd(VAPOR_LIFE[0], VAPOR_LIFE[1]), delay: (1 - u) * 0.3 * Math.random(), color: hex,
       });
     }
-    // a red flicker where they stood
-    for (let n = 0; n < 6; n++) emit(info.x + rnd(-0.01, 0.01), y0 + rnd(0, h), info.z + rnd(-0.01, 0.01), { vy: rnd(0.05, 0.15), size: rnd(0.006, 0.01), life: rnd(0.2, 0.45), color: '#ff5040' });
+    // glowing sparks that shoot straight up the beam
+    for (let n = 0; n < SPARKS; n++) {
+      emit(info.x + rnd(-0.01, 0.01), y0 + rnd(0, h), info.z + rnd(-0.01, 0.01), {
+        vx: rnd(-0.03, 0.03), vy: rnd(0.2, 0.6), vz: rnd(-0.03, 0.03), g: -rnd(0.6, 1.4), swirl: swirl * 1.5, cx: info.x, cz: info.z,
+        size: rnd(0.007, 0.014), life: rnd(0.8, 1.8), delay: rnd(0, 0.25), color: n % 3 === 0 ? '#ffffff' : n % 3 === 1 ? '#ff5040' : '#ffd0c0',
+      });
+    }
+    // a ring of red light spreading over the ground where they stood
+    for (let n = 0; n < 18; n++) {
+      const a = (n / 18) * Math.PI * 2, sp = rnd(0.25, 0.4);
+      emit(info.x, 0.025, info.z, { vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, size: rnd(0.008, 0.013), life: rnd(0.3, 0.55), color: '#ff3b2a' });
+    }
   }
   function shootPerson() {
     const res = RES(), list = [];
@@ -353,7 +373,7 @@
     try { info = f.who === 'res' ? res.skin(f.q, 'ufo') : COPS().skin(f.i, 'ufo'); } catch (e) { console.warn('[aliens] take', e); }
     if (!info) return false;
     const target = { x: info.x, y: (info.y ?? 0.04) + (info.h || 0.135) * 0.6, z: info.z };
-    fireBeam('red', u, target, { life: 0.28, width: 0.006, glow: 0.02, onHit: () => vaporize(info) });
+    fireBeam('red', u, target, { life: 0.7, width: 0.008, glow: 0.04, onHit: () => vaporize(info) });
     zap('red');
     killed++;
     return true;
@@ -372,7 +392,7 @@
     }
     return n ? { t: t0, n } : null;
   }
-  function shootBuilding(id) {
+  function shootBuilding(id, last) {
     const b = B(); if (!b || !b.alive(id)) return false;
     const bd = b.list().find((x) => x.id === id); if (!bd || !bd.boxes || !bd.boxes.length) return false;
     const u = nearestUfo(bd.cx ?? (bd.x0 + bd.x1) / 2, bd.cz ?? (bd.z0 + bd.z1) / 2); if (!u) return false;
@@ -392,21 +412,35 @@
       else { p = aim; n = { x: -d.x, y: -d.y, z: -d.z }; }
     }
     const hitP = p, hitN = n;
-    fireBeam('green', u, hitP, { life: 0.5, width: 0.022, glow: 0.075, onHit: () => blast(bd, hitP, hitN, d) });
+    fireBeam('green', u, hitP, { life: 0.6, width: 0.03, glow: 0.11, onHit: () => blast(bd, hitP, hitN, d, last) });
     zap('green');
     return true;
   }
-  function blast(bd, p, n, d) {
-    const b = B();
-    try { if (b.alive(bd.id)) b.crater(bd, p, n, rnd(HOLE[0], HOLE[1])); } catch (e) { console.warn('[aliens] crater', e); }
-    // green sparks and dust
-    for (let k = 0; k < 26; k++) {
-      const sp = rnd(0.3, 1.2);
-      emit(p.x, p.y, p.z, { vx: (n.x + rnd(-0.8, 0.8)) * sp, vy: (n.y + rnd(-0.2, 1)) * sp, vz: (n.z + rnd(-0.8, 0.8)) * sp, g: 2.4, ground: 0.03,
-        size: rnd(0.008, 0.02), life: rnd(0.4, 1), color: k % 3 ? '#7dff5a' : '#e8ffd8' });
+  function blast(bd, p, n, d, last) {
+    const b = B(), c = C();
+    try {
+      if (b.alive(bd.id)) {
+        const r = rnd(HOLE[0], HOLE[1]);
+        if (last && b.hit) b.hit(bd, p, n, { radius: r, collapseAt: 1 }); else b.crater(bd, p, n, r);
+      }
+    } catch (e) { console.warn('[aliens] crater', e); }
+    // a rocket-style fireball, burning debris, smoke column, screen shake
+    try { if (FIREBALLS && window.scRockets && window.scRockets.bang) window.scRockets.bang(p.x + n.x * 0.03, p.y, p.z + n.z * 0.03, n); } catch (e) { console.warn('[aliens] fireball', e); }
+    // a green plasma flash: a ring of sparks along the wall and a shower out of the hole
+    const ax = Math.abs(n.y) > 0.9 ? [1, 0, 0] : [0, 1, 0];
+    let tx = ax[1] * n.z - ax[2] * n.y, ty = ax[2] * n.x - ax[0] * n.z, tz = ax[0] * n.y - ax[1] * n.x;
+    const tl = Math.hypot(tx, ty, tz) || 1; tx /= tl; ty /= tl; tz /= tl;
+    const bx = n.y * tz - n.z * ty, by = n.z * tx - n.x * tz, bz = n.x * ty - n.y * tx;
+    for (let k = 0; k < 44; k++) {
+      const a = (k / 44) * Math.PI * 2, sp = rnd(0.9, 1.4), ca = Math.cos(a) * sp, sa = Math.sin(a) * sp;
+      emit(p.x, p.y, p.z, { vx: tx * ca + bx * sa + n.x * 0.1, vy: ty * ca + by * sa, vz: tz * ca + bz * sa + n.z * 0.1, g: 0.4, size: rnd(0.012, 0.022), life: rnd(0.35, 0.7), color: k % 2 ? '#9dff6a' : '#ffffff' });
     }
-    const c = C();
-    if (c && c.smoke) for (let k = 0; k < 5; k++) c.smoke('dust', p.x + n.x * 0.03, p.y, p.z + n.z * 0.03, { vx: n.x * rnd(0.2, 0.5) + rnd(-0.15, 0.15), vy: rnd(-0.05, 0.15), vz: n.z * rnd(0.2, 0.5) + rnd(-0.15, 0.15), size: rnd(0.06, 0.11), grow: 4, life: rnd(2, 4), drag: 1.2, rise: 0.03 });
+    for (let k = 0; k < 90; k++) {
+      const sp = rnd(0.4, 2);
+      emit(p.x, p.y, p.z, { vx: (n.x + rnd(-0.9, 0.9)) * sp, vy: (n.y + rnd(-0.2, 1.2)) * sp, vz: (n.z + rnd(-0.9, 0.9)) * sp, g: 2.4, ground: 0.03,
+        size: rnd(0.008, 0.026), life: rnd(0.5, 1.4), color: k % 3 ? '#7dff5a' : '#e8ffd8' });
+    }
+    if (c && c.smoke) for (let k = 0; k < 8; k++) c.smoke('dust', p.x + n.x * 0.03, p.y, p.z + n.z * 0.03, { vx: n.x * rnd(0.2, 0.7) + rnd(-0.2, 0.2), vy: rnd(-0.05, 0.2), vz: n.z * rnd(0.2, 0.7) + rnd(-0.2, 0.2), size: rnd(0.07, 0.13), grow: 4, life: rnd(2, 4), drag: 1.2, rise: 0.03 });
     zap('boom');
   }
 
@@ -448,7 +482,8 @@
     const targets = all.slice().sort(() => Math.random() - 0.5).slice(0, MAX_TARGETS);
     for (const bd of targets) {
       const k = Math.min(4, opts.shots || Math.round(rnd(SHOTS[0] - 0.49, SHOTS[1] + 0.49)));
-      for (let j = 0; j < k; j++) shots.push({ at: ARRIVE + rnd(0.15, ATTACK - 0.3), kind: 'b', id: bd.id });
+      const times = Array.from({ length: k }, () => ARRIVE + rnd(0.15, ATTACK - 0.3)).sort((p, q) => p - q), falls = Math.random() < COLLAPSE_SHARE;
+      times.forEach((at, j) => shots.push({ at, kind: 'b', id: bd.id, last: falls && j === k - 1 }));
       try { B().prepare(bd.id); } catch (e) { /* cut when hit */ }
     }
     shots.sort((p, q) => p.at - q.at);
@@ -489,7 +524,7 @@
       if (t >= inv.panicAt && t < ARRIVE + ATTACK + LEAVE) { inv.panicAt = t + PANIC_EVERY; panic(); }
       while (inv.shots.length && inv.shots[0].at <= t) {
         const s = inv.shots.shift();
-        try { if (s.kind === 'p') shootPerson(); else shootBuilding(s.id); } catch (e) { console.warn('[aliens] shot', e); }
+        try { if (s.kind === 'p') shootPerson(); else shootBuilding(s.id, s.last); } catch (e) { console.warn('[aliens] shot', e); }
       }
       if (t >= ARRIVE + ATTACK + LEAVE) {
         for (const u of ufos) u.root.removeFromParent();

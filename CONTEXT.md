@@ -707,7 +707,7 @@ colour from a temperature ramp (white-yellow → orange → red → soot). Each 
 cubes + black smoke trails), a dust ring (ground hits), a column emitter (black smoke for 1.2 s since 1.10,
 thinning out), an `scLightBursts` entry (1.6 s) and a short CSS shake of the renderer's canvas. A
 ball that burns out becomes a black smoke puff of its size. Driven by `scCore.onFrame` while
-anything is alive; `window.scRockets.fire(start, d)` fires a rocket and `bang(x, y, z)` sets off a fireball (tests).
+anything is alive; `window.scRockets.fire(start, d)` fires a rocket and `bang(x, y, z, n)` sets off a fireball (tests; the alien invasion calls it with the wall normal n).
 
 Cops 1.18: setting `cops` (toggle "Politie", default on, in Stad). Off: `sc:shot` is ignored (no
 response, no spawned cars), `clearAll()` removes the officers who are out, hearts hidden, `hurt()` does
