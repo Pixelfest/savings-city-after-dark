@@ -61,7 +61,20 @@ export class Renderer {
     this.gl.setSize(width, height, false);
   }
 
-  render(camera: THREE.Camera, focus: THREE.Vector3): void {
+  render(camera: THREE.Camera, focus: THREE.Vector3, haze = 0): void {
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.detail.viewDistance * 0.45 + haze;
+    fog.far = this.detail.viewDistance + haze;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      // Seen from above, a further near plane keeps road surfaces from flickering into each other.
+      const near = Math.max(0.1, haze / 20);
+      const far = this.detail.viewDistance * 1.2 + haze;
+      if (camera.near !== near || camera.far !== far) {
+        camera.near = near;
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
+    }
     this.sun.position.copy(focus).add(SUN_OFFSET);
     this.sun.target.position.copy(focus);
     this.gl.render(this.scene, camera);

@@ -6,6 +6,8 @@
  * Units are metres. x points east, z points south (so north is -z), y is up.
  * `facing` is in degrees: 0 = north, 90 = east, 180 = south, 270 = west.
  */
+import { validateRoads, validateTown, type RoadGraph, type TownSpec } from './roads';
+
 export const CITY_FORMAT = 'mayhem-city';
 export const CITY_VERSION = 1;
 
@@ -116,6 +118,9 @@ export interface CityData {
   ground: { size: number };
   player: Spawn;
   people: PersonSpec[];
+  /** The streets. When absent, `town` may generate them; with neither there are none. */
+  roads?: RoadGraph;
+  town?: TownSpec;
 }
 
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -140,6 +145,8 @@ export function validateCity(data: unknown): string[] {
   if (!isObj(data.ground) || !isNum(data.ground.size) || data.ground.size < 10 || data.ground.size > 5000)
     errors.push('ground.size: expected a number from 10 to 5000');
   checkSpawn(data.player, 'player', errors);
+  if (data.roads !== undefined) errors.push(...validateRoads(data.roads));
+  if (data.town !== undefined) errors.push(...validateTown(data.town));
   if (!Array.isArray(data.people)) errors.push('people: expected an array');
   else {
     const ids = new Set<string>();

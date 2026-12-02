@@ -7,6 +7,7 @@ import { PeopleModule } from '../people/people';
 import { PlayerModule, idleIntent } from '../player/player';
 import { getScenario, type Scenario } from '../scenarios';
 import { GroundModule } from '../world/ground';
+import { RoadsModule } from '../world/roads/roadsModule';
 import { CameraRig, type Projection, type ViewMode } from './cameraRig';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -52,6 +53,7 @@ export class Game {
     readonly player: PlayerModule,
     readonly people: PeopleModule,
     readonly ground: GroundModule,
+    readonly roads: RoadsModule,
     private readonly canvas: HTMLCanvasElement,
     public detail: DetailLevel,
   ) {}
@@ -61,6 +63,7 @@ export class Game {
     const city = await o.citySource.load(scenario.city);
     const world = await World.create(city, o.seed ?? city.seed);
     const ground = await world.add(new GroundModule());
+    const roads = await world.add(new RoadsModule());
     const people = await world.add(new PeopleModule(o.personStyle));
     const player = await world.add(new PlayerModule(o.personStyle));
 
@@ -70,7 +73,7 @@ export class Game {
     let game: Game | null = null;
     const hud = new Hud(o.hudRoot, (level) => game?.setDetail(level));
     const input = new Input(o.canvas, (code) => game?.onKey(code));
-    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, o.canvas, o.detail);
+    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, roads, o.canvas, o.detail);
 
     game.peopleDetailDistance = o.peopleDetailDistance;
     world.clock.paused = !!o.paused;
@@ -130,7 +133,8 @@ export class Game {
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
     // Pose and copy once per drawn frame, however many simulation steps ran.
     this.people.batches.sync(this.rig.camera.position, this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance);
-    this.renderer.render(this.rig.camera, this.rig.focus(this.player));
+    // In the top view the haze starts at what you look at, so zooming out does not fade the town away.
+    this.renderer.render(this.rig.camera, this.rig.focus(this.player), this.rig.mode === 'top' ? this.rig.distance : 0);
     const c = this.world.clock;
     this.hud.update({
       scenario: this.scenario.id,
