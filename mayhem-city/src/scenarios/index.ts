@@ -82,7 +82,7 @@ export const SCENARIOS: Scenario[] = [
       'Each chosen model with every hair and hat it comes in, one row per kind, from the front row back: neutral child, girl, boy, woman, neutral adult, man. Ids <kind>-<hair>, for example female-sunhat.',
     city: 'hair-and-hats',
     setup: (game) => {
-      game.rig.distance = 13;
+      game.rig.distance = 16;
       game.rig.pitch = (40 * Math.PI) / 180;
       game.rig.target.set(0, 0.5, -10.5);
       game.rig.placeTop();
