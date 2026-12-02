@@ -28,6 +28,14 @@ export const SCENARIOS: Scenario[] = [
     city: 'empty',
   },
   {
+    id: 'shooting-range',
+    title: 'Shooting range',
+    description:
+      'First person with the handgun, people standing 5, 10, 20 and 40 m ahead (ids target-5, target-10, target-20, target-40) and one walking on the spot. Click to capture the mouse, left click shoots, right click reloads.',
+    city: 'shooting-range',
+    view: 'fps',
+  },
+  {
     id: 'man-styles',
     title: 'Man models',
     description:

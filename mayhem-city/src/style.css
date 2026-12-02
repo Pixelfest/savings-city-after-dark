@@ -67,6 +67,13 @@ body {
   background: #fff;
   box-shadow: 0 0 2px #000;
 }
+.hud-ammo {
+  position: absolute;
+  right: 20px;
+  bottom: 14px;
+  font-size: 28px;
+  font-variant-numeric: tabular-nums;
+}
 .hud-errors {
   position: absolute;
   right: 12px;

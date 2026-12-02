@@ -130,6 +130,11 @@ export class PlayerModule implements GameModule {
     this.rememberPosition();
   }
 
+  /** Your physics body, so your own bullets can leave it out. */
+  get rigidBody(): RigidBody {
+    return this.body;
+  }
+
   /** World position of the eyes, for the first-person camera. */
   eyePosition(out: THREE.Vector3): THREE.Vector3 {
     const t = this.body.translation();

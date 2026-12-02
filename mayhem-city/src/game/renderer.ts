@@ -21,6 +21,8 @@ export class Renderer {
     this.detail = detail;
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: detail.antialias, powerPreference: 'high-performance' });
     this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    // Counted per frame, not per pass (the view model is a second pass).
+    this.gl.info.autoReset = false;
     scene.background = new THREE.Color(SKY);
     scene.fog = new THREE.Fog(SKY, detail.viewDistance * 0.45, detail.viewDistance);
     const cam = this.sun.shadow.camera;
@@ -35,6 +37,9 @@ export class Renderer {
     scene.add(this.sun, this.sun.target, this.hemi);
     this.applyDetail(detail);
   }
+
+  /** Where the sun shines from. */
+  readonly sunDirection = SUN_OFFSET.clone().normalize();
 
   applyDetail(detail: DetailSettings): void {
     const shadowsChanged = detail.shadows !== this.detail.shadows || detail.shadowMapSize !== this.detail.shadowMapSize;
@@ -61,10 +66,17 @@ export class Renderer {
     this.gl.setSize(width, height, false);
   }
 
-  render(camera: THREE.Camera, focus: THREE.Vector3): void {
+  /** Draw the world, then `overlay` (the gun in your hands) on top of all of it. */
+  render(camera: THREE.Camera, focus: THREE.Vector3, overlay?: { scene: THREE.Scene; camera: THREE.Camera }): void {
     this.sun.position.copy(focus).add(SUN_OFFSET);
     this.sun.target.position.copy(focus);
+    this.gl.info.reset();
     this.gl.render(this.scene, camera);
+    if (!overlay) return;
+    this.gl.autoClear = false;
+    this.gl.clearDepth();
+    this.gl.render(overlay.scene, overlay.camera);
+    this.gl.autoClear = true;
   }
 
   dispose(): void {

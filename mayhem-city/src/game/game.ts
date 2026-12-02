@@ -3,6 +3,8 @@ import type { CitySource } from '../core/citySource';
 import { nextTimeScale } from '../core/clock';
 import { DETAIL, saveDetailLevel, type DetailLevel } from '../core/detail';
 import { World } from '../core/world';
+import { MAG_SIZE } from '../weapon/magazine';
+import { PistolModule } from '../weapon/pistol';
 import { PeopleModule } from '../people/people';
 import { PlayerModule, idleIntent } from '../player/player';
 import { getScenario, type Scenario } from '../scenarios';
@@ -12,6 +14,7 @@ import { Hud } from './hud';
 import { Input } from './input';
 import { startLoop } from './loop';
 import { Renderer } from './renderer';
+import { ViewModel } from './viewModel';
 
 export interface GameOptions {
   canvas: HTMLCanvasElement;
@@ -38,6 +41,7 @@ export class Game {
   readonly errors: string[] = [];
   /** The last mouse capture was refused by the browser (the hint then says so). */
   private captureRefused = false;
+  private readonly viewModel: ViewModel;
   private stopLoop: (() => void) | null = null;
   private fps = 60;
   private peopleDetailDistance: number | undefined;
@@ -52,9 +56,12 @@ export class Game {
     readonly player: PlayerModule,
     readonly people: PeopleModule,
     readonly ground: GroundModule,
+    readonly pistol: PistolModule,
     private readonly canvas: HTMLCanvasElement,
     public detail: DetailLevel,
-  ) {}
+  ) {
+    this.viewModel = new ViewModel(player.look.skin, player.look.shirt);
+  }
 
   static async create(o: GameOptions): Promise<Game> {
     const scenario = getScenario(o.scenario);
@@ -63,14 +70,16 @@ export class Game {
     const ground = await world.add(new GroundModule());
     const people = await world.add(new PeopleModule(o.personStyle));
     const player = await world.add(new PlayerModule(o.personStyle));
+    // After the player, so a shot leaves from where you are after this step.
+    const pistol = await world.add(new PistolModule(player, people));
 
     const renderer = new Renderer(o.canvas, world.scene, DETAIL[o.detail]);
     const rig = new CameraRig();
     rig.setViewDistance(DETAIL[o.detail].viewDistance);
     let game: Game | null = null;
     const hud = new Hud(o.hudRoot, (level) => game?.setDetail(level));
-    const input = new Input(o.canvas, (code) => game?.onKey(code));
-    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, o.canvas, o.detail);
+    const input = new Input(o.canvas, (code) => game?.onKey(code), (button, kind) => game?.onButton(button, kind));
+    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, pistol, o.canvas, o.detail);
 
     game.peopleDetailDistance = o.peopleDetailDistance;
     world.clock.paused = !!o.paused;
@@ -84,7 +93,7 @@ export class Game {
       if (e.button !== 0 || rig.mode !== 'fps' || input.pointerLocked) return;
       // Browsers may refuse (then dragging still looks around); the refusal is not an error.
       const request = o.canvas.requestPointerLock() as unknown;
-      if (request instanceof Promise) request.catch(() => undefined);
+      if (request instanceof Promise) request.catch(() => (created.captureRefused = true));
     });
     document.addEventListener('pointerlockerror', () => (created.captureRefused = true));
     document.addEventListener('pointerlockchange', () => (created.captureRefused = false));
@@ -110,6 +119,7 @@ export class Game {
       if (realDt > 0) this.fps += (1 / realDt - this.fps) * 0.05;
       this.readKeyboardIntent();
       const n = this.world.clock.advance(realDt);
+      this.pistol.pitch = this.rig.fpsPitch;
       for (let i = 0; i < n; i++) this.world.step(this.world.clock.tick());
       this.rig.update(realDt, this.input.consume(), this.player);
       this.render();
@@ -121,6 +131,7 @@ export class Game {
 
   /** Run `n` simulation steps now, whatever the pause state (tests). */
   step(n = 1): void {
+    this.pistol.pitch = this.rig.fpsPitch;
     for (let i = 0; i < n; i++) this.world.step(this.world.clock.tick());
     this.render();
   }
@@ -130,7 +141,9 @@ export class Game {
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
     // Pose and copy once per drawn frame, however many simulation steps ran.
     this.people.batches.sync(this.rig.camera.position, this.peopleDetailDistance ?? DETAIL[this.detail].peopleDetailDistance);
-    this.renderer.render(this.rig.camera, this.rig.focus(this.player));
+    const armed = this.rig.mode === 'fps';
+    if (armed) this.viewModel.update(this.pistol, this.rig.perspective, this.renderer.sunDirection);
+    this.renderer.render(this.rig.camera, this.rig.focus(this.player), armed ? this.viewModel : undefined);
     const c = this.world.clock;
     this.hud.update({
       scenario: this.scenario.id,
@@ -144,7 +157,23 @@ export class Game {
       detail: this.detail,
       pointerLocked: this.input.pointerLocked,
       captureRefused: this.captureRefused,
+      ammo: this.pistol.magazine.rounds,
+      magazineSize: MAG_SIZE,
+      reloading: this.pistol.magazine.reloading,
     });
+  }
+
+  /**
+   * First person: left fires, right reloads. With the mouse captured that happens on the press.
+   * Where the browser refuses the capture, dragging looks around, so there only a click without
+   * a drag counts. The click that captures the mouse does neither.
+   */
+  onButton(button: number, kind: 'press' | 'click'): void {
+    if (this.rig.mode !== 'fps') return;
+    const counts = this.input.pointerLocked ? kind === 'press' : this.captureRefused && kind === 'click';
+    if (!counts) return;
+    if (button === 0) this.pistol.pull();
+    else if (button === 2) this.pistol.reload();
   }
 
   private readKeyboardIntent(): void {

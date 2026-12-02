@@ -29,6 +29,11 @@ export interface MayhemTestApi {
   setInput(input: Partial<PlayerIntent> & { facing?: number }): void;
   clearInput(): void;
   teleport(x: number, z: number, facing?: number): void;
+  /** Look at this heading (degrees, 0 = north) and angle up (+) or down, in degrees. */
+  aim(facing: number, pitch?: number): void;
+  /** Pull the trigger once; the shot happens in the next simulation step. */
+  fire(): void;
+  reload(): void;
   /** Ids of the people you can target, in the order of the city file. */
   targets(): string[];
   /** One person by id, as they are now (position, facing, kind, pose). Throws on an unknown id. */
@@ -61,6 +66,7 @@ export interface WorldSnapshot {
   camera: { mode: ViewMode; projection: Projection; x: number; y: number; z: number };
   player: ReturnType<Game['player']['snapshot']>;
   people: ReturnType<Game['people']['snapshot']>;
+  pistol: ReturnType<Game['pistol']['snapshot']>;
   physics: { bodies: number; colliders: number };
 }
 
@@ -106,6 +112,13 @@ export function createTestApi(game: Game): MayhemTestApi {
       game.player.teleport(x, z, facing);
       game.render();
     },
+    aim(facing, pitch = 0) {
+      game.player.yaw = (-facing * Math.PI) / 180;
+      game.rig.fpsPitch = (pitch * Math.PI) / 180;
+      game.render();
+    },
+    fire: () => game.pistol.pull(),
+    reload: () => game.pistol.reload(),
     targets: () => game.people.people.map((p) => p.id),
     target: (id) => game.people.describe(game.people.byId(id)),
     joints: (id) => game.people.joints(id),
@@ -146,6 +159,7 @@ export function createTestApi(game: Game): MayhemTestApi {
         camera: { ...cam, x: round(cam.x, 2), y: round(cam.y, 2), z: round(cam.z, 2) },
         player: game.player.snapshot(),
         people: game.people.snapshot(),
+        pistol: game.pistol.snapshot(),
         physics: { bodies: game.world.physics.bodies.len(), colliders: game.world.physics.colliders.len() },
       };
     },

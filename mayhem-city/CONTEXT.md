@@ -22,6 +22,7 @@ Read this before changing anything in `mayhem-city/`. The repository's privacy r
 |---|---|
 | `src/core/` | No DOM. `clock.ts` (simulation clock), `rng.ts` (seeded random), `city.ts` (city file format + validation), `citySource.ts` (where city files come from), `detail.ts` (detail levels and budgets), `module.ts` (the module interface), `world.ts` (clock + rng + Rapier + scene + modules). |
 | `src/world/`, `src/people/`, `src/player/` | Modules: ground, other people, you. `people/batches.ts` draws the crowd. |
+| `src/weapon/` | The handgun: magazine, the module with trigger, aim and bullets, and the gun's model (see Handgun below). `game/viewModel.ts` draws it in your hands. |
 | `src/game/` | The page side: `game.ts` (ties it together), `loop.ts` (the only real-time code), `cameraRig.ts`, `renderer.ts`, `input.ts`, `hud.ts`. |
 | `src/scenarios/` | Test scenarios (city file + setup), opened with `?scenario=` or from the picker page. |
 | `scenarios.html`, `src/menu.ts` | The scenario picker: built from the `SCENARIOS` list, so a new scenario shows up by itself. |
@@ -137,6 +138,30 @@ resolution made no difference.
 Not done, and the next levers if needed: skipping people outside the view, posing near walkers in
 the vertex shader (the GPU does the walk), and an even simpler far-far level.
 
+## Handgun
+
+A Beretta 92F, first person only. `weapon/magazine.ts` (15 rounds, 0.12 s between shots, 1.6 s
+reload; the 15th shot starts one) and `weapon/pistol.ts` (the module: trigger, aim, bullets, hit
+puffs and ground marks) are simulation; `weapon/pistolModel.ts` (gun and hands, to scale) and
+`game/viewModel.ts` (pose, recoil, reload animation) only draw.
+
+- **Aim:** a ray from the eyes through the crosshair finds the point; the bullet flies from the
+  muzzle (`MUZZLE`, in camera space, where the view model's barrel is) to that point, with its
+  start velocity raised to make up for the drop. Something between eye and muzzle is hit at once.
+  Every cast leaves out your own body. No spread, and recoil moves the gun, not your aim.
+- **Bullets** are not rigid bodies: position and velocity with gravity, ray cast along each step so
+  nothing is tunnelled through. 150 m/s (a real round does about 375) so they can be seen.
+- The shot happens in `afterPhysics` of the next step, from `pistol.pitch` (copied from the camera
+  by `Game`) and the player's yaw. A bullet does not move in the step it is fired.
+- **The view model** is a second scene and camera drawn after clearing depth, so it never clips
+  into things. The renderer resets its draw counts once per frame, so they cover both passes.
+- **Mouse:** with the pointer captured, buttons act on press. Where capture is refused, only a
+  click without a drag counts (dragging looks around). The capturing click does nothing.
+- Hits do no damage yet: `snapshot().pistol.hits` names the person, `ground` or `wall` (the
+  invisible field edge). Destruction should hook into `PistolModule.impact`.
+- Tests: `mc.aim(facing, pitch)`, `mc.fire()`, `mc.reload()`, then step. Scenario
+  `shooting-range` has people at 5, 10, 20 and 40 m. Rays only see bodies after the first step.
+
 ## Test targets
 
 Every person in the city file has an `id`, and tests find them by that id, never by index:
@@ -204,6 +229,9 @@ For debugging, `window.mc.game` is the live `Game` (scene, physics, modules).
 ```bash
 npm run typecheck && npm test && npm run test:e2e
 ```
+
+`test:e2e` reuses whatever already answers on port 5174. If another checkout's dev server is
+there, the tests run against **its** code; use another port.
 
 Keep it to a few runs. Then ask the user to try it themselves (`npm run dev`) and say exactly
 what to do and what they should see.

@@ -1,0 +1,15 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Shooting range",
+  "seed": 3,
+  "ground": { "size": 200 },
+  "player": { "x": 0, "z": 0, "facing": 0 },
+  "people": [
+    { "id": "target-5", "kind": "male", "x": -1.2, "z": -5, "facing": 180 },
+    { "id": "target-10", "kind": "female", "x": 1.2, "z": -10, "facing": 180 },
+    { "id": "target-20", "kind": "neutral", "x": -1.5, "z": -20, "facing": 180 },
+    { "id": "target-40", "kind": "male", "x": 0, "z": -40, "facing": 180 },
+    { "id": "walker", "kind": "child", "pose": "walking", "x": 4, "z": -8, "facing": 270 }
+  ]
+}
