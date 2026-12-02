@@ -272,6 +272,7 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 | monster | `scBuildings.list()` / `alive()` / `collapse(bd, { at, push, force, spread })`; dust from `scCore.puff` |
 | meteors | `scBuildings.list()` / `near()` / `prepare()` / `crater()` / `collapse()`, `scResidents.gibAround` / `blast` / `avoid` / `alarm`, `scWalk.wreck` / `igniteCar` / `propsNear` / `knockProp`, `scCore.lampsOut` / `smoke`; sends `sc:blast` and `damage({ kind: 'meteor' })`; `window.scMeteors` test hooks |
 | aliens | `scBuildings.list()` / `prepare()` / `alive()` / `covers()` / `ray()` / `crater()` (never `collapse`), `scResidents.people` / `skin(p, 'ufo')` / `alarm`, `scCops.officers()` / `skin(i, 'ufo')`, `scCore.smoke` / `audio`; Rampen entry `aliens`; `window.scAliens` test hooks |
+| landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`; `window.scLandmarks` = `{ list, plan, refresh }` |
 | snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
@@ -1198,3 +1199,37 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   in `figure` / `loose` / `ground`, `maxDrift`), `wind`.
 - Testing in a hidden browser pane (rAF throttled to ~1/s): replace `requestAnimationFrame` with a
   queue and call the callbacks in a loop (`__pump(n)`) to run game time quickly.
+
+## Public buildings (savings-city-landmarks 1.0)
+
+A town hall, church, mosque, library, cinema, stadium, hospital, fire station, police station,
+school, windmill and two statues, placed on open space. No app code is changed and the buildings
+script needed no change: a public building looks like a project to everything that breaks things.
+
+- **Free tiles** come from the app's city view (`scCore.view()`): `placed` (`gx, gy, fp.w, fp.d`;
+  `fp.w` is the x extent, `fp.d` the y extent – `fp.rows` has `w` strings of `d` characters), the
+  tiles the app paves or parks on between projects (`context.paving[].tile`, `context.parking[].tile`,
+  kinds `square` / `alley` / parking), `water`, the welcome sign (`app().n`, ±3 tiles), and the
+  bounds of `christmasDecor` and `billboard`. The view also has `treeSpots`, `bushSpots`, `solids`,
+  `obstacles`, `lotKeepOff` (boxes `{ x, z, angle, hu, hv }`), `lamps`, `greenery` (+ `greeneryKey`).
+  A lot is a free rectangle with no road line inside it and its front along a road (`facing` as for
+  projects: 0 N = line y = gy, 1 E = x = gx + w, 2 S = y = gy + d, 3 W = x = gx). Placed one at a
+  time in `DEFS` order, scored by distance from the centroid of the projects' tiles against a wanted
+  distance (`center` 0, `any` 0.5 R, `edge` 0.85 R), GAP tiles apart (statues may touch). The plan is
+  redone when `placed` / roads / water / paving change; a building whose id (kind + tile + facing)
+  stays is kept as it is (also in ruins).
+- **Model:** an invisible group with `userData.projectId` and one indexed facade-material mesh of
+  quads (4 walls + top per box, the app's window mapping `u` = along / bay, `v` = y / storey) – the
+  masses `readMasses` reads; parts that aren't boxes get "ghost" boxes there only (stepped under
+  gable roofs and spires, so their chunks keep the shape). What you see is a non-indexed mesh in the
+  same facade material (vertex colours, `uv` (0.04, 0.96) for plain surfaces): when the building is
+  swapped for chunks, the buildings script's `removeIn` hides its triangles above y 0.036 inside the
+  footprint + 0.08, as with the app's city blocks, and the nuke sweeps it like any other mesh. Keep
+  masses ≥ 0.3 from a lot's edge (sidewalks, street lamps) and make every mass touch the ground or
+  another mass (the support graph drops floating ones).
+- **Extras** (name signs on canvas textures with an unlit material, the windmill's sails) are in
+  their own group: hidden when `scBuildings.covers(id)` or the nuke claimed it (`state(id).claimed`,
+  asked twice a second – `state()` counts every piece); the sails drop flat in front of the mill.
+- The app's trees and bushes on the lots (instances in `view.greenery`) get a zero matrix, again
+  when `greeneryKey` changes.
+- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`.
