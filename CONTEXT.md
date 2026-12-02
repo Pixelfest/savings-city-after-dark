@@ -694,7 +694,7 @@ Rocket launcher 1.9 – the fireball: its own `InstancedMesh` (`sc-rocket-fireba
 80-face ball with a baked per-face shade (vertex colours) and an unlit material; per instance a
 colour from a temperature ramp (white-yellow → orange → red → soot). Each explosion adds 44 balls
 (folded away from the hit surface's normal, braking hard, then climbing), 8 burning embers (fire
-cubes + black smoke trails), a dust ring (ground hits), a column emitter (black smoke for 10 s,
+cubes + black smoke trails), a dust ring (ground hits), a column emitter (black smoke for 1.2 s since 1.10,
 thinning out), an `scLightBursts` entry (1.6 s) and a short CSS shake of the renderer's canvas. A
 ball that burns out becomes a black smoke puff of its size. Driven by `scCore.onFrame` while
 anything is alive; `window.scRockets.fire(start, d)` fires a rocket and `bang(x, y, z)` sets off a fireball (tests).
