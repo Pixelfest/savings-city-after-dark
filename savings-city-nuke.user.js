@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – nuke
 // @namespace    savings-city-tweaks
-// @version      4.1
+// @version      4.2
 // @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -246,6 +246,34 @@
       return FOUNDATION_HEIGHT + f * f * f * 4;
     }
     const scorch = (d) => 0.22 + 0.78 * smooth(d / nuke.edge);
+    // What's on a building (roof rims, spires, the app's roof details – not its walls, which are
+    // solid chunks) may stand no higher than the building's ruin under it. Otherwise, far out where
+    // keepHeight is high, the walls were blown away and the rims stayed floating at roof height.
+    // (Infinity where no cut building is under (x, z), or the building there still stands whole.)
+    const RIM_MARGIN = 0.1;                                          // roof rims stick out a little
+    let ruinCells = null;
+    function ruinUnder(x, z) {
+      if (!solid.boxes.length) return Infinity;
+      if (!ruinCells) {
+        ruinCells = new Map();
+        for (const b of solid.boxes) {
+          if (!b.ruinAt) continue;
+          for (let cx = Math.floor(b.x0 - RIM_MARGIN); cx <= Math.floor(b.x1 + RIM_MARGIN); cx++) for (let cz = Math.floor(b.z0 - RIM_MARGIN); cz <= Math.floor(b.z1 + RIM_MARGIN); cz++) {
+            const k = cx + ',' + cz; (ruinCells.get(k) || ruinCells.set(k, []).get(k)).push(b);
+          }
+        }
+      }
+      const list = ruinCells.get(Math.floor(x) + ',' + Math.floor(z)); if (!list) return Infinity;
+      // the highest tier at this spot (a tower on a podium: the tower) decides
+      let best = null;
+      for (const b of list) {
+        if (x < b.x0 - RIM_MARGIN || x > b.x1 + RIM_MARGIN || z < b.z0 - RIM_MARGIN || z > b.z1 + RIM_MARGIN) continue;
+        if (!best || b.y1 > best.y1) best = b;
+      }
+      if (!best) return Infinity;
+      const h = best.ruinAt(Math.min(best.x1, Math.max(best.x0, x)), Math.min(best.z1, Math.max(best.z0, z)));
+      return h >= best.y1 - 1e-4 ? Infinity : Math.max(FOUNDATION_HEIGHT, h);   // standing whole: what's on it stays
+    }
 
     // ---------- destroying geometry ----------
     // Every mesh in reach gets a list of its triangles (or vertices) sorted by distance from ground
@@ -305,11 +333,13 @@
       while (job.next < order.length && dist[order[job.next]] <= f) {
         const k = order[job.next++], d = dist[k];
         if (d > nuke.edge) { job.next = order.length; break; }
-        const keep = keepHeight(d), dark = scorch(d);
+        let keep = keepHeight(d);
+        const dark = scorch(d);
         changed = true;
         if (job.solid && job.solid[k]) continue;                  // part of a solid building: handled as chunks
         if (job.triMode) {
           const i = k * 3;
+          keep = Math.min(keep, ruinUnder((job.wx(i) + job.wx(i + 1) + job.wx(i + 2)) / 3, (job.wz(i) + job.wz(i + 1) + job.wz(i + 2)) / 3));
           const y0 = job.wy(i), y1 = job.wy(i + 1), y2 = job.wy(i + 2), cy = (y0 + y1 + y2) / 3;
           const lo = Math.min(y0, y1, y2), hi = Math.max(y0, y1, y2);
           if (hi <= keep) {
@@ -331,6 +361,7 @@
           }
         } else {
           // indexed meshes and point clouds: squash vertices down to what may still stand
+          keep = Math.min(keep, ruinUnder(job.wx(k), job.wz(k)));
           const y = job.wy(k);
           if (y > keep) {
             if (job.o.isPoints) pos.setY(k, pos.getY(k) - 1000);           // lights in blown-away trees: gone
@@ -473,10 +504,13 @@
         for (let i = 1; i < nz; i++) zs.push(b.z0 + (b.z1 - b.z0) * (i + rnd(-0.25, 0.25)) / nz); zs.push(b.z1);
         const concreteBase = B().geometry.concreteOf ? B().geometry.concreteOf(b.wallColor) : [0.55, 0.54, 0.52];   // broken inside: grey concrete
         const H = Math.max(...b.siblings.map((s) => s.y1));
+        const cols = [];
+        b.ruinAt = (x, z) => { for (const c of cols) if (x <= c.x1 && z <= c.z1) return c.keep; return cols.length ? cols[cols.length - 1].keep : b.y1; };
         for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
           const x0 = xs[i], x1 = xs[i + 1], z0 = zs[j], z1 = zs[j + 1];
           const d = Math.hypot((x0 + x1) / 2 - nuke.cx, (z0 + z1) / 2 - nuke.cz);
           const keep = Math.min(b.y1, Math.max(b.y0, columnKeep(d, H)));
+          cols.push({ x1: i === nx - 1 ? Infinity : x1, z1: j === nz - 1 ? Infinity : z1, keep });
           const tags = (yTop) => ({
             '+x': { side: '+x', ext: Math.abs(x1 - b.x1) < 1e-6 }, '-x': { side: '-x', ext: Math.abs(x0 - b.x0) < 1e-6 },
             '+z': { side: '+z', ext: Math.abs(z1 - b.z1) < 1e-6 }, '-z': { side: '-z', ext: Math.abs(z0 - b.z0) < 1e-6 },
@@ -539,6 +573,7 @@
         const keepAt = (x, z) => base + RUIN_JAGGED * (0.6 * Math.sin(q[0] * x + p[0]) * Math.sin(q[1] * z + p[1]) + 0.4 * Math.sin(q[2] * (x + z) + p[2]));
         const level = (y, up) => Math.min(b.y1, Math.max(b.y0, b.y0 + (up ? Math.ceil((y - b.y0) / step - 1e-6) : Math.floor((y - b.y0) / step + 1e-6)) * step));
         const ruinTop = base === -Infinity ? b.y0 : level(base - RUIN_JAGGED, false), split = base === -Infinity ? b.y0 : level(base + RUIN_JAGGED, true);
+        b.ruinAt = (x, z) => (base === -Infinity ? b.y0 : Math.min(b.y1, Math.max(b.y0, keepAt(x, z))));
         const concrete = B().geometry.concreteOf ? B().geometry.concreteOf(b.wallColor) : [0.55, 0.54, 0.52];
         boxes.push({ b, d, keepAt, ruinTop, split, concrete });
       }
@@ -1440,5 +1475,12 @@
     active: () => !!(picking || counting),
     onClick: () => { if (picking) picking.finish(); else if (counting) startCountdown(); else openPopup(); },
   }));
-  window.scNuke = { blasts: () => blasts.map((blast) => blast.summary), get counting() { return !!counting; }, get picking() { return !!picking; } };
+  window.scNuke = { blasts: () => blasts.map((blast) => blast.summary), get counting() { return !!counting; }, get picking() { return !!picking; },
+    // tests: a bomb of `tons` at (x, z) that goes off as soon as it's worked out (no popup, no countdown, no bomber)
+    fire(x, z, tons = yieldTons) {
+      if (!scene || !classes() || counting) return false;
+      const blast = makeBlast({ x, z }, tons);
+      blast.prepareInBackground(() => { blast.detonate(); blasts.push(blast); updateButton(); });
+      return true;
+    } };
 })();

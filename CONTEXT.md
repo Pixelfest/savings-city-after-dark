@@ -398,7 +398,16 @@ the light boost (`setLightBoost`: the bombs' boosts add up on the lights' bright
 first one started; let go when all are back to 1) and the shake (`setShake`: the strongest wins).
 A car wrecked once is marked `car.scNuked`: no second `sc:car-exploded` / `sc:kill`. The B-2's
 frame loop belongs to its own flight (a new countdown may start while the last plane flies on).
-`window.scNuke` = `{ blasts() (each bomb's cx, cz, edge, …), counting, picking }`.
+`window.scNuke` = `{ blasts() (each bomb's cx, cz, edge, …), counting, picking, fire(x, z, tons) }`
+(`fire`, nuke 4.2: for tests – a bomb that goes off as soon as it's worked out, no popup or countdown).
+
+Nuke 4.2 – no floating roof rims. The app's roof details (rims, spires: a separate non-facade mesh
+per building, also in the merged city blocks) are broken by `advance()` like everything else, at
+`keepHeight(d)` – which far out (up to ~4 tiles at the edge) is higher than the ruin `columnKeep`
+leaves of the walls. So a building near the edge lost its walls and kept its rim, floating at roof
+height. Now every planned box has `ruinAt(x, z)` (its ruin column's height there; in the shell model
+its jagged line) and `ruinUnder(x, z)` caps the keep height of anything over a box (footprint +
+0.1 for rims that stick out): the highest tier at that spot decides; a tier left whole caps nothing.
 
 Buildings 1.7 – the shell model (setting `buildingModel`, "Gebouwen bij vernielen": 0 *Massief*,
 1 *Vloeren en muren*; read in `prepare`, so a building keeps the model it was cut with, and `state()`
