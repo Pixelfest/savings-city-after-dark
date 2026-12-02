@@ -6,3 +6,7 @@ node_modules/
 !app/**/*.png
 /tmp/
 /incoming/
+# Mayhem City build and test output
+mayhem-city/dist/
+mayhem-city/test-results/
+mayhem-city/playwright-report/

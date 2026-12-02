@@ -1,0 +1,140 @@
+import { DETAIL_LEVELS, isDetailLevel, type DetailLevel } from '../core/detail';
+import { round } from '../core/math';
+import type { Projection, ViewMode } from '../game/cameraRig';
+import type { Game } from '../game/game';
+import type { PlayerIntent } from '../player/player';
+import { idleIntent } from '../player/player';
+import { SCENARIOS } from '../scenarios';
+
+/**
+ * `window.mc`: how tests and agents drive the game. Open a scenario with `?paused=1`, then step
+ * the simulation yourself so every run is the same:
+ *
+ *   mc.setInput({ forward: 1 }); mc.wait(2); mc.snapshot().player
+ */
+export interface MayhemTestApi {
+  ready: true;
+  scenario: string;
+  seed: number;
+  scenarios(): { id: string; title: string; description: string }[];
+  pause(): void;
+  resume(): void;
+  setTimeScale(scale: number): void;
+  /** Run n simulation steps now (also while paused). Returns the simulation time. */
+  step(n?: number): number;
+  /** Run steps until `seconds` of simulation time have passed. Returns the simulation time. */
+  wait(seconds: number): number;
+  /** Drive the player; the keyboard is ignored until clearInput(). `facing` in degrees. */
+  setInput(input: Partial<PlayerIntent> & { facing?: number }): void;
+  clearInput(): void;
+  teleport(x: number, z: number, facing?: number): void;
+  view(mode?: ViewMode): ViewMode;
+  projection(p?: Projection): Projection;
+  detail(level?: DetailLevel): DetailLevel;
+  grid(on?: boolean): boolean;
+  /** Draw a frame now (before a screenshot while paused). */
+  render(): void;
+  snapshot(): WorldSnapshot;
+  /** Errors caught in the frame loop. */
+  errors: string[];
+  /** The game itself, for debugging (scene, physics, modules). Tests should prefer the calls above. */
+  game: Game;
+}
+
+export interface WorldSnapshot {
+  scenario: string;
+  seed: number;
+  time: number;
+  frame: number;
+  timeScale: number;
+  paused: boolean;
+  detail: DetailLevel;
+  camera: { mode: ViewMode; projection: Projection; x: number; y: number; z: number };
+  player: ReturnType<Game['player']['snapshot']>;
+  people: ReturnType<Game['people']['snapshot']>;
+  physics: { bodies: number; colliders: number };
+}
+
+declare global {
+  interface Window {
+    mc?: MayhemTestApi;
+    /** Set when the game failed to start. */
+    mcFatal?: string;
+  }
+}
+
+export function createTestApi(game: Game): MayhemTestApi {
+  const clock = game.world.clock;
+  return {
+    ready: true,
+    scenario: game.scenario.id,
+    seed: game.world.seed,
+    errors: game.errors,
+    game,
+    scenarios: () => SCENARIOS.map(({ id, title, description }) => ({ id, title, description })),
+    pause: () => void (clock.paused = true),
+    resume: () => void (clock.paused = false),
+    setTimeScale: (s) => clock.setTimeScale(s),
+    step(n = 1) {
+      game.step(Math.max(0, Math.floor(n)));
+      return clock.time;
+    },
+    wait(seconds) {
+      game.step(Math.max(0, Math.round(seconds / clock.step)));
+      return clock.time;
+    },
+    setInput(input) {
+      game.inputOverride = true;
+      const { facing, ...intent } = input;
+      game.player.intent = { ...game.player.intent, ...intent };
+      if (facing !== undefined) game.player.yaw = (-facing * Math.PI) / 180;
+    },
+    clearInput() {
+      game.inputOverride = false;
+      game.player.intent = idleIntent();
+    },
+    teleport(x, z, facing) {
+      game.player.teleport(x, z, facing);
+      game.render();
+    },
+    view(mode) {
+      if (mode) game.setView(mode);
+      return game.rig.mode;
+    },
+    projection(p) {
+      if (p) {
+        game.rig.projection = p;
+        game.render();
+      }
+      return game.rig.projection;
+    },
+    detail(level) {
+      if (level !== undefined) {
+        if (!isDetailLevel(level)) throw new Error(`Detail must be one of ${DETAIL_LEVELS.join(', ')}`);
+        game.setDetail(level);
+      }
+      return game.detail;
+    },
+    grid(on) {
+      if (on !== undefined) game.ground.grid.visible = on;
+      return game.ground.grid.visible;
+    },
+    render: () => game.render(),
+    snapshot() {
+      const cam = game.rig.state();
+      return {
+        scenario: game.scenario.id,
+        seed: game.world.seed,
+        time: round(clock.time),
+        frame: clock.frame,
+        timeScale: clock.timeScale,
+        paused: clock.paused,
+        detail: game.detail,
+        camera: { ...cam, x: round(cam.x, 2), y: round(cam.y, 2), z: round(cam.z, 2) },
+        player: game.player.snapshot(),
+        people: game.people.snapshot(),
+        physics: { bodies: game.world.physics.bodies.len(), colliders: game.world.physics.colliders.len() },
+      };
+    },
+  };
+}

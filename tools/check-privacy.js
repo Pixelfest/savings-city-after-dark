@@ -38,7 +38,7 @@ const ALLOWED_HOSTS = [
 // `a.b` property chains, so only these TLDs count as a host there.
 const BARE_TLDS = ['nl', 'com', 'dev', 'io', 'net', 'org', 'cloud', 'eu', 'be', 'de', 'app', 'co', 'uk', 'info', 'biz', 'local', 'internal', 'corp', 'lan'];
 const BINARY = /\.(webp|png|jpe?g|gif|ico|woff2?|ttf|otf|zip)$/i;
-const SKIP = [/^package-lock\.json$/, /^tools\/check-privacy\.js$/];
+const SKIP = [/(^|\/)package-lock\.json$/, /^tools\/check-privacy\.js$/];
 
 const allowedHost = (h) => {
   h = h.toLowerCase().replace(/\.$/, '');

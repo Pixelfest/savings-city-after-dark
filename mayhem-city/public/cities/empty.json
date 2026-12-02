@@ -1,0 +1,11 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Empty test field",
+  "seed": 1,
+  "ground": { "size": 200 },
+  "player": { "x": 0, "z": 0, "facing": 0 },
+  "people": [
+    { "id": "person-1", "x": 0, "z": -6, "facing": 180 }
+  ]
+}

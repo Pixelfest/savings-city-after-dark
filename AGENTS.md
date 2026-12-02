@@ -9,6 +9,11 @@ cars, trees and lamps are built), how the scripts hook into it without changing 
 scripts talk to each other, and how to test without the real app. Test changes in the test city (`/test`, see "Testing" below)
 and finish by asking the user to test for real – don't loop on automated tests.
 
+**Mayhem City** (`mayhem-city/`) is a separate app: a new, standalone city built from scratch
+(TypeScript, three.js, Rapier, Vite) that will take over these features. For work there, read
+`mayhem-city/CONTEXT.md` instead of `CONTEXT.md`; its tests are `npm run test:all` in that folder.
+The privacy rules below apply to it too; the userscript release rules don't.
+
 ## Privacy rules (this repository is public)
 
 Nothing in this repository may point to a specific web address of the real app or its owner, or
