@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.10
+// @version      1.11
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -259,8 +259,8 @@
     smoke: { cap: 500, scale: 1, colors: ['#3b3b3e', '#55565a', '#6e6f74'], fade: '#a4a5aa' },
     exhaust: { cap: 600, scale: 1, colors: ['#eef1f6'], fade: '#ffffff' },
   };
-  // per puff, at offset i × ST: position, velocity, age, life, size, grow, rise, drag, flat, thin, wind, colour (3)
-  const ST = 18, X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 8, GROW = 9, RISE = 10, DRAG = 11, FLAT = 12, THIN = 13, WINDF = 14, CR = 15;
+  // per puff, at offset i × ST: position, velocity, age, life, size, grow, rise, drag, flat, thin, wind, colour (3), top, hold
+  const ST = 20, X = 0, Y = 1, Z = 2, VX = 3, VY = 4, VZ = 5, AGE = 6, LIFE = 7, SIZE = 8, GROW = 9, RISE = 10, DRAG = 11, FLAT = 12, THIN = 13, WINDF = 14, CR = 15, TOP = 18, HOLD = 19;
   const smokeKinds = new Map();    // kind → { mesh, d (Float32Array cap × ST), R (cap × 9), cap, next, used, live, fade }
   let smokeGeo = null, smokeMat = null;
   const linear = new Map();        // '#rrggbb' → [r, g, b] (linear, like three.js colours)
@@ -314,7 +314,9 @@
   // wide it starts), grow (it ends up this many times as big), life, delay; rise (the speed it
   // rises at once it has settled), drag (how fast it settles: velocity → rise + wind), flat (>1:
   // squashed, rolling over the ground), alpha (0…1: thinner smoke is smaller and lighter),
-  // wind (0…1), color ('#rrggbb', else one of the kind's colours).
+  // wind (0…1), color ('#rrggbb', else one of the kind's colours), top (tiles: how high it may
+  // climb before it's gone, default SMOKE_TOP – a big explosion's column goes much higher),
+  // hold (0…1 of its life it keeps its size before shrinking away, default 0.5).
   function smoke(kind, x, y, z, o = {}) {
     const sk = smokeKind(SMOKE_KINDS[kind] ? kind : 'smoke'); if (!sk) return false;
     const i = sk.next; sk.next = (i + 1) % sk.cap; if (sk.used < sk.cap) sk.used = Math.max(sk.used, i + 1);
@@ -325,6 +327,7 @@
     d[b + AGE] = -(o.delay || 0); d[b + LIFE] = o.life || 3;
     d[b + SIZE] = (o.size || 0.1) * sk.scale; d[b + GROW] = o.grow || 3; d[b + RISE] = o.rise ?? 0.1; d[b + DRAG] = o.drag ?? 1;
     d[b + FLAT] = o.flat || 1; d[b + WINDF] = o.wind ?? 1;
+    d[b + TOP] = Math.max(SMOKE_BAND + 0.1, o.top || SMOKE_TOP); d[b + HOLD] = Math.min(0.95, Math.max(0.05, o.hold ?? 0.5));
     const a = Math.max(0.05, Math.min(1, (o.alpha ?? 0.8) / 0.85));
     d[b + THIN] = 0.55 + 0.45 * a;                                  // thin smoke: smaller…
     const c = lin(o.color || sk.colors[(Math.random() * sk.colors.length) | 0]), f = sk.fade, t = (1 - a) * 0.5;
@@ -352,8 +355,9 @@
       // size: grows fast, then slowly; pops up at the start, shrinks away at the end and near the top
       const f = age / life, g = 1 - (1 - f) * (1 - f);
       let s = d[b + SIZE] * (1 + (d[b + GROW] - 1) * g) * d[b + THIN];
-      s *= (f < 0.06 ? f / 0.06 : 1) * (f > 0.5 ? (1 - f) * 2 : 1);
-      const top = (SMOKE_TOP - y) / SMOKE_BAND;
+      const hold = d[b + HOLD];
+      s *= (f < 0.06 ? f / 0.06 : 1) * (f > hold ? (1 - f) / (1 - hold) : 1);
+      const top = (d[b + TOP] - y) / SMOKE_BAND;
       if (top <= 0) { d[b + AGE] = life; live--; zero(m, e); continue; }   // gone at the top
       if (top < 1) s *= top;
       const flat = d[b + FLAT], sy = s / flat, floor = 0.04 + sy * 0.3;
@@ -521,7 +525,7 @@
      ['Beeld', ['pixel', 'shadows', 'ao', 'outlines', 'lens', 'shafts']]],
     [['Tijd en seizoen', ['winter', 'daynight']],
      ['Nevel (zonnestralen)', ['hazeTop', 'hazeThick', 'hazeDim', 'hazeGlow', 'hazeColor', 'hazeTint', 'hazeWind']],
-     ['Stad', ['residents', 'carTopSpeed']],
+     ['Stad', ['residents', 'cops', 'carTopSpeed']],
      ['Vernielen', ['detail', 'buildingModel', 'hitsToCollapse', 'blood']]],
   ];
   function settingsColumns() {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.17
+// @version      1.18
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -30,6 +30,8 @@
  *   the sidewalk is 0.16–0.25 from the line). Walk over one to fix a broken heart; with all hearts
  *   whole they stay where they are.
  * Officers are a few boxes each (own meshes; there are at most 2 × MAX_CARS).
+ * Setting "Politie" (core settings popup, Stad): off = no police car responds or comes along, the
+ * officers that are out go away and the hearts are hidden (you can't be hurt).
  */
 (function () {
   'use strict';
@@ -84,6 +86,14 @@
 
   const rnd = (a, b) => a + Math.random() * (b - a);
   const W = () => window.scWalk;
+  // the "Politie" setting (on by default)
+  const enabled = () => { const S = window.scCore && window.scCore.settings; return !S || S.get('cops') !== false; };
+  whenCore((c) => {
+    if (!c.settings) return;
+    c.settings.define({ id: 'cops', label: 'Politie', type: 'toggle', value: true,
+      help: 'Uit: geen politie die op schieten afkomt (en geen hartjes). Agenten die er al zijn gaan weg.' });
+    c.settings.onChange('cops', () => { if (!enabled()) { clearAll(); dead = false; hearts = HEARTS; if (diedEl) diedEl.style.display = 'none'; } drawHearts(); });
+  });
   let K = null, geo = null, headGeo = null, mat = null;
   const HEAD_Y = 0.118;            // middle of the head above the feet (head + cap: 0.104 … 0.133)
   const cars = [];                 // { car, saved, cops: [], exitAt }
@@ -618,10 +628,10 @@
   function drawHearts() {
     if (!ui) return;
     heartEls.forEach((el, i) => el.classList.toggle('lost', i >= hearts));
-    ui.querySelector('.hearts').style.display = W() && W().walking ? 'flex' : 'none';
+    ui.querySelector('.hearts').style.display = W() && W().walking && enabled() ? 'flex' : 'none';
   }
   function hurt() {
-    if (dead || !W().walking) return;
+    if (dead || !W().walking || !enabled()) return;
     hearts = Math.max(0, hearts - 1);
     buildUi(); drawHearts();
     hurtEl.style.transition = 'none'; hurtEl.style.opacity = '1';
@@ -874,7 +884,7 @@
 
   // ---------- events from walk mode ----------
   window.addEventListener('sc:shot', (e) => {
-    if (!W() || !W().walking || dead) return;
+    if (!W() || !W().walking || dead || !enabled()) return;
     register();
     if (!respond(e.detail.x, e.detail.z)) maybeSpawn(performance.now());
   });

@@ -686,6 +686,22 @@ is the highest live slot + 1, 0 when none (no draw call). Solid (no transparency
 overdraw; `alpha` makes a puff smaller and lighter instead. Opts as walk mode's fade puffs: `vx, vy,
 vz, size, grow, life, delay, rise, drag, flat, alpha, wind, color`. `scCore.puff` is a `dust` puff.
 The meshes have `userData.scSmoke` (kind) and `scPuff` (the nuke skips them).
+Core 1.11: two more per-puff opts (20 floats per puff now): `top` (tiles: the height it may climb to
+before it's gone, default `SMOKE_TOP`) and `hold` (0…1: the part of its life it keeps its size
+before shrinking away, default 0.5). The rocket launcher's smoke column uses `top: 6`, `hold: 0.7`.
+
+Rocket launcher 1.9 – the fireball: its own `InstancedMesh` (`sc-rocket-fireball`, cap 400) of an
+80-face ball with a baked per-face shade (vertex colours) and an unlit material; per instance a
+colour from a temperature ramp (white-yellow → orange → red → soot). Each explosion adds 44 balls
+(folded away from the hit surface's normal, braking hard, then climbing), 8 burning embers (fire
+cubes + black smoke trails), a dust ring (ground hits), a column emitter (black smoke for 10 s,
+thinning out), an `scLightBursts` entry (1.6 s) and a short CSS shake of the renderer's canvas. A
+ball that burns out becomes a black smoke puff of its size. Driven by `scCore.onFrame` while
+anything is alive; `window.scRockets.fire(start, d)` fires a rocket and `bang(x, y, z)` sets off a fireball (tests).
+
+Cops 1.18: setting `cops` (toggle "Politie", default on, in Stad). Off: `sc:shot` is ignored (no
+response, no spawned cars), `clearAll()` removes the officers who are out, hearts hidden, `hurt()` does
+nothing. `scCops.placeAt` (the test city) still places officers.
 The app's own exhaust (a `Points` with `aSize`/`aAlpha` and no `aColor`, white soft points sized for
 the top-down camera, only emitted in a barrel roll) is hidden and mirrored every frame as solid
 puffs of the same place and size (`APP_EXHAUST`). The app's explosion points (`aColor`: fire, smoke,

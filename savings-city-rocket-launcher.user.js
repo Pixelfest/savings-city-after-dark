@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.8
+// @version      1.9
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -30,6 +30,12 @@
  *    drops and tips towards the hole, the failure spreads outwards and the floors below the impact
  *    pancake one after the other. Dust rolls out over the ground as the debris lands; everyone
  *    inside and on the street right next to it dies (residents script 1.10: crush).
+ *  - a Hollywood fireball (1.9): a cluster of glowing balls that bursts out from the impact (away
+ *    from the wall it hit), swells, rolls upwards and cools from white-yellow through orange and
+ *    red to soot – each ball then becomes a puff of black smoke. Burning debris arcs out on smoke
+ *    trails, a ring of dust rolls over the ground, the screen shakes and the fireball is a light
+ *    burst for the graphics script's rays. From the impact a column of thick black smoke keeps
+ *    rising for ~10 s, high up into the sky (core 1.11 smoke: `top`, `hold`), drifting with the wind.
  */
 (function () {
   'use strict';
@@ -47,6 +53,14 @@
   const PRECUT_EVERY = 0.25;       // seconds: while the launcher is in your hands, the building under the crosshair is cut this often…
   const PRECUT_REST = 2;           // …and, finer, the spot you aim at once the crosshair has rested on it this many checks
   const PRECUT_SAME = 0.12;        // tiles: the aim point moving less than this counts as resting
+  // the fireball and the smoke
+  const FIREBALL = 1;              // size of the fireball (1 ≈ 12 m across at its biggest)
+  const FIRE_PUFFS = 44;           // glowing balls per fireball
+  const FIRE_LIFE = [1.1, 2.4];    // seconds a ball burns before it's smoke
+  const EMBERS = 8;                // burning pieces flying out on smoke trails
+  const COLUMN_TIME = 10;          // seconds the impact keeps sending up black smoke
+  const COLUMN_TOP = 6;            // tiles (≈ 120 m): how high the smoke climbs before it's gone
+  const SHAKE = 7;                 // px of screen shake close by
   // --------------------------------------------
 
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -196,12 +210,12 @@
     w.sound('boom');
     // pull the blast a little back out of what it hit
     const bx = x - hit.d.x * 0.03, by = Math.max(0.05, y - hit.d.y * 0.03), bz = z - hit.d.z * 0.03;
-    w.spawn('flash', bx, by, bz, { size: 0.22, life: 0.18, grow: 2 });
+    w.spawn('flash', bx, by, bz, { size: 0.3, life: 0.2, grow: 2.5 });
     for (let k = 0; k < 28; k++) {
       const a = Math.random() * Math.PI * 2, up = Math.random(), sp = rnd(0.4, 1.1);
       w.spawn('fire', bx, by, bz, { vx: Math.cos(a) * sp * (1 - up * 0.5), vy: 0.3 + up * 1.2, vz: Math.sin(a) * sp * (1 - up * 0.5), g: 1.6, size: rnd(0.02, 0.045), life: rnd(0.3, 0.7) });
     }
-    for (let k = 0; k < 4; k++) w.spawn('smoke', bx + rnd(-0.08, 0.08), by + 0.04, bz + rnd(-0.08, 0.08), { vy: rnd(0.12, 0.3), vx: rnd(-0.06, 0.06), vz: rnd(-0.06, 0.06), size: 0.05, grow: 3, life: rnd(2.5, 4) });
+    try { bigBang(bx, by, bz, hit.n || null); } catch (e) { console.warn('[rockets] fireball', e); }
     for (let k = 0; k < 10; k++) { const a = Math.random() * Math.PI * 2, sp = rnd(0.4, 1); w.spawn('debris', bx, by, bz, { vx: Math.cos(a) * sp, vy: rnd(0.5, 1.3), vz: Math.sin(a) * sp, g: 3, size: rnd(0.008, 0.016), life: rnd(2, 3), land: true, spin: true }); }
     w.startEffects();
     // people
@@ -333,5 +347,203 @@
     }
     if (busy) requestAnimationFrame(stepParts); else partsOn = false;
   }
+
+  // ---------- the fireball, burning debris and the smoke column ----------
+  // Fire balls: one InstancedMesh of a rounded low-poly ball, unlit, per-instance colour (its
+  // temperature), shared by every explosion. Smoke: the core's black smoke puffs.
+  const FIRE_CAP = 400;
+  const RAMP = [[1, '#fffbe6'], [0.85, '#ffe27a'], [0.68, '#ffad33'], [0.5, '#ff6a14'], [0.34, '#d83a10'], [0.2, '#7a2210'], [0.08, '#2e1c16'], [0, '#1c1a19']];
+  let fireMesh = null, ramp = null;
+  const balls = [], embers = [], columns = [], bursts = [];
+  let shakeT = 0, shakeAmp = 0, canvas = null;
+  const C = () => window.scCore;
+  function fireBall() {
+    if (fireMesh) { if (!fireMesh.parent && W()) W().scene.add(fireMesh); return fireMesh; }
+    const K2 = C() && C().classes(); if (!K2 || !K2.Instanced || !K2.Basic) return null;
+    // icosahedron, each face split in 4, pushed out to the sphere: 80 flat faces, radius 0.5;
+    // a baked shade per face (lighter on top, a little random) so the balls read as round and fiery
+    const t = (1 + Math.sqrt(5)) / 2;
+    const V = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]];
+    const F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+    const norm = (v) => { const l = Math.hypot(...v) * 2; return v.map((c) => c / l); };
+    const mid = (a, b) => norm([a[0] + b[0], a[1] + b[1], a[2] + b[2]]);
+    const P = [], N = [], Cc = [];
+    for (const [i, j, k] of F) {
+      const a = norm(V[i]), b = norm(V[j]), c = norm(V[k]), ab = mid(a, b), bc = mid(b, c), ca = mid(c, a);
+      for (const [p, q, u] of [[a, ab, ca], [ab, b, bc], [ca, bc, c], [ab, bc, ca]]) {
+        const n = norm([p[0] + q[0] + u[0], p[1] + q[1] + u[1], p[2] + q[2] + u[2]]).map((x) => x * 2);
+        const shade = (0.72 + 0.28 * (n[1] * 0.5 + 0.5)) * rnd(0.88, 1);
+        for (const v of [p, q, u]) { P.push(...v); N.push(...n); Cc.push(shade, shade, shade); }
+      }
+    }
+    const g = new K2.Geometry();
+    g.setAttribute('position', new K2.Attr(new Float32Array(P), 3));
+    g.setAttribute('normal', new K2.Attr(new Float32Array(N), 3));
+    g.setAttribute('color', new K2.Attr(new Float32Array(Cc), 3));
+    const mat = new K2.Basic({ color: '#ffffff', vertexColors: true });
+    mat.fog = false;
+    fireMesh = new K2.Instanced(g, mat, FIRE_CAP);
+    fireMesh.count = 0; fireMesh.frustumCulled = false; fireMesh.castShadow = fireMesh.receiveShadow = false;
+    fireMesh.name = 'sc-rocket-fireball';
+    fireMesh.setColorAt(0, new K2.Color('#ffffff'));
+    ramp = RAMP.map(([at, hex]) => { const c = new K2.Color(hex); return [at, c.r, c.g, c.b]; });
+    W().scene.add(fireMesh);
+    return fireMesh;
+  }
+  function heat(T, out) {                                          // temperature 0…1 → colour (linear)
+    for (let i = 1; i < ramp.length; i++) {
+      const [a, r1, g1, b1] = ramp[i - 1], [b, r2, g2, b2] = ramp[i];
+      if (T >= b || i === ramp.length - 1) { const f = Math.max(0, Math.min(1, (T - b) / (a - b))); out[0] = r2 + (r1 - r2) * f; out[1] = g2 + (g1 - g2) * f; out[2] = b2 + (b1 - b2) * f; return out; }
+    }
+    return out;
+  }
+
+  function bigBang(x, y, z, n) {
+    const w = W(), S = FIREBALL;
+    // which way the fire goes: away from what it hit, and up
+    const nx = n ? n.x || 0 : 0, nz = n ? n.z || 0 : 0, ny = n ? n.y || 0 : 1;
+    if (fireBall()) {
+      for (let k = 0; k < FIRE_PUFFS; k++) {
+        if (balls.length >= FIRE_CAP) balls.shift();
+        // a random direction on the sphere, folded to the open side, leaning up
+        let dx = rnd(-1, 1), dy = rnd(-0.2, 1), dz = rnd(-1, 1);
+        if (dx * nx + dy * ny + dz * nz < 0) { const dot = dx * nx + dy * ny + dz * nz; dx -= 2 * dot * nx; dy -= 2 * dot * ny; dz -= 2 * dot * nz; }
+        dx += nx * 0.5; dz += nz * 0.5; dy += 0.35;
+        const l = Math.hypot(dx, dy, dz) || 1, inner = Math.random() < 0.35, sp = (inner ? rnd(0.3, 0.8) : rnd(0.9, 1.9)) * S;
+        balls.push({ x, y, z, vx: dx / l * sp, vy: Math.max(0, dy / l * sp), vz: dz / l * sp,
+          age: -k * 0.004, life: rnd(...FIRE_LIFE) * (inner ? 1.15 : 0.85), size: rnd(0.03, 0.05) * S, max: (inner ? rnd(0.16, 0.24) : rnd(0.1, 0.18)) * S,
+          hot: inner ? 1 : rnd(0.8, 0.95), lift: rnd(0.35, 0.7) * S, flick: Math.random() * 10, rot: Math.random() * 6.3 });
+      }
+    }
+    // burning debris on smoke trails
+    for (let k = 0; k < EMBERS; k++) {
+      const a = Math.random() * Math.PI * 2, up = rnd(0.5, 1.4), sp = rnd(0.9, 1.8);
+      embers.push({ x, y: y + 0.02, z, vx: Math.cos(a) * sp + nx * 0.8, vy: up * 1.6, vz: Math.sin(a) * sp + nz * 0.8, age: 0, smoke: 0 });
+    }
+    // dust ring rolling over the ground
+    const core = C();
+    if (core && core.smoke && y < 0.35) {
+      for (let k = 0; k < 26; k++) {
+        const a = (k / 26) * Math.PI * 2 + rnd(-0.1, 0.1), sp = rnd(0.9, 1.5);
+        core.smoke('dust', x + Math.cos(a) * 0.05, 0.06, z + Math.sin(a) * 0.05, { vx: Math.cos(a) * sp, vy: 0.05, vz: Math.sin(a) * sp, size: rnd(0.05, 0.08), grow: 4, flat: 1.6, drag: 2.5, rise: 0.04, life: rnd(2, 3.2) });
+      }
+    }
+    columns.push({ x, y: Math.max(0.06, y), z, age: 0, emit: 0 });
+    // a light burst for the graphics script (rays, lens kick)
+    const set = window.scLightBursts = window.scLightBursts || new Set();
+    const b = { x, y, z, radius: 0.25 * S, strength: 2, color: [1, 0.72, 0.42], source: 'rocket', t: 0 };
+    set.add(b); bursts.push(b);
+    // shake, less the further away you are
+    const pl = w.player, d = pl ? Math.hypot(pl.x - x, pl.y - y, pl.z - z) : 3;
+    shakeAmp = Math.max(shakeAmp, SHAKE / (1 + d / 1.5)); shakeT = 0;
+    startFx();
+  }
+
+  let fxOn = false;
+  function startFx() {
+    if (fxOn) return;
+    fxOn = true;
+    const c = C();
+    if (c && c.onFrame) { const off = c.onFrame((dt) => { let busy = true; try { busy = stepFx(Math.min(0.05, dt || 0)); } catch (e) { console.warn('[rockets] fx', e); busy = false; } if (!busy) { off(); fxOn = false; } }); }
+    else fxOn = false;
+    if (c && c.onRenderer && !canvas) c.onRenderer((r) => { canvas = r.domElement; });
+  }
+  const tmp = [0, 0, 0];
+  function stepFx(dt) {
+    const core = C(), w = W();
+    // fire balls
+    if (fireMesh) {
+      const m = fireMesh.instanceMatrix.array, col = fireMesh.instanceColor.array;
+      let n = 0;
+      for (let i = balls.length - 1; i >= 0; i--) {
+        const b = balls[i];
+        b.age += dt;
+        if (b.age >= b.life) {
+          // burnt out: it goes on as a puff of black smoke of the same size, rising with the column
+          if (core && core.smoke) core.smoke('blacksmoke', b.x, b.y, b.z, { vx: b.vx * 0.4, vy: b.vy * 0.5 + 0.2, vz: b.vz * 0.4, size: b.max * 0.9, grow: rnd(2, 3), rise: rnd(0.3, 0.5), drag: 0.8, life: rnd(9, 15), top: COLUMN_TOP, hold: 0.7, alpha: 0.95 });
+          balls.splice(i, 1); continue;
+        }
+      }
+      for (const b of balls) {
+        if (b.age < 0) continue;
+        const f = b.age / b.life;
+        // bursts out, brakes hard, then climbs and rolls up
+        const k = Math.exp(-4.5 * dt);
+        b.vx *= k; b.vz *= k; b.vy = b.vy * k + b.lift * (0.4 + f) * dt * 3;
+        b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+        if (b.y < 0.05) { b.y = 0.05; b.vy = Math.abs(b.vy) * 0.3; }
+        const grow = 1 - Math.pow(1 - Math.min(1, f / 0.35), 3);
+        const s = (b.size + (b.max - b.size) * grow) * (f > 0.85 ? 1 - (f - 0.85) / 0.15 * 0.3 : 1);
+        // temperature: falls with age; flickers
+        b.flick += dt * 25;
+        const T = Math.max(0, b.hot * (1 - Math.pow(f, 0.8)) + Math.sin(b.flick) * 0.04);
+        heat(T, tmp);
+        const glow = T > 0.5 ? 1.25 : 1;                           // hot balls a touch over white for the bloom/rays
+        b.rot += dt * 0.6;
+        const c = Math.cos(b.rot) * s, sn = Math.sin(b.rot) * s, e = n * 16;
+        m[e] = c; m[e + 1] = 0; m[e + 2] = -sn; m[e + 3] = 0;
+        m[e + 4] = 0; m[e + 5] = s; m[e + 6] = 0; m[e + 7] = 0;
+        m[e + 8] = sn; m[e + 9] = 0; m[e + 10] = c; m[e + 11] = 0;
+        m[e + 12] = b.x; m[e + 13] = b.y; m[e + 14] = b.z; m[e + 15] = 1;
+        col[n * 3] = tmp[0] * glow; col[n * 3 + 1] = tmp[1] * glow; col[n * 3 + 2] = tmp[2] * glow;
+        n++;
+      }
+      fireMesh.count = n;
+      fireMesh.instanceMatrix.needsUpdate = true; fireMesh.instanceColor.needsUpdate = true;
+    }
+    // burning debris
+    for (let i = embers.length - 1; i >= 0; i--) {
+      const e = embers[i];
+      e.age += dt; e.vy -= 3 * dt;
+      e.x += e.vx * dt; e.y += e.vy * dt; e.z += e.vz * dt;
+      if (w) w.spawn('fire', e.x, e.y, e.z, { vx: rnd(-0.05, 0.05), vy: rnd(0, 0.1), vz: rnd(-0.05, 0.05), size: rnd(0.012, 0.022), life: rnd(0.12, 0.25) });
+      e.smoke -= dt;
+      while (e.smoke <= 0 && core && core.smoke) { e.smoke += 0.035; core.smoke('blacksmoke', e.x, e.y, e.z, { size: rnd(0.025, 0.04), grow: 3.5, rise: 0.12, drag: 1.5, life: rnd(2, 3.5), alpha: 0.85, top: COLUMN_TOP }); }
+      if (e.y < 0.04 || e.age > 3) {
+        if (w) for (let k = 0; k < 6; k++) w.spawn('fire', e.x, 0.05, e.z, { vx: rnd(-0.3, 0.3), vy: rnd(0.2, 0.6), vz: rnd(-0.3, 0.3), g: 1.6, size: rnd(0.012, 0.025), life: rnd(0.3, 0.6) });
+        embers.splice(i, 1);
+      }
+    }
+    if (w && embers.length) w.startEffects();
+    // the smoke column: thick at first, thinning out
+    for (let i = columns.length - 1; i >= 0; i--) {
+      const c = columns[i];
+      c.age += dt;
+      const f = c.age / COLUMN_TIME;
+      if (f >= 1) { columns.splice(i, 1); continue; }
+      if (c.age < 0.6) continue;                                   // the fireball comes first
+      const rate = 16 * (1 - f) * (1 - f) + 4;
+      c.emit -= dt * rate;
+      while (c.emit <= 0 && core && core.smoke) {
+        c.emit += 1;
+        const a = Math.random() * Math.PI * 2, r = rnd(0, 0.08);
+        core.smoke('blacksmoke', c.x + Math.cos(a) * r, c.y + rnd(0, 0.06), c.z + Math.sin(a) * r, {
+          vx: Math.cos(a) * 0.05, vy: rnd(0.5, 0.9), vz: Math.sin(a) * 0.05, size: rnd(0.09, 0.16) * (1 - f * 0.5) * FIREBALL, grow: rnd(3, 4.5),
+          rise: rnd(0.32, 0.55), drag: 0.7, life: rnd(12, 20), top: COLUMN_TOP, hold: 0.72, alpha: 0.95 });
+      }
+      // embers still glowing at the foot now and then
+      if (w && c.age < 4 && Math.random() < dt * 10) { w.spawn('fire', c.x + rnd(-0.05, 0.05), c.y + 0.02, c.z + rnd(-0.05, 0.05), { vy: rnd(0.2, 0.5), size: rnd(0.015, 0.03), life: rnd(0.2, 0.4) }); w.startEffects(); }
+    }
+    // light bursts
+    for (let i = bursts.length - 1; i >= 0; i--) {
+      const b = bursts[i];
+      b.t += dt;
+      b.strength = 2.2 * Math.exp(-b.t / 0.18) + 0.9 * Math.max(0, 1 - b.t / 1.6);
+      b.radius = (0.12 + 0.25 * Math.min(1, b.t / 0.4)) * FIREBALL;
+      b.y += dt * 0.15;
+      if (b.t > 1.6) { window.scLightBursts && window.scLightBursts.delete(b); bursts.splice(i, 1); }
+    }
+    // screen shake
+    if (canvas) {
+      if (shakeAmp > 0.3) {
+        shakeT += dt;
+        const a = shakeAmp * Math.exp(-shakeT / 0.18);
+        if (a < 0.3) { shakeAmp = 0; canvas.style.transform = ''; }
+        else canvas.style.transform = `translate(${(rnd(-1, 1) * a).toFixed(1)}px, ${(rnd(-1, 1) * a).toFixed(1)}px)`;
+      }
+    }
+    return balls.length || embers.length || columns.length || bursts.length || shakeAmp > 0;
+  }
+  window.scRockets = { fire: (start, d) => launch(start, d), bang: (x, y, z) => bigBang(x, y, z, null), stats: () => ({ balls: balls.length, embers: embers.length, columns: columns.length }) };
 
 })();
