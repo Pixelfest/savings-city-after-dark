@@ -21,7 +21,7 @@ Read this before changing anything in `mayhem-city/`. The repository's privacy r
 | Path | What |
 |---|---|
 | `src/core/` | No DOM. `clock.ts` (simulation clock), `rng.ts` (seeded random), `city.ts` (city file format + validation), `citySource.ts` (where city files come from), `detail.ts` (detail levels and budgets), `module.ts` (the module interface), `world.ts` (clock + rng + Rapier + scene + modules). |
-| `src/world/`, `src/people/`, `src/player/` | Modules: ground, other people, you. `people/batches.ts` draws the crowd. |
+| `src/world/`, `src/people/`, `src/player/` | Modules: ground, roads (`world/roads/`), other people, you. `people/batches.ts` draws the crowd. |
 | `src/game/` | The page side: `game.ts` (ties it together), `loop.ts` (the only real-time code), `cameraRig.ts`, `renderer.ts`, `input.ts`, `hud.ts`. |
 | `src/scenarios/` | Test scenarios (city file + setup), opened with `?scenario=` or from the picker page. |
 | `scenarios.html`, `src/menu.ts` | The scenario picker: built from the `SCENARIOS` list, so a new scenario shows up by itself. |
@@ -46,6 +46,29 @@ Read this before changing anything in `mayhem-city/`. The repository's privacy r
    has a limit in `DETAIL` and respects it.
 6. UI text is English. Units are metres; x east, z south (north is -z), y up; `facing` in the city
    file is degrees (0 north, 90 east), `rotation.y = -facing` in radians (`core/math.ts`).
+
+## Streets, blocks and lots
+
+- **The road graph is the stored truth** (`core/roads.ts`): `nodes { id, x, z }`,
+  `edges { a, b, type }`, `lotArea` and `areas { x, z, use: park | square }`. A city file has it as
+  `roads`, or asks for a generated one with `town: { layout: "voronoi", lots: 100 }`. The editor
+  (not built yet) will change the graph and nothing else.
+- **Everything else is derived** (`world/roads/derive.ts`, no three.js): blocks are the faces of
+  the graph, lots are cut out of blocks, every lot touches a street and has a front `door`
+  (position and facing) for the building that will stand there (`mc.town()`).
+- **Lots stay put under edits:** a block's id and lot cut come from its corner node ids and the
+  seed. Keep node ids when moving nodes. Don't add anything that makes one block depend on another.
+- **Only type `normal`:** 6.5 m of asphalt, 2 m sidewalk on both sides, kerb 0.12 m. Dashed centre
+  line, zebra crossings at junctions. No give-way marks, traffic lanes for cars or dead ends yet
+  (validation refuses dead ends, unconnected streets and streets crossing without a node).
+- **Generator** (`voronoi.ts`): redraws until at most 4 arms per junction, corners of at least 45°
+  and streets of at least 18 m (`LIMITS`).
+- **Drawing** (`roadsModule.ts`): one merged mesh per surface, built per block (asphalt up to the
+  centre line, sidewalk ring, ground), so junctions need no special meshes. Offsets assume blocks
+  that are (nearly) convex; an editor that allows concave or very sharp blocks must check this.
+  No `polygonOffset` (its slope term let asphalt show through parks): layers are at least 1 cm
+  apart and the top view moves the near plane out as you zoom out (`renderer.ts`).
+- **Physics:** one fixed trimesh for the raised ground; the player steps up the kerb.
 
 ## People, kinds and poses
 
@@ -118,6 +141,9 @@ The model (`person.mesh`: rig and named parts) is the source of truth and is **n
   plain boxes per person (`farModel.ts`) in one more `InstancedMesh`. They are written once; the
   vertex shader swings arms and legs from one shared stride (`swing.ts`), in the shadow pass too.
 - **Hidden** (outside the camera's view, with 2 m to spare for their shadow): no instances at all.
+
+Anything that changes the camera for a frame (near and far planes, in `renderer.prepare`) must run
+before this, or the view test uses the previous planes.
 
 **Levels are about drawing only** (the user's concern: explosions and the like reach people nobody
 sees). Positions, capsules, walk phase and snapshots never depend on the camera. But a model that

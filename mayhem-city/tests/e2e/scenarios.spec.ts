@@ -15,7 +15,7 @@ async function boot(page: Page, query: string) {
 test('scenario picker: lists the scenarios and opens one; the game links back', async ({ page }) => {
   await page.goto('/scenarios.html');
   const ids = await page.locator('#scenarios li').evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.scenario));
-  expect(ids).toEqual(['empty', 'man-styles', 'woman-styles', 'neutral-styles', 'boy-styles', 'girl-styles', 'child-styles', 'hair-and-hats', 'crowd-300', 'crowd-600', 'crowd-4000']);
+  expect(ids).toEqual(['empty', 'man-styles', 'woman-styles', 'neutral-styles', 'boy-styles', 'girl-styles', 'child-styles', 'hair-and-hats', 'town-voronoi', 'crowd-300', 'crowd-600', 'crowd-4000']);
   await page.locator('li[data-scenario="woman-styles"] a', { hasText: 'Open' }).click();
   await page.waitForFunction(() => window.mc?.ready, null, { timeout: 30_000 });
   expect(await page.evaluate(() => window.mc!.scenario)).toBe('woman-styles');
@@ -215,5 +215,19 @@ test('distant walk: the swing on the graphics card matches the same swing comput
   });
   expect(result.swung).toBeGreaterThan(200); // the walk is visible, shadows included
   expect(result.mismatch).toBeLessThan(result.swung * 0.05);
+  expect(errors).toEqual([]);
+});
+
+test('zoomed far out: people beyond the usual far plane are still drawn, from the first frame', async ({ page }) => {
+  const errors = await boot(page, 'scenario=crowd-600&paused=1&detail=medium');
+  const drawing = await page.evaluate(() => {
+    const mc = window.mc!;
+    // The crowd lies 150 m beyond what you look at: further than the far plane of the frame before.
+    mc.game.rig.distance = 450;
+    mc.game.rig.lookAt(0, 130);
+    mc.render();
+    return mc.drawing();
+  });
+  expect(drawing).toMatchObject({ full: 0, simple: 600, hidden: 0 });
   expect(errors).toEqual([]);
 });

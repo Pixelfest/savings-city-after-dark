@@ -61,6 +61,26 @@ export class Renderer {
     this.gl.setSize(width, height, false);
   }
 
+  /**
+   * Fog and the camera's near and far planes for this frame, with the haze starting `haze` metres
+   * further out. Call before anything asks the camera what it sees.
+   */
+  prepare(camera: THREE.Camera, haze = 0): void {
+    const fog = this.scene.fog as THREE.Fog;
+    fog.near = this.detail.viewDistance * 0.45 + haze;
+    fog.far = this.detail.viewDistance + haze;
+    if (camera instanceof THREE.PerspectiveCamera) {
+      // Seen from above, a further near plane keeps road surfaces from flickering into each other.
+      const near = Math.max(0.1, haze / 20);
+      const far = this.detail.viewDistance * 1.2 + haze;
+      if (camera.near !== near || camera.far !== far) {
+        camera.near = near;
+        camera.far = far;
+        camera.updateProjectionMatrix();
+      }
+    }
+  }
+
   render(camera: THREE.Camera, focus: THREE.Vector3): void {
     this.sun.position.copy(focus).add(SUN_OFFSET);
     this.sun.target.position.copy(focus);

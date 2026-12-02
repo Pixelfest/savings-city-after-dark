@@ -8,6 +8,7 @@ import { PeopleModule } from '../people/people';
 import { PlayerModule, idleIntent } from '../player/player';
 import { getScenario, type Scenario } from '../scenarios';
 import { GroundModule } from '../world/ground';
+import { RoadsModule } from '../world/roads/roadsModule';
 import { CameraRig, type Projection, type ViewMode } from './cameraRig';
 import { Hud } from './hud';
 import { Input } from './input';
@@ -55,6 +56,7 @@ export class Game {
     readonly player: PlayerModule,
     readonly people: PeopleModule,
     readonly ground: GroundModule,
+    readonly roads: RoadsModule,
     private readonly canvas: HTMLCanvasElement,
     public detail: DetailLevel,
   ) {}
@@ -64,6 +66,7 @@ export class Game {
     const city = await o.citySource.load(scenario.city);
     const world = await World.create(city, o.seed ?? city.seed);
     const ground = await world.add(new GroundModule());
+    const roads = await world.add(new RoadsModule());
     const people = await world.add(new PeopleModule(o.personStyle));
     const player = await world.add(new PlayerModule(o.personStyle));
 
@@ -73,7 +76,7 @@ export class Game {
     let game: Game | null = null;
     const hud = new Hud(o.hudRoot, (level) => game?.setDetail(level));
     const input = new Input(o.canvas, (code) => game?.onKey(code));
-    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, o.canvas, o.detail);
+    game = new Game(scenario, world, renderer, rig, hud, input, player, people, ground, roads, o.canvas, o.detail);
 
     game.peopleDetailDistance = o.peopleDetailDistance;
     world.clock.paused = !!o.paused;
@@ -131,9 +134,12 @@ export class Game {
   render(): void {
     this.player.mesh.visible = this.rig.mode !== 'fps';
     if (this.rig.mode === 'fps') this.rig.followPlayer(this.player);
+    const camera = this.rig.camera;
+    // In the top view the haze starts at what you look at, so zooming out does not fade the town away.
+    // First, because it moves the near and far planes, which decide what the camera sees.
+    this.renderer.prepare(camera, this.rig.mode === 'top' ? this.rig.distance : 0);
     // Pose and copy once per drawn frame, however many simulation steps ran. The camera has only
     // just moved, so its matrices are brought up to date before asking what it sees.
-    const camera = this.rig.camera;
     camera.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.viewMatrix.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     this.people.batches.sync({
@@ -142,7 +148,7 @@ export class Game {
       frustum: this.frustum,
       stride: this.people.stride,
     });
-    this.renderer.render(this.rig.camera, this.rig.focus(this.player));
+    this.renderer.render(camera, this.rig.focus(this.player));
     const c = this.world.clock;
     this.hud.update({
       scenario: this.scenario.id,
