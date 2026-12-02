@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.9
+// @version      1.10
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -35,7 +35,7 @@
  *    red to soot – each ball then becomes a puff of black smoke. Burning debris arcs out on smoke
  *    trails, a ring of dust rolls over the ground, the screen shakes and the fireball is a light
  *    burst for the graphics script's rays. From the impact a column of thick black smoke keeps
- *    rising for ~10 s, high up into the sky (core 1.11 smoke: `top`, `hold`), drifting with the wind.
+ *    sent up for ~1 s, floating high up into the sky (core 1.11 smoke: `top`, `hold`), drifting with the wind.
  */
 (function () {
   'use strict';
@@ -58,7 +58,7 @@
   const FIRE_PUFFS = 44;           // glowing balls per fireball
   const FIRE_LIFE = [1.1, 2.4];    // seconds a ball burns before it's smoke
   const EMBERS = 8;                // burning pieces flying out on smoke trails
-  const COLUMN_TIME = 10;          // seconds the impact keeps sending up black smoke
+  const COLUMN_TIME = 1.2;         // seconds the impact keeps sending up black smoke (one thick burst, then it floats up)
   const COLUMN_TOP = 6;            // tiles (≈ 120 m): how high the smoke climbs before it's gone
   const SHAKE = 7;                 // px of screen shake close by
   // --------------------------------------------
@@ -511,8 +511,8 @@
       c.age += dt;
       const f = c.age / COLUMN_TIME;
       if (f >= 1) { columns.splice(i, 1); continue; }
-      if (c.age < 0.6) continue;                                   // the fireball comes first
-      const rate = 16 * (1 - f) * (1 - f) + 4;
+      if (c.age < 0.25) continue;                                  // the fireball comes first
+      const rate = 30 * (1 - f) + 6;
       c.emit -= dt * rate;
       while (c.emit <= 0 && core && core.smoke) {
         c.emit += 1;
