@@ -1200,7 +1200,7 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
 - Testing in a hidden browser pane (rAF throttled to ~1/s): replace `requestAnimationFrame` with a
   queue and call the callbacks in a loop (`__pump(n)`) to run game time quickly.
 
-## Public buildings (savings-city-landmarks 1.0)
+## Public buildings (savings-city-landmarks 1.2)
 
 A town hall, church, mosque, library, cinema, stadium, hospital, fire station, police station,
 school, windmill and two statues, placed on open space. No app code is changed and the buildings
@@ -1232,4 +1232,21 @@ script needed no change: a public building looks like a project to everything th
   asked twice a second – `state()` counts every piece); the sails drop flat in front of the mill.
 - The app's trees and bushes on the lots (instances in `view.greenery`) get a zero matrix, again
   when `greeneryKey` changes.
+- **Placement (1.2):** `DEFS` entries can have `count(n)` (instances for n projects), `fill`
+  (between buildings: skipped without a project/landmark tile in the ring around the lot, scored by
+  how much of that ring is buildings, pulled less to its wanted distance, no GAP zone of its own),
+  `front: false` (no road needed: parks), `likes` (−1.5 within 3 tiles of one of those kinds) and
+  `spread` (min. distance to its own kind). Each lot gets `m` = room on its left/right/back: 0.3 where
+  a road runs on that side, else 0.08 (so shops stand wall to wall). Local sides → world sides: right
+  = (f + 1) % 4, back = (f + 2) % 4, left = (f + 3) % 4. Builders get `b.rng()` (seeded by the id),
+  `b.w`, `b.d`, `b.m`, `b.H`. A model without masses (a small park) gets no `projectId`.
+- **The tower** is placed first (`pref: 'center'`). Its top `b.H` = the highest world y of the
+  facade-material meshes in `view.buildings` + 0.5 (10 m); the height is part of its id.
+- **No names:** signs are coloured panels with a trim (`signMesh`); text is drawn only with
+  `keep: true` (the stadium's scoreboard).
+- **Undersides:** every box, gable, pyramid and cylinder that doesn't stand on the lot (y0 > 0.036)
+  gets a bottom face, so nothing is open seen from below in walk mode.
+- **Door:** the group's `userData.scDoor = { x, z, facing }` (middle of the front, on the road line);
+  walk mode's `doorStart` uses it, and its fallback for groups without a door now starts 0.45
+  outside the wall instead of on it.
 - `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`.

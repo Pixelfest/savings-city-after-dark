@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.0
-// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill and two statues (a person, and a rider on a horse). All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
+// @version      1.2
+// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, supermarkets, a car park, a market, a pool, a petrol station, a water tower, and shops, cafés, parks, playgrounds and kiosks in the gaps between the buildings. All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -20,13 +20,19 @@
  * `n`). Roads lie on the grid lines between tiles (view.roads: "x,y,h" runs from point (x,y) to
  * (x+1,y), "x,y,v" to (x,y+1)). A public building needs a free rectangle of tiles inside the
  * city whose front side lies along a road (like a project's front door) and that no road crosses.
- * The buildings are placed one at a time (biggest first); each takes the free spot that suits it
+ * The tower comes first (in the centre, as high as the tallest building + 10 m); then the big ones
+ * are placed one at a time; each takes the free spot that suits it
  * best: the town hall, church, library, cinema and statues close to the city centre, the stadium
  * and the windmill towards the edge, the others in between. A building keeps a tile away from the
  * other public buildings (the statues may stand right next to one). Same city → same spots; when
  * the city changes (another layout, a new project) they are placed again – buildings that keep
  * their spot stay as they are (also when they're in ruins). The app's trees on those tiles are
  * hidden.
+ * After them come the small things that fill the gaps between buildings (shops, cafés, parks,
+ * playgrounds, kiosks; more of them in a bigger city): they need a building next to them and
+ * like spots surrounded by buildings, near their own sort (cafés by shops, playgrounds by parks),
+ * may stand wall to wall, and keep the sidewalk free only on the sides where a road runs. Parks
+ * need no road. Signs carry no names: they're plain coloured panels.
  *
  * How they're built (and why they break)
  * --------------------------------------
@@ -76,7 +82,12 @@
   const STONE = '#e8dcc6', SLATE = '#5d626d', BRONZE = '#5e8c78', BRONZE2 = '#4c7764', PEDESTAL = '#d6cfc1';
   const PAVING = '#d8d2c4', LAWN = '#9cc77a', DOOR = '#5a3d2e', GOLD = '#e0b54a', WHITE = '#f6f4ee';
 
+  // pref: where in the city (center / any / edge). small: may stand right next to others.
+  // count(n): how many for a city of n projects (default 1). fill: likes to stand between
+  // buildings (and needs a neighbour). front: false = needs no road (a park). likes: stands near
+  // one of these if it can. spread: keeps this many tiles from another of its kind.
   const DEFS = [
+    { kind: 'tower', name: 'Toren', w: 2, d: 2, pref: 'center', tower: true, build: tower },
     { kind: 'stadium', name: 'Stadion', w: 4, d: 3, pref: 'edge', build: stadium },
     { kind: 'hospital', name: 'Ziekenhuis', w: 3, d: 2, pref: 'any', build: hospital },
     { kind: 'townhall', name: 'Stadhuis', w: 3, d: 2, pref: 'center', build: townhall },
@@ -90,6 +101,20 @@
     { kind: 'windmill', name: 'Molen', w: 2, d: 2, pref: 'edge', build: windmill },
     { kind: 'statue', name: 'Standbeeld', w: 1, d: 1, pref: 'center', small: true, build: statuePerson },
     { kind: 'rider', name: 'Ruiterstandbeeld', w: 1, d: 1, pref: 'center', small: true, build: statueRider },
+    { kind: 'sportshall', name: 'Sporthal', w: 3, d: 2, pref: 'any', build: sportshall },
+    { kind: 'supermarket', name: 'Supermarkt', w: 2, d: 2, pref: 'any', count: (n) => (n >= 40 ? 2 : 1), spread: 8, build: supermarket },
+    { kind: 'garage', name: 'Parkeergarage', w: 2, d: 2, pref: 'center', build: garage },
+    { kind: 'market', name: 'Markt', w: 2, d: 2, pref: 'center', build: market },
+    { kind: 'pool', name: 'Zwembad', w: 2, d: 2, pref: 'edge', build: pool },
+    { kind: 'petrol', name: 'Tankstation', w: 2, d: 2, pref: 'edge', build: petrol },
+    { kind: 'watertower', name: 'Watertoren', w: 1, d: 1, pref: 'edge', small: true, build: watertower },
+    // the small things between the buildings
+    { kind: 'park', name: 'Park', w: 2, d: 2, pref: 'any', count: (n) => Math.round(n / 30), small: true, fill: true, front: false, spread: 6, build: park },
+    { kind: 'shop', name: 'Winkel', w: 1, d: 1, pref: 'center', count: (n) => Math.max(2, Math.round(n / 6)), small: true, fill: true, likes: ['shop', 'market'], build: shop },
+    { kind: 'cafe', name: 'Café', w: 1, d: 1, pref: 'center', count: (n) => Math.max(1, Math.round(n / 12)), small: true, fill: true, likes: ['shop', 'cinema', 'market'], spread: 2, build: cafe },
+    { kind: 'square', name: 'Plantsoen', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 10)), small: true, fill: true, front: false, spread: 3, build: park },
+    { kind: 'playground', name: 'Speeltuin', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, likes: ['park', 'square', 'school'], spread: 4, build: playground },
+    { kind: 'kiosk', name: 'Kiosk', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, likes: ['park', 'square', 'stadium', 'pool'], spread: 4, build: kiosk },
   ];
 
   function townhall(b) {
@@ -252,7 +277,7 @@
     for (const [cx, cz] of [[0.31, 0.31], [3.45, 0.31]]) b.solid(cx, B0, cz, cx + 0.24, 0.1, cz + 0.24, conc, conc, null);
     b.sign('STADION', 1.4, 0.06, 0.308, 2.6, 0.2, 'n', { bg: '#c8473d', fg: '#ffffff' });
     b.solid(3.62, 0.25, 1.2, 3.67, 0.6, 1.8, '#2b2f38', '#2b2f38', null);
-    b.sign('2 - 1', 3.619, 0.35, 1.24, 3.618, 0.58, 'w', { bg: '#14161b', fg: '#ffcc33', z1: 1.76 });
+    b.sign('2 - 1', 3.619, 0.35, 1.24, 3.618, 0.58, 'w', { bg: '#14161b', fg: '#ffcc33', z1: 1.76, keep: true });
     for (const [cx, cz] of [[0.34, 0.34], [3.66, 0.34], [0.34, 2.66], [3.66, 2.66]]) {
       b.solid(cx - 0.022, cz < 1.5 ? 0.1 : B0, cz - 0.022, cx + 0.022, 0.98, cz + 0.022, '#9aa0a8', '#9aa0a8', null);
       b.solid(cx - 0.09, 0.98, cz - 0.03, cx + 0.09, 1.07, cz + 0.03, '#5b6068', '#5b6068', null);
@@ -414,6 +439,207 @@
     b.ghost(0.515, Y + 0.24, z + 0.022, 0.55, Y + 0.31, z + 0.038, BRONZE, BRONZE);
   }
 
+  // ---- the tower in the centre: an old stone tower with a new glass top that leans in on one
+  // side, a tall fin and landing pads; its top is the tallest building + 10 m (b.H) ----
+  function tower(b) {
+    const H = Math.max(2.5, b.H || 4);
+    b.plate(0, 0, 2, 2, '#cfcac0');
+    const stone = '#d8d2c6', stone2 = '#c2bbae', glass = '#86aecb', steel = '#d3dae1', trim = '#eef3f7';
+    b.solid(0.3, B0, 0.3, 1.7, B0 + FL, 1.7, stone2, '#a9adb3', { bay: 0.2 });
+    const h1 = H * 0.4, h2 = H * 0.48;
+    b.solid(0.42, B0 + FL, 0.42, 1.58, h1, 1.58, stone, stone2, { bay: 0.14, fh: 0.13 });
+    b.solid(0.5, h1, 0.5, 1.5, h2, 1.5, stone, stone2, { bay: 0.14, fh: 0.13 });
+    // the glass part: its east side steps in as it rises
+    const n = 8, g0 = h2, g1 = H * 0.9, xAt = (i) => 1.5 - (0.45 * (i + 1)) / n;
+    for (let i = 0; i < n; i++) {
+      const ya = g0 + ((g1 - g0) * i) / n, yb = g0 + ((g1 - g0) * (i + 1)) / n;
+      b.solid(0.52, ya, 0.55, xAt(i), yb, 1.45, glass, steel, { bay: 0.1, fh: 0.1 });
+      b.box(xAt(i) - 0.004, yb - 0.012, 0.545, xAt(i) + 0.004, yb, 1.455, trim);
+    }
+    // the fin on the west side up to the top, and the crown
+    b.solid(0.44, g0, 0.68, 0.52, H, 1.32, steel, steel, { bay: 0.08, fh: 0.1 });
+    b.solid(0.52, g1, 0.62, 0.92, H * 0.96, 1.38, glass, steel, { bay: 0.1, fh: 0.1 });
+    b.box(0.43, H - 0.02, 0.67, 0.53, H, 1.33, trim);
+    // landing pads sticking out on the east side
+    for (const [t, cz] of [[0.55, 0.82], [0.7, 1.18]]) {
+      const i = Math.min(n - 1, Math.floor(t * n)), y = g0 + ((g1 - g0) * (i + 0.5)) / n, x = xAt(i);
+      b.cyl(x + 0.15, cz, 0.16, 0.16, y, y + 0.02, 16, '#8f99a4');
+      b.ring(x + 0.15, cz, 0.1, 0.115, y + 0.0205, 16, '#f2c230');
+      b.ghost(x, y, cz - 0.11, x + 0.27, y + 0.02, cz + 0.11, '#8f99a4', '#8f99a4');
+    }
+    // light strips on the corners of the stone tower
+    for (const [x, z] of [[0.42, 0.42], [1.58, 0.42], [0.42, 1.58], [1.58, 1.58]]) b.box(x - 0.006, B0 + FL, z - 0.006, x + 0.006, h1, z + 0.006, trim);
+  }
+
+  // ---- small things that fill the gaps between buildings (b.m: room to the sides and back) ----
+  const PASTEL = ['#e9a7b8', '#a7c7e9', '#f2d38a', '#b8e0b0', '#d7b8e6', '#f4b98a', '#9fd6cf', '#e6d2b5', '#f0a99a', '#c5d86d'];
+  const AWNINGS = [['#d9473f', '#f6f4ee'], ['#2a9d8f', '#f6f4ee'], ['#264653', '#e9c46a'], ['#6a4c93', '#f6f4ee'], ['#1d6fb8', '#f6f4ee'], ['#3a7d44', '#f2e8cf']];
+  const pick = (b, arr) => arr[Math.floor(b.rng() * arr.length) % arr.length];
+  function shopFront(b, z0, floors) {
+    const m = b.m, x0 = m.l, x1 = b.w - m.r, z1 = b.d - m.b, cx = (x0 + x1) / 2, top = B0 + floors * FL;
+    const wall = pick(b, PASTEL);
+    b.solid(x0, B0, z0, x1, top, z1, wall, '#a9adb3', { bay: 0.2 });
+    b.box(x0 - 0.006, top, z0 - 0.006, x1 + 0.006, top + 0.025, z1 + 0.006, '#efece4');
+    b.box(x0 + 0.03, B0 + 0.015, z0 - 0.004, x1 - 0.03, B0 + 0.17, z0, '#bfe1ea', { only: 'n' });
+    b.box(cx - 0.035, B0, z0 - 0.007, cx + 0.035, B0 + 0.16, z0, DOOR, { only: 'n' });
+    // a striped awning over the shop window
+    const [a, c] = pick(b, AWNINGS), k = Math.max(4, Math.round((x1 - x0) / 0.05)), sw = (x1 - x0 - 0.02) / k;
+    for (let i = 0; i < k; i++) b.rbox(x0 + 0.01 + sw * (i + 0.5), B0 + 0.2, z0 - 0.055, sw, 0.008, 0.12, -0.35, 0, 0, i % 2 ? c : a);
+    return { x0, x1, z0, z1, cx, top, wall };
+  }
+  function shop(b) {
+    b.plate(0, 0, b.w, b.d, PAVING);
+    const s = shopFront(b, 0.3, b.rng() < 0.35 ? 3 : 2);
+    // crates of fruit or flowers outside
+    const goods = pick(b, [['#e63946', '#f4a261', '#90be6d'], ['#f7d1cd', '#e5989b', '#b5838d'], ['#ffd166', '#06d6a0', '#ef476f']]);
+    for (let i = 0; i < 3; i++) { const x = s.x0 + 0.06 + i * 0.05; b.box(x, B0, 0.26, x + 0.04, B0 + 0.025, 0.295, '#a0703c'); b.box(x + 0.004, B0 + 0.025, 0.264, x + 0.036, B0 + 0.035, 0.291, goods[i]); }
+  }
+  function cafe(b) {
+    b.plate(0, 0, b.w, b.d, PAVING);
+    const s = shopFront(b, 0.5, 2);
+    b.plate(s.x0, 0.3, s.x1, 0.5, '#c9b79c', 0.0335);
+    const umb = pick(b, [['#d9473f', '#f6f4ee'], ['#2a9d8f', '#e9c46a'], ['#264653', '#f6f4ee']]);
+    const xs = s.x1 - s.x0 > 0.5 ? [s.x0 + 0.12, s.x1 - 0.12] : [s.cx];
+    for (const x of xs) {
+      const z = 0.4;
+      b.cyl(x, z, 0.03, 0.03, B0 + 0.035, B0 + 0.04, 8, WHITE); b.box(x - 0.004, B0, z - 0.004, x + 0.004, B0 + 0.035, z + 0.004, '#4b5058');
+      for (const dx of [-0.05, 0.05]) b.box(x + dx - 0.012, B0, z - 0.012, x + dx + 0.012, B0 + 0.022, z + 0.012, '#4b5058');
+      b.box(x - 0.003, B0, z - 0.003, x + 0.003, B0 + 0.12, z + 0.003, '#d9dce0');
+      b.cyl(x, z, 0.085, 0, B0 + 0.1, B0 + 0.135, 8, umb[0]);
+      b.cyl(x, z, 0.086, 0.086, B0 + 0.095, B0 + 0.1, 8, umb[1], { cap: false });
+    }
+  }
+  function kiosk(b) {
+    b.plate(0, 0, 1, 1, LAWN); b.plate(0.25, 0.25, 0.75, 0.72, PAVING, 0.0335);
+    const c = pick(b, PASTEL), roof = pick(b, ['#d9473f', '#2a9d8f', '#1d6fb8']);
+    b.solid(0.36, B0, 0.38, 0.64, 0.17, 0.62, c, c, null);
+    b.solid(0.31, 0.17, 0.33, 0.69, 0.2, 0.67, roof, roof, null);
+    b.box(0.4, 0.07, 0.374, 0.6, 0.14, 0.38, '#3b3f47', { only: 'n' });
+    b.box(0.39, 0.065, 0.33, 0.61, 0.07, 0.38, '#d9dce0');
+    b.bench(0.3, 0.8, 'x'); b.bench(0.7, 0.8, 'x');
+    b.tree(0.82, 0.3, 0.6);
+  }
+  function park(b) {
+    const w = b.w, d = b.d;
+    b.plate(0, 0, w, d, LAWN);
+    b.plate(w / 2 - 0.06, 0, w / 2 + 0.06, d, PAVING, 0.0335);
+    b.plate(0, d / 2 - 0.06, w, d / 2 + 0.06, PAVING, 0.0336);
+    if (w >= 2 && d >= 2) {
+      // a pond in one quarter, a bandstand in the middle
+      b.disc(0.55, d - 0.55, 0.3, 0.0337, 16, '#69c3e6'); b.ring(0.55, d - 0.55, 0.3, 0.33, 0.0338, 16, '#cfc6b6');
+      b.disc(w / 2, d / 2, 0.22, 0.0339, 8, '#cfc6b6');
+      b.solid(w / 2 - 0.15, B0, d / 2 - 0.15, w / 2 + 0.15, 0.06, d / 2 + 0.15, '#e8e2d4', '#c9a27a', null);
+      for (const [dx, dz] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) b.solid(w / 2 + dx * 0.12 - 0.01, 0.06, d / 2 + dz * 0.12 - 0.01, w / 2 + dx * 0.12 + 0.01, 0.2, d / 2 + dz * 0.12 + 0.01, WHITE, WHITE, null);
+      b.solid(w / 2 - 0.17, 0.2, d / 2 - 0.17, w / 2 + 0.17, 0.22, d / 2 + 0.17, WHITE, WHITE, null);
+      b.cyl(w / 2, d / 2, 0.2, 0, 0.22, 0.34, 8, '#2f7d6d', { phase: Math.PI / 8 });
+      b.spireMass(w / 2, d / 2, 0.2, 0.22, 0.34, '#2f7d6d', 2);
+      for (const [x, z] of [[0.35, 0.35], [w - 0.35, 0.35], [w - 0.35, d - 0.35], [w - 0.7, d - 0.3], [0.3, d / 2 - 0.35]]) b.tree(x, z, 0.85 + b.rng() * 0.3);
+      for (const [x, z, a] of [[w / 2 + 0.25, 0.3, 'z'], [w / 2 - 0.25, d - 0.3, 'z'], [0.3, d / 2 + 0.2, 'x']]) b.bench(x, z, a);
+    } else {
+      for (const [x, z] of [[0.25, 0.25], [0.75, 0.75], [0.22, 0.75]]) b.tree(x, z, 0.75 + b.rng() * 0.3);
+      b.bench(0.7, 0.36, 'x');
+      const fl = pick(b, ['#e63946', '#f4a261', '#ffd166', '#c77dff']);
+      b.plate(0.6, 0.58, 0.86, 0.66, '#7a5a3a', 0.0337); for (let i = 0; i < 5; i++) b.ball(0.63 + i * 0.05, B0 + 0.015, 0.62, 0.014, fl);
+    }
+  }
+  function playground(b) {
+    b.plate(0, 0, 1, 1, LAWN);
+    b.plate(0.25, 0.28, 0.75, 0.75, '#d9744a', 0.0335);
+    b.plate(0.62, 0.32, 0.74, 0.46, '#e9d8a6', 0.0337);
+    for (const [x0, z0, x1, z1] of [[0.6, 0.3, 0.76, 0.32], [0.6, 0.46, 0.76, 0.48], [0.6, 0.32, 0.62, 0.46], [0.74, 0.32, 0.76, 0.46]]) b.box(x0, B0, z0, x1, B0 + 0.02, z1, '#a0703c');
+    // swings
+    for (const x of [0.3, 0.52]) b.solid(x - 0.008, B0, 0.6, x + 0.008, 0.15, 0.616, '#e63946', '#e63946', null);
+    b.solid(0.292, 0.15, 0.598, 0.528, 0.162, 0.618, '#e63946', '#e63946', null);
+    for (const x of [0.37, 0.45]) { b.box(x - 0.002, 0.06, 0.606, x + 0.002, 0.15, 0.61, '#4b5058'); b.box(x - 0.02, 0.055, 0.598, x + 0.02, 0.062, 0.618, '#2a9d8f'); }
+    // a slide
+    b.solid(0.36, B0, 0.36, 0.44, 0.13, 0.44, '#f4a261', '#f4a261', null);
+    b.rbox(0.51, 0.08, 0.4, 0.16, 0.008, 0.06, 0, 0, -0.62, '#457b9d');
+    b.bench(0.5, 0.82, 'x'); b.tree(0.82, 0.82, 0.7);
+  }
+  function supermarket(b) {
+    b.plate(0, 0, 2, 2, '#8d9096');
+    const wall = '#ece9e1', band = pick(b, ['#e63946', '#1d6fb8', '#2a9d8f', '#f2a541']);
+    b.solid(0.3, B0, 1.05, 1.7, B0 + 0.3, 1.7, wall, '#b4b8be', null);
+    b.box(0.295, B0 + 0.22, 1.045, 1.705, B0 + 0.3, 1.705, band, { only: 'nwe' });
+    b.box(0.7, B0, 1.044, 1.3, B0 + 0.2, 1.05, '#bfe1ea', { only: 'n' });
+    b.box(0.68, B0 + 0.19, 0.95, 1.32, B0 + 0.215, 1.044, band);
+    for (let i = 0; i <= 5; i++) b.plate(0.38 + i * 0.25 - 0.006, 0.4, 0.38 + i * 0.25 + 0.006, 0.66, WHITE, 0.0335);
+    const cars = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45'];
+    for (let i = 0; i < 5; i++) if (b.rng() < 0.65) b.vehicle(0.505 + i * 0.25, 0.53, 0.2, 0.095, cars[i], '#5fe0d8');
+    b.tree(0.35, 0.85, 0.7); b.tree(1.65, 0.85, 0.7);
+  }
+  function petrol(b) {
+    b.plate(0, 0, 2, 2, '#8d9096');
+    const band = pick(b, ['#e63946', '#f2c230', '#2a9d8f', '#1d6fb8']);
+    for (const [x, z] of [[0.45, 0.5], [1.25, 0.5], [0.45, 0.95], [1.25, 0.95]]) b.solid(x - 0.02, B0, z - 0.02, x + 0.02, 0.27, z + 0.02, '#d9dce0', '#d9dce0', null);
+    b.solid(0.33, 0.27, 0.38, 1.37, 0.31, 1.07, '#f4f4f2', '#e9eaec', null);
+    b.box(0.325, 0.272, 0.375, 1.375, 0.3, 1.075, band, { only: 'nswe' });
+    for (const z of [0.6, 0.85]) { b.box(0.55, B0, z - 0.025, 1.15, B0 + 0.015, z + 0.025, '#cfd3d8'); for (const x of [0.7, 1.0]) b.box(x - 0.025, B0 + 0.015, z - 0.015, x + 0.025, B0 + 0.1, z + 0.015, band); }
+    b.solid(1.4, B0, 1.15, 1.7, 0.22, 1.7, '#f2f1ec', '#b4b8be', { bay: 0.15 });
+    b.box(1.4, 0.17, 1.145, 1.7, 0.22, 1.15, band, { only: 'n' });
+    b.solid(1.6, B0, 0.32, 1.66, 0.36, 0.36, band, band, null);
+    b.vehicle(0.85, 0.725, 0.2, 0.095, '#5fa8d3', '#5fe0d8');
+  }
+  function watertower(b) {
+    b.plate(0, 0, 1, 1, LAWN);
+    for (const [x, z] of [[0.33, 0.33], [0.67, 0.33], [0.33, 0.67], [0.67, 0.67]]) b.solid(x - 0.022, B0, z - 0.022, x + 0.022, 0.85, z + 0.022, '#9aa0a8', '#9aa0a8', null);
+    for (const y of [0.3, 0.6]) { b.box(0.31, y, 0.325, 0.69, y + 0.012, 0.335, '#9aa0a8'); b.box(0.31, y, 0.665, 0.69, y + 0.012, 0.675, '#9aa0a8'); b.box(0.325, y, 0.31, 0.335, y + 0.012, 0.69, '#9aa0a8'); b.box(0.665, y, 0.31, 0.675, y + 0.012, 0.69, '#9aa0a8'); }
+    const c = pick(b, ['#9fb3c8', '#c8d6c0', '#e3d3b8']);
+    b.cyl(0.5, 0.5, 0.25, 0.25, 0.85, 1.12, 16, c);
+    b.cyl(0.5, 0.5, 0.26, 0, 1.12, 1.24, 16, '#6d7178');
+    b.ghost(0.3, 0.85, 0.3, 0.7, 1.12, 0.7, c, c);
+    b.spireMass(0.5, 0.5, 0.26, 1.12, 1.24, '#6d7178', 2);
+  }
+  function garage(b) {
+    b.plate(0, 0, 2, 2, '#9a9ea6');
+    const conc = '#c4c8cd', deck = '#9a9ea6', stripe = pick(b, ['#f2c230', '#2a9d8f', '#e76f51']);
+    const levels = 4, step = 0.16, cars = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45', '#7fb069'];
+    for (let k = 0; k < levels; k++) {
+      const y = B0 + k * step, fl = y + (k > 0 ? 0.025 : 0);
+      if (k > 0) b.solid(0.3, y, 0.35, 1.7, fl, 1.7, conc, deck, null);
+      for (const x of [0.32, 1.0, 1.68]) for (const z of [0.37, 1.02, 1.68]) b.solid(x - 0.018, fl, z - 0.018, x + 0.018, y + step, z + 0.018, conc, conc, null);
+      if (k > 0) b.box(0.3, y, 0.345, 1.7, fl + 0.035, 0.35, stripe, { only: 'n' });
+      for (let i = 0; i < 5; i++) if (b.rng() < 0.55) b.vehicle(0.45 + i * 0.26, 1.35, 0.2, 0.095, cars[(i + k) % 6], '#5fe0d8', null, fl - B0);
+    }
+    const top = B0 + levels * step;
+    b.solid(0.3, top, 0.35, 1.7, top + 0.04, 1.7, conc, deck, null);
+    b.solid(1.48, top + 0.04, 1.45, 1.7, top + 0.16, 1.7, conc, conc, { bay: 0.1, fh: 0.1 });
+  }
+  function pool(b) {
+    b.plate(0, 0, 2, 2, '#e6e1d6');
+    b.plate(0.38, 0.4, 1.62, 1.22, WHITE, 0.0334);
+    b.plate(0.42, 0.44, 1.58, 1.18, '#5cc1e6', 0.0336);
+    for (let i = 1; i < 5; i++) b.plate(0.42, 0.44 + i * 0.148 - 0.004, 1.58, 0.44 + i * 0.148 + 0.004, '#3d8fc0', 0.0337);
+    b.box(1.5, B0, 0.62, 1.68, B0 + 0.025, 0.66, WHITE);
+    for (let i = 0; i < 5; i++) b.rbox(0.5 + i * 0.22, B0 + 0.015, 1.3, 0.1, 0.012, 0.04, 0, 0, -0.15, WHITE);
+    for (const x of [0.4, 1.0, 1.6]) { b.box(x - 0.003, B0, 1.33, x + 0.003, B0 + 0.12, 1.336, '#d9dce0'); b.cyl(x, 1.333, 0.08, 0, B0 + 0.1, B0 + 0.135, 8, pick(b, ['#e63946', '#f2c230', '#2a9d8f'])); }
+    b.solid(0.35, B0, 1.45, 1.65, 0.21, 1.7, '#f2efe6', '#5aa9c9', { bay: 0.2 });
+    b.box(0.34, 0.21, 1.44, 1.66, 0.23, 1.71, '#5aa9c9');
+  }
+  function market(b) {
+    b.plate(0, 0, 2, 2, '#cfc6b6');
+    for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+      const x = 0.45 + i * 0.55, z = 0.65 + j * 0.65, [a, c] = pick(b, AWNINGS);
+      for (const [dx, dz] of [[-0.12, -0.08], [0.12, -0.08], [-0.12, 0.08], [0.12, 0.08]]) b.box(x + dx - 0.004, B0, z + dz - 0.004, x + dx + 0.004, B0 + 0.13, z + dz + 0.004, '#6b7078');
+      for (let k = 0; k < 6; k++) b.box(x - 0.13 + k * 0.0433, B0 + 0.13, z - 0.09, x - 0.13 + (k + 1) * 0.0433, B0 + 0.145, z + 0.09, k % 2 ? c : a);
+      b.box(x - 0.11, B0, z - 0.06, x + 0.11, B0 + 0.05, z + 0.02, '#a0703c');
+      const goods = pick(b, [['#e63946', '#f4a261', '#90be6d'], ['#ffd166', '#f6f4ee', '#e9c46a'], ['#06d6a0', '#ef476f', '#ffd166']]);
+      for (let k = 0; k < 3; k++) b.box(x - 0.1 + k * 0.068, B0 + 0.05, z - 0.05, x - 0.04 + k * 0.068, B0 + 0.062, z + 0.01, goods[k]);
+    }
+    b.tree(0.25, 1.8, 0.7); b.tree(1.75, 1.8, 0.7);
+  }
+  function sportshall(b) {
+    b.plate(0, 0, 3, 2, PAVING);
+    const wall = pick(b, ['#cfd8dc', '#d8cfc4', '#c9d9c5']), roof = '#8e99a3', acc = pick(b, ['#e76f51', '#2a9d8f', '#1d6fb8']);
+    b.solid(0.3, B0, 0.5, 2.7, 0.4, 1.7, wall, roof, { bay: 0.3, fh: 0.36 });
+    b.gable(0.28, 2.72, 0.48, 1.72, 0.4, 0.58, 'x', roof, wall);
+    b.gableMass(0.3, 2.7, 0.5, 1.7, 0.4, 0.58, 'x', roof, 3);
+    b.solid(1.1, B0, 0.36, 1.9, 0.22, 0.5, acc, acc, { bay: 0.2 });
+    b.box(1.3, B0, 0.354, 1.7, 0.18, 0.36, '#bfe1ea', { only: 'n' });
+    for (const x of [0.6, 0.75, 2.25, 2.4]) b.box(x - 0.02, 0.06, 0.494, x + 0.02, 0.36, 0.5, acc, { only: 'n' });
+    b.tree(0.3, 1.86, 0.75); b.tree(2.7, 1.86, 0.75);
+  }
+
   // =============================================================================================
   // Geometry: a builder per lot. Everything is given in lot coordinates and written in world
   // coordinates (the lot turned to its facing, then moved to its tiles).
@@ -457,12 +683,18 @@
         ['t', [0, 1, 0], [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]]],
       ];
     }
+    // the underside of something that doesn't stand on the lot (seen from below when walking)
+    const UNDER = 0.036;
+    const under = (x0, y0, z0, x1, z1, hex) => { if (y0 > UNDER) quad([x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1], hex, [0, -1, 0]); };
     // texture coordinates of a wall: windows every `bay` along it (fitted to its length), a row per `fh`
     function wallUV(name, pts, win) {
       if (!win || name === 't') return [PLAIN, PLAIN, PLAIN, PLAIN];
       const along = name === 'n' || name === 's' ? 0 : 2;
       const s0 = Math.min(...pts.map((p) => p[along])), len = Math.max(...pts.map((p) => p[along])) - s0;
-      const bay = len / Math.max(1, Math.round(len / (win.bay || 0.5))), fh = win.fh || FL, y0 = win.y0 || 0;
+      const bay = len / Math.max(1, Math.round(len / (win.bay || 0.5)));
+      // the app's rows (v = y / storey); a taller custom row is fitted to the wall, so no window is cut off at the top
+      let fh = win.fh || FL, y0 = win.y0 || 0;
+      if (win.fh) { const ya = Math.min(...pts.map((p) => p[1])), h = Math.max(...pts.map((p) => p[1])) - ya; fh = h / Math.max(1, Math.round(h / win.fh)); y0 = ya; }
       return pts.map((p) => [(p[along] - s0) / bay, (p[1] - y0) / fh]);
     }
     function box(x0, y0, z0, x1, y1, z1, wall, roof, win, only) {
@@ -470,6 +702,7 @@
         if (only && !only.includes(name)) continue;
         quad(pts[0], pts[1], pts[2], pts[3], name === 't' ? roof || wall : wall, n, wallUV(name, pts, win));
       }
+      if (!only || only.includes('b')) under(x0, y0, z0, x1, z1, wall);
     }
     // a mass: an indexed box (4 walls + top) the buildings script can read and break
     function massBox(x0, y0, z0, x1, y1, z1, wall, roof, win) {
@@ -495,7 +728,11 @@
       }
     }
 
+    // a random number per lot (the same on every run), the lot's size, its room to the sides and back
+    let seed = Math.floor(hash(lot.id || gx + ',' + gy) * 2147483647) || 1;
     const b = {
+      rng: () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; },
+      w, d, H: lot.H, m: lot.m || { l: 0.3, r: 0.3, b: 0.3 },
       tri: (a, bb, c, hex, want) => tri(a, bb, c, hex, want),
       box: (x0, y0, z0, x1, y1, z1, hex, opts) => box(x0, y0, z0, x1, y1, z1, hex, hex, null, opts && opts.only),
       solid(x0, y0, z0, x1, y1, z1, wall, roof, win) { box(x0, y0, z0, x1, y1, z1, wall, roof, win); massBox(x0, y0, z0, x1, y1, z1, wall, roof, win); },
@@ -525,6 +762,7 @@
       },
       // gable roof between y0 and y1, the ridge along x or z
       gable(x0, x1, z0, z1, y0, y1, along, roof, end) {
+        under(x0, y0, z0, x1, z1, roof);
         if (along === 'x') {
           const zm = (z0 + z1) / 2;
           quad([x0, y0, z0], [x1, y0, z0], [x1, y1, zm], [x0, y1, zm], roof, [0, 1, -1]);
@@ -543,6 +781,7 @@
         const t = [(x0 + x1) / 2, y1, (z0 + z1) / 2], c = [t[0], (y0 + y1) / 2, t[2]];
         const pts = [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z1]];
         for (let i = 0; i < 4; i++) { const a = pts[i], e = pts[(i + 1) % 4]; tri(a, e, t, hex, sub([(a[0] + e[0]) / 2, c[1], (a[2] + e[2]) / 2], c)); }
+        under(x0, y0, z0, x1, z1, hex);
       },
       // a cylinder (r1 = 0: a cone) with a top cap
       cyl(cx, cz, r0, r1, y0, y1, n, hex, opts = {}) {
@@ -552,6 +791,7 @@
           if (r1 > 0) quad(p(r0, y0, a0), p(r0, y0, a1), p(r1, y1, a1), p(r1, y1, a0), hex, out);
           else tri(p(r0, y0, a0), p(r0, y0, a1), [cx, y1, cz], hex, out);
           if (r1 > 0 && opts.cap !== false) tri([cx, y1, cz], p(r1, y1, a0), p(r1, y1, a1), hex, [0, 1, 0]);
+          if (y0 > UNDER) tri([cx, y0, cz], p(r0, y0, a0), p(r0, y0, a1), hex, [0, -1, 0]);
         }
       },
       dome(cx, cy, cz0, y0, h, n, rings, hex) { /* replaced below */ },
@@ -600,11 +840,11 @@
         b.box(cx - s * 0.38, cy - s * 0.12, cz - 0.007, cx + s * 0.38, cy + s * 0.12, cz - 0.004, '#d63a35');
       },
       // vehicles parked on the lot (along z, the front towards the road)
-      vehicle(x, z, len, wid, body, cabin, extra) {
-        const z0 = z - len / 2, z1 = z + len / 2;
-        b.box(x - wid / 2, B0 + 0.012, z0, x + wid / 2, B0 + 0.05, z1, body);
-        b.box(x - wid / 2 + 0.006, B0 + 0.05, z0 + len * 0.08, x + wid / 2 - 0.006, B0 + 0.085, z0 + len * 0.32, cabin);
-        for (const zz of [z0 + len * 0.18, z1 - len * 0.2]) for (const s of [-1, 1]) b.box(x + s * wid / 2 - 0.008, B0, zz - 0.02, x + s * wid / 2 + 0.008, B0 + 0.04, zz + 0.02, '#2a2a2e');
+      vehicle(x, z, len, wid, body, cabin, extra, yo = 0) {
+        const z0 = z - len / 2, z1 = z + len / 2, Y = B0 + yo;
+        b.box(x - wid / 2, Y + 0.012, z0, x + wid / 2, Y + 0.05, z1, body);
+        b.box(x - wid / 2 + 0.006, Y + 0.05, z0 + len * 0.08, x + wid / 2 - 0.006, Y + 0.085, z0 + len * 0.32, cabin);
+        for (const zz of [z0 + len * 0.18, z1 - len * 0.2]) for (const s of [-1, 1]) b.box(x + s * wid / 2 - 0.008, Y, zz - 0.02, x + s * wid / 2 + 0.008, Y + 0.04, zz + 0.02, '#2a2a2e');
         if (extra) extra(z0, z1);
       },
       firetruck(x, z) {
@@ -650,7 +890,7 @@
     }
     // the dome: a half sphere on y0, h high
     b.dome = (cx, cz, r, y0, h, n, rings, hex) => b.sphere(cx, y0, cz, r, n, rings, hex, h, 0);
-    return { b, vis, mass, signs, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D } };
+    return { b, vis, mass, signs, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
   }
 
   // little pictures for the cinema's posters
@@ -685,7 +925,14 @@
     cv.width = spec.vertical ? 64 : Math.min(1024, w); cv.height = spec.vertical ? Math.min(512, Math.round(64 / s.aspect)) : h;
     const g = cv.getContext('2d');
     if (spec.draw) spec.draw(g, cv.width, cv.height);
-    else {
+    else if (!spec.keep) {
+      // no names on the buildings: a coloured panel with a trim (and the cinema's bulbs)
+      const W = cv.width, H = cv.height, t = Math.max(2, Math.round(Math.min(W, H) * 0.06));
+      g.fillStyle = spec.bg || '#ffffff'; g.fillRect(0, 0, W, H);
+      g.strokeStyle = spec.fg || '#000000'; g.lineWidth = t; g.strokeRect(t * 1.5, t * 1.5, W - t * 3, H - t * 3);
+      if (spec.bulbs) { g.fillStyle = '#fff6c2'; for (let x = 8; x < W; x += 16) { g.beginPath(); g.arc(x, 5, 3, 0, 7); g.arc(x, H - 5, 3, 0, 7); g.fill(); } }
+      else if (spec.vertical) { g.fillStyle = spec.fg || '#000000'; for (let i = 1; i <= 3; i++) { g.beginPath(); g.arc(W / 2, (H * i) / 4, W * 0.14, 0, 7); g.fill(); } }
+    } else {
       g.fillStyle = spec.bg || '#ffffff'; g.fillRect(0, 0, cv.width, cv.height);
       g.fillStyle = spec.fg || '#000000'; g.textAlign = 'center'; g.textBaseline = 'middle';
       if (spec.vertical) {
@@ -762,12 +1009,12 @@
   async function plan(v) {
     const placed = Array.isArray(v.placed) ? v.placed : [];
     if (!placed.length) return [];
-    const used = new Set(), roads = v.roads instanceof Set ? v.roads : new Set(v.roads || []);
+    const used = new Set(), proj = new Set(), roads = v.roads instanceof Set ? v.roads : new Set(v.roads || []);
     const k = (x, y) => x + ',' + y;
     let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity, sx = 0, sy = 0, n = 0;
     for (const p of placed) {
       const w = p.fp && p.fp.w || 1, d = p.fp && p.fp.d || 1;
-      for (let x = 0; x < w; x++) for (let y = 0; y < d; y++) { used.add(k(p.gx + x, p.gy + y)); sx += p.gx + x + 0.5; sy += p.gy + y + 0.5; n++; }
+      for (let x = 0; x < w; x++) for (let y = 0; y < d; y++) { used.add(k(p.gx + x, p.gy + y)); proj.add(k(p.gx + x, p.gy + y)); sx += p.gx + x + 0.5; sy += p.gy + y + 0.5; n++; }
       bx0 = Math.min(bx0, p.gx); by0 = Math.min(by0, p.gy); bx1 = Math.max(bx1, p.gx + w); by1 = Math.max(by1, p.gy + d);
     }
     const ctx = v.context || {};
@@ -785,9 +1032,28 @@
     const cx = sx / n, cy = sy / n;
     let R = 1; for (const key of used) { const [x, y] = key.split(',').map(Number); if (Math.abs(x - cx) < 200 && Math.abs(y - cy) < 200) R = Math.max(R, Math.hypot(x + 0.5 - cx, y + 0.5 - cy)); }
     const road = (x, y, t) => roads.has(x + ',' + y + ',' + t);
-    const taken = new Set(), near = new Set(), out = [];
-    for (const def of DEFS) {
+    // road segments along each side of a rectangle (world sides: 0 N, 1 E, 2 S, 3 W)
+    const sides = (gx, gy, W, D) => {
+      const s = [0, 0, 0, 0];
+      for (let i = 0; i < W; i++) { if (road(gx + i, gy, 'h')) s[0]++; if (road(gx + i, gy + D, 'h')) s[2]++; }
+      for (let i = 0; i < D; i++) { if (road(gx + W, gy + i, 'v')) s[1]++; if (road(gx, gy + i, 'v')) s[3]++; }
+      return s;
+    };
+    // how much of the ring around a rectangle is buildings (projects or ours): 0…1
+    const neighbours = (gx, gy, W, D) => {
+      let c = 0;
+      for (let i = 0; i < W; i++) { if (proj.has(k(gx + i, gy - 1)) || taken.has(k(gx + i, gy - 1))) c++; if (proj.has(k(gx + i, gy + D)) || taken.has(k(gx + i, gy + D))) c++; }
+      for (let i = 0; i < D; i++) { if (proj.has(k(gx - 1, gy + i)) || taken.has(k(gx - 1, gy + i))) c++; if (proj.has(k(gx + W, gy + i)) || taken.has(k(gx + W, gy + i))) c++; }
+      return c / (2 * (W + D));
+    };
+    const top = tallest(v);
+    const taken = new Set(), near = new Set(), out = [], spots = [];
+    const list = [];
+    for (const def of DEFS) { const c = def.count ? def.count(placed.length) : 1; for (let i = 0; i < c; i++) list.push(def); }
+    for (const def of list) {
       let best = null;
+      const want = def.pref === 'center' ? 0 : def.pref === 'edge' ? 0.85 * R : 0.5 * R;
+      const mine = spots.filter((s) => s.kind === def.kind), liked = def.likes ? spots.filter((s) => def.likes.includes(s.kind)) : [];
       for (let f = 0; f < 4; f++) {
         const W = f % 2 ? def.d : def.w, D = f % 2 ? def.w : def.d;
         for (let gx = bx0 - 1; gx <= bx1 + 1 - W; gx++) for (let gy = by0 - 1; gy <= by1 + 1 - D; gy++) {
@@ -798,29 +1064,51 @@
           for (let y = gy + 1; y < gy + D && ok; y++) for (let x = gx; x < gx + W; x++) if (road(x, y, 'h')) { ok = false; break; }
           for (let x = gx + 1; x < gx + W && ok; x++) for (let y = gy; y < gy + D; y++) if (road(x, y, 'v')) { ok = false; break; }
           if (!ok) continue;
-          // the front along a road (all of it; one tile short for wide lots)
-          let front = 0;
-          const len = f % 2 ? D : W;
-          for (let i = 0; i < len; i++) {
-            if (f === 0 && road(gx + i, gy, 'h')) front++;
-            if (f === 2 && road(gx + i, gy + D, 'h')) front++;
-            if (f === 1 && road(gx + W, gy + i, 'v')) front++;
-            if (f === 3 && road(gx, gy + i, 'v')) front++;
+          // the front along a road (all of it; one tile short for wide lots); a park needs no road
+          const s = sides(gx, gy, W, D), front = s[f], len = f % 2 ? D : W;
+          if (def.front !== false && front < (len >= 3 ? len - 1 : len)) continue;
+          if (def.front === false && !front && f) continue;
+          const mx = gx + W / 2, my = gy + D / 2;
+          if (def.spread && mine.some((p) => Math.hypot(p.x - mx, p.y - my) < def.spread)) continue;
+          const d = Math.hypot(mx - cx, my - cy);
+          let score = Math.abs(d - want) * (def.fill ? 0.25 : 1) - (front === len ? 0.5 : 0) + hash(def.kind + gx + ',' + gy + ',' + f) * 0.3;
+          if (def.fill) {
+            // between buildings: the more of its surroundings are buildings, the better
+            const nb = neighbours(gx, gy, W, D);
+            if (!nb) continue;
+            score -= 4 * nb;
           }
-          if (front < (len >= 3 ? len - 1 : len)) continue;
-          const d = Math.hypot(gx + W / 2 - cx, gy + D / 2 - cy);
-          const want = def.pref === 'center' ? 0 : def.pref === 'edge' ? 0.85 * R : 0.5 * R;
-          const score = Math.abs(d - want) - (front === len ? 0.5 : 0) + hash(def.kind + gx + ',' + gy + ',' + f) * 0.3;
-          if (!best || score < best.score) best = { score, lot: { gx, gy, w: def.w, d: def.d, f, W, D } };
+          if (liked.some((p) => Math.hypot(p.x - mx, p.y - my) < 3)) score -= 1.5;
+          if (!best || score < best.score) best = { score, s, lot: { gx, gy, w: def.w, d: def.d, f, W, D } };
         }
       }
       if (!best) continue;
-      const { gx, gy, W, D } = best.lot;
+      const { gx, gy, W, D, f } = best.lot, s = best.s;
+      // room on the sides and at the back: the sidewalk where a road runs, else nearly up to the edge
+      const room = (side) => (s[side] ? 0.3 : 0.08);
+      best.lot.m = { l: room((f + 3) % 4), r: room((f + 1) % 4), b: room((f + 2) % 4) };
+      if (def.tower) best.lot.H = top + 0.5;
       for (let x = 0; x < W; x++) for (let y = 0; y < D; y++) taken.add(k(gx + x, gy + y));
-      for (let x = -GAP; x < W + GAP; x++) for (let y = -GAP; y < D + GAP; y++) near.add(k(gx + x, gy + y));
-      out.push({ def, lot: best.lot, id: TAG + def.kind + ':' + gx + ',' + gy + ',' + best.lot.f });
+      if (!def.fill) for (let x = -GAP; x < W + GAP; x++) for (let y = -GAP; y < D + GAP; y++) near.add(k(gx + x, gy + y));
+      spots.push({ kind: def.kind, x: gx + W / 2, y: gy + D / 2 });
+      const id = TAG + def.kind + ':' + gx + ',' + gy + ',' + f + (def.tower ? ':' + Math.round(best.lot.H * 10) : '');
+      best.lot.id = id;
+      out.push({ def, lot: best.lot, id });
     }
     return out;
+  }
+  // the top of the tallest of the app's buildings (world y)
+  function tallest(v) {
+    let top = 0;
+    const c = C();
+    v.buildings.updateWorldMatrix(true, true);
+    v.buildings.traverse((o) => {
+      if (!o.isMesh || !o.geometry || !c.isFacade(o.material)) return;
+      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+      const e = o.matrixWorld.elements, y = e[5] * o.geometry.boundingBox.max.y + e[13];
+      if (isFinite(y) && y < 100) top = Math.max(top, y);
+    });
+    return top || 2;
   }
   function hash(s) { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; }
   function boundsOf(o) {
@@ -851,9 +1139,13 @@
     // what the buildings script and walk mode see: an (invisible) group with the masses
     const grp = new K.Object3D();
     grp.userData.projectId = id; grp.userData.scLandmark = p.def.kind; grp.visible = false;
-    const massMesh = new K.Mesh(geometryOf(bl.mass, true), facade);
-    massMesh.userData.projectId = id;
-    grp.add(massMesh);
+    // where the front door is (the middle of the front, on the road line) – walk mode starts there on a double-click
+    grp.userData.scDoor = { x: bl.door[0], z: bl.door[2], facing: p.lot.f };
+    if (bl.mass.I.length) {
+      const massMesh = new K.Mesh(geometryOf(bl.mass, true), facade);
+      massMesh.userData.projectId = id;
+      grp.add(massMesh);
+    } else delete grp.userData.projectId;
     // what you see
     const vis = new K.Mesh(geometryOf(bl.vis), facade);
     vis.castShadow = true; vis.receiveShadow = true; vis.userData.scLandmarkVis = id;
@@ -970,7 +1262,7 @@
 
   whenCore((c) => {
     if (c.settings) c.settings.define({ id: 'landmarks', label: 'Openbare gebouwen', type: 'toggle', value: true, group: 'Stad',
-      help: 'Een stadhuis, kerk, moskee, bibliotheek, bioscoop, stadion, ziekenhuis, brandweer, politie, school, molen en standbeelden op vrije plekken in de stad. Ze kunnen kapot, net als de andere gebouwen.' });
+      help: 'Een toren in het centrum, een stadhuis, kerk, moskee, bibliotheek, bioscoop, stadion, ziekenhuis, brandweer, politie, school, molen, sporthal, supermarkt, parkeergarage, markt, zwembad, tankstation, watertoren en standbeelden op vrije plekken in de stad, en winkels, cafés, parken, speeltuinen en kiosken tussen de gebouwen. Ze kunnen kapot, net als de andere gebouwen.' });
     if (c.settings && c.settings.onChange) c.settings.onChange('landmarks', () => { sig = ''; check(); });
     c.onFrame((dt) => { try { frame(Math.min(0.1, dt || 0.016)); } catch (e) { /* next frame */ } });
   });

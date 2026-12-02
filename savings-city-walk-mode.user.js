@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.41
+// @version      1.42
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -2403,11 +2403,16 @@
         }
       } catch {}
     }
+    // not a project but says where its door is (the public buildings): a point on the road line, like the app's
+    const sd = !door && g && g.userData.scDoor;
+    if (sd && NORMALS[sd.facing]) { door = [sd.x, sd.z]; n = NORMALS[sd.facing]; }
     const b = g && groupBox(g);
     if (!door && b) {
       n = n || [0, 1];                                   // facing unknown: start on the south side
       const cx = (b[0] + b[3]) / 2, cz = (b[2] + b[5]) / 2;
-      door = [n[0] ? (n[0] > 0 ? b[3] : b[0]) : cx, n[1] ? (n[1] > 0 ? b[5] : b[2]) : cz];
+      // applyStart steps 0.2 back from the door line (the app's door line is the lot's edge); from the
+      // building's own wall that would be inside it, so put the "door line" out beyond the wall
+      door = [n[0] ? (n[0] > 0 ? b[3] : b[0]) + n[0] * 0.45 : cx, n[1] ? (n[1] > 0 ? b[5] : b[2]) + n[1] * 0.45 : cz];
     }
     if (!door) return null;
     return { door, n };
