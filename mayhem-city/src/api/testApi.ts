@@ -1,7 +1,11 @@
+import * as THREE from 'three';
 import { DETAIL_LEVELS, isDetailLevel, type DetailLevel } from '../core/detail';
 import { round } from '../core/math';
 import type { Projection, ViewMode } from '../game/cameraRig';
 import type { Game } from '../game/game';
+import { zoneOf } from '../people/anatomy';
+import type { Side, Zone } from '../people/damage';
+import type { GoreModule } from '../people/gore';
 import type { JointSnapshot, PersonSnapshot } from '../people/people';
 import type { PlayerIntent } from '../player/player';
 import { idleIntent } from '../player/player';
@@ -34,6 +38,11 @@ export interface MayhemTestApi {
   /** Pull the trigger once; the shot happens in the next simulation step. */
   fire(): void;
   reload(): void;
+  /**
+   * Aim at that part of someone, as they are now, and pull the trigger; step to let it happen.
+   * Throws when they no longer have it.
+   */
+  shoot(id: string, zone: Zone, side?: Side): void;
   /** Ids of the people you can target, in the order of the city file. */
   targets(): string[];
   /** One person by id, as they are now (position, facing, kind, pose). Throws on an unknown id. */
@@ -69,6 +78,7 @@ export interface WorldSnapshot {
   player: ReturnType<Game['player']['snapshot']>;
   people: ReturnType<Game['people']['snapshot']>;
   pistol: ReturnType<Game['pistol']['snapshot']>;
+  gore: ReturnType<GoreModule['snapshot']>;
   physics: { bodies: number; colliders: number };
   roads: ReturnType<Game['roads']['snapshot']>;
 }
@@ -122,6 +132,25 @@ export function createTestApi(game: Game): MayhemTestApi {
     },
     fire: () => game.pistol.pull(),
     reload: () => game.pistol.reload(),
+    shoot(id, zone, side = 'L') {
+      const model = game.people.posed(game.people.byId(id));
+      // The biggest part of that zone is the easiest to hit.
+      let best: THREE.Mesh | null = null;
+      const size = (m: THREE.Mesh) => m.scale.x * m.scale.y * m.scale.z;
+      model.traverse((o) => {
+        const mesh = o as THREE.Mesh;
+        if (!mesh.isMesh || mesh.name === 'stump' || mesh.name === 'skirt' || mesh.name === 'hem') return;
+        const at = zoneOf(mesh);
+        if (at.zone !== zone || (zone !== 'head' && zone !== 'torso' && at.side !== side)) return;
+        if (!best || size(mesh) > size(best)) best = mesh;
+      });
+      if (!best) throw new Error(`"${id}" has no ${zone} ${side}`);
+      const target = new THREE.Box3().setFromObject(best).getCenter(new THREE.Vector3());
+      const way = target.sub(game.player.eyePosition(new THREE.Vector3()));
+      game.player.yaw = Math.atan2(-way.x, -way.z);
+      game.rig.fpsPitch = Math.atan2(way.y, Math.hypot(way.x, way.z));
+      game.pistol.pull();
+    },
     targets: () => game.people.people.map((p) => p.id),
     target: (id) => game.people.describe(game.people.byId(id)),
     joints: (id) => game.people.joints(id),
@@ -165,6 +194,7 @@ export function createTestApi(game: Game): MayhemTestApi {
         people: game.people.snapshot(),
         roads: game.roads.snapshot(),
         pistol: game.pistol.snapshot(),
+        gore: game.world.get<GoreModule>('gore').snapshot(),
         physics: { bodies: game.world.physics.bodies.len(), colliders: game.world.physics.colliders.len() },
       };
     },

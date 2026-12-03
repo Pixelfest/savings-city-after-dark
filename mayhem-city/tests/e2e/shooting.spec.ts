@@ -19,14 +19,14 @@ const pistol = async (page: Page) => (await page.evaluate(() => window.mc!.snaps
 test('a bullet leaves the muzzle and hits what the crosshair is on', async ({ page }) => {
   const errors = await boot(page);
   await page.screenshot({ path: 'test-results/shooting-ready.png' });
-  // Aim at the middle of each target, from the eyes.
+  // Aim at each target's head, from the eyes: they drop where they stand.
   for (const id of ['target-5', 'target-10', 'target-20', 'target-40']) {
     await page.evaluate((id) => {
       const mc = window.mc!;
       const t = mc.target(id);
       const eye = mc.snapshot().camera;
       const facing = (Math.atan2(t.x - eye.x, -(t.z - eye.z)) * 180) / Math.PI;
-      const pitch = (Math.atan2(t.height * 0.65 - eye.y, Math.hypot(t.x - eye.x, t.z - eye.z)) * 180) / Math.PI;
+      const pitch = (Math.atan2(t.height * 0.91 - eye.y, Math.hypot(t.x - eye.x, t.z - eye.z)) * 180) / Math.PI;
       mc.aim(facing, pitch);
       mc.fire();
       mc.step(1);

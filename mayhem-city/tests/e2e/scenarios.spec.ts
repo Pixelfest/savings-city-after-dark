@@ -15,7 +15,7 @@ async function boot(page: Page, query: string) {
 test('scenario picker: lists the scenarios and opens one; the game links back', async ({ page }) => {
   await page.goto('/scenarios.html');
   const ids = await page.locator('#scenarios li').evaluateAll((items) => items.map((i) => (i as HTMLElement).dataset.scenario));
-  expect(ids).toEqual(['empty', 'shooting-range', 'man-styles', 'woman-styles', 'neutral-styles', 'boy-styles', 'girl-styles', 'child-styles', 'hair-and-hats', 'town-voronoi', 'crowd-300', 'crowd-600', 'crowd-4000']);
+  expect(ids).toEqual(['empty', 'shooting-range', 'wounds', 'man-styles', 'woman-styles', 'neutral-styles', 'boy-styles', 'girl-styles', 'child-styles', 'hair-and-hats', 'town-voronoi', 'crowd-300', 'crowd-600', 'crowd-4000']);
   await page.locator('li[data-scenario="woman-styles"] a', { hasText: 'Open' }).click();
   await page.waitForFunction(() => window.mc?.ready, null, { timeout: 30_000 });
   expect(await page.evaluate(() => window.mc!.scenario)).toBe('woman-styles');

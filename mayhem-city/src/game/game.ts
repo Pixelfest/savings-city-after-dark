@@ -6,6 +6,7 @@ import { DETAIL, saveDetailLevel, type DetailLevel } from '../core/detail';
 import { World } from '../core/world';
 import { MAG_SIZE } from '../weapon/magazine';
 import { PistolModule } from '../weapon/pistol';
+import { GoreModule } from '../people/gore';
 import { PeopleModule } from '../people/people';
 import { PlayerModule, idleIntent } from '../player/player';
 import { getScenario, type Scenario } from '../scenarios';
@@ -74,7 +75,9 @@ export class Game {
     const world = await World.create(city, o.seed ?? city.seed);
     const ground = await world.add(new GroundModule());
     const roads = await world.add(new RoadsModule());
+    const gore = await world.add(new GoreModule());
     const people = await world.add(new PeopleModule(o.personStyle));
+    people.casualties.gore = gore;
     const player = await world.add(new PlayerModule(o.personStyle));
     // After the player, so a shot leaves from where you are after this step.
     const pistol = await world.add(new PistolModule(player, people));

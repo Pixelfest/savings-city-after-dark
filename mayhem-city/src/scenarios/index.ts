@@ -36,6 +36,14 @@ export const SCENARIOS: Scenario[] = [
     view: 'fps',
   },
   {
+    id: 'wounds',
+    title: 'Wounds',
+    description:
+      'First person with the handgun and a row of people 7 m ahead: man, woman, neutral adult, the classic man, another man and woman, and a child (ids man, woman, neutral, classic, man-2, woman-2, child). Head kills, two in the body kill, an arm or hand off: panic; a leg or foot off: crawl; two parts off: dead. The child cannot be wounded.',
+    city: 'wounds',
+    view: 'fps',
+  },
+  {
     id: 'man-styles',
     title: 'Man models',
     description:

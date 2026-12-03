@@ -1,0 +1,17 @@
+{
+  "format": "mayhem-city",
+  "version": 1,
+  "name": "Wounds",
+  "seed": 5,
+  "ground": { "size": 200 },
+  "player": { "x": 0, "z": 0, "facing": 0 },
+  "people": [
+    { "id": "man", "kind": "male", "x": -4.5, "z": -7, "facing": 180 },
+    { "id": "woman", "kind": "female", "x": -3, "z": -7, "facing": 180 },
+    { "id": "neutral", "kind": "neutral", "x": -1.5, "z": -7, "facing": 180 },
+    { "id": "classic", "kind": "male", "style": "classic", "x": 0, "z": -7, "facing": 180 },
+    { "id": "man-2", "kind": "male", "x": 1.5, "z": -7, "facing": 180 },
+    { "id": "woman-2", "kind": "female", "style": "dress", "x": 3, "z": -7, "facing": 180 },
+    { "id": "child", "kind": "child", "x": 4.5, "z": -7, "facing": 180 }
+  ]
+}

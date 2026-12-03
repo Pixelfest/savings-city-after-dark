@@ -25,6 +25,12 @@ export interface Drawn {
   pose: Pose;
   /** Where in the stride a walking person is. */
   phase: number;
+  /**
+   * Hit or frightened: boxes cannot lose a part or lie down, so they are drawn in full wherever
+   * they are, and whatever poses them raises `revision`.
+   */
+  wounded?: boolean;
+  revision?: number;
 }
 
 /** What is being looked from, for one drawn frame. */
@@ -43,6 +49,8 @@ export type Level = 'full' | 'simple' | 'hidden';
 
 interface Batch {
   mesh: THREE.InstancedMesh;
+  /** How many parts, of everyone, can ask for a slot. */
+  claimed: number;
   /** Which slot each instance in use belongs to. */
   owners: Slot[];
 }
@@ -65,6 +73,8 @@ interface Entry {
   level: Level;
   /** The walk phase their full instances show now. */
   shown: number;
+  /** And the revision of their model. */
+  drawn: number;
   /** The model's matrices have been computed (enough, once, for someone standing). */
   placed: boolean;
 }
@@ -77,12 +87,15 @@ const matrix = new THREE.Matrix4();
 const sphere = new THREE.Sphere();
 const colorOf = (part: THREE.Mesh): THREE.Color => (part.material as THREE.MeshStandardMaterial).color;
 
+const keyOf = (part: THREE.Mesh): string => `${part.geometry.uuid}:${(part.material as THREE.MeshStandardMaterial).map?.uuid ?? ''}`;
+
 export class PeopleBatches {
   /** What goes in the scene. */
   readonly group = new THREE.Group();
   private readonly entries: Entry[] = [];
   private readonly byPerson = new Map<Drawn, Entry>();
   private far: FarBuffers | null = null;
+  private readonly batches = new Map<string, Batch>();
   /** Who has which block of the far batch. */
   private readonly blocks: Entry[] = [];
   private readonly materials = new Map<string, THREE.Material>();
@@ -98,7 +111,7 @@ export class PeopleBatches {
   }
 
   add(person: Drawn): void {
-    const entry: Entry = { person, parts: [], joints: [], far: new FarModel(person.mesh, person.look), block: 0, level: 'hidden', shown: NaN, placed: false };
+    const entry: Entry = { person, parts: [], joints: [], far: new FarModel(person.mesh, person.look), block: 0, level: 'hidden', shown: NaN, drawn: 0, placed: false };
     this.entries.push(entry);
     this.byPerson.set(person, entry);
     this.stale = true;
@@ -112,6 +125,19 @@ export class PeopleBatches {
     const entry = this.byPerson.get(person);
     if (!entry || this.stale) return;
     this.leave(entry);
+    entry.placed = false;
+  }
+
+  /**
+   * Call after parts were taken off or added to someone's model: gives each part a slot again. It
+   * is drawn on the next `sync`.
+   */
+  refit(person: Drawn): void {
+    const entry = this.byPerson.get(person);
+    if (!entry || this.stale) return;
+    this.leave(entry);
+    for (const { batch } of entry.parts) batch.claimed--;
+    this.collect(entry, (key, geometry, map) => this.batchFor(key, geometry, map, 1));
     entry.placed = false;
   }
 
@@ -131,7 +157,7 @@ export class PeopleBatches {
         this.leave(e);
         if (level === 'full') this.enterFull(e);
         else if (level === 'simple') this.enterSimple(e, view);
-      } else if (level === 'full' && e.person.pose === 'walking' && e.shown !== e.person.phase) {
+      } else if (level === 'full' && ((e.person.pose === 'walking' && !e.person.wounded && e.shown !== e.person.phase) || e.drawn !== (e.person.revision ?? 0))) {
         this.writeParts(e);
       }
     }
@@ -154,6 +180,7 @@ export class PeopleBatches {
     sphere.center.set(position.x, position.y + half, position.z);
     sphere.radius = half + MARGIN;
     if (view.frustum && !view.frustum.intersectsSphere(sphere)) return 'hidden';
+    if (e.person.wounded) return 'full';
     const room = e.level === 'full' ? 1 + HYSTERESIS : e.level === 'simple' ? 1 - HYSTERESIS : 1;
     return sphere.center.distanceTo(view.eye) <= view.distance * room ? 'full' : 'simple';
   }
@@ -228,8 +255,9 @@ export class PeopleBatches {
    * `PeopleModule.posed` brings the whole model up to date.
    */
   private writeParts(e: Entry): void {
-    const walking = e.person.pose === 'walking';
+    const walking = e.person.pose === 'walking' && !e.person.wounded;
     if (walking) applyWalk(e.person.mesh, e.person.phase);
+    if (e.drawn !== (e.person.revision ?? 0)) e.placed = false;
     if (!e.placed) {
       e.person.mesh.updateMatrixWorld(true);
       e.placed = true;
@@ -245,6 +273,7 @@ export class PeopleBatches {
       this.moved.add(batch.mesh);
     }
     e.shown = e.person.phase;
+    e.drawn = e.person.revision ?? 0;
   }
 
   /** Mark what was written for upload, only as far as the batch is in use. */
@@ -274,6 +303,7 @@ export class PeopleBatches {
     this.far = null;
     this.blocks.length = 0;
     this.full = 0;
+    this.batches.clear();
     this.moved.clear();
     this.recoloured.clear();
   }
@@ -281,34 +311,62 @@ export class PeopleBatches {
   /** Sort every part of every model into batches (after people were added). */
   private build(): void {
     this.clear();
-    const byKey = new Map<string, { geometry: THREE.BufferGeometry; map: THREE.Texture | null; parts: [Entry, THREE.Mesh][] }>();
-    for (const entry of this.entries) {
-      entry.parts = [];
-      entry.joints = [];
-      entry.level = 'hidden';
+    // Count first, so each batch is made as large as it needs to be.
+    const sizes = new Map<string, number>();
+    for (const entry of this.entries)
       entry.person.mesh.traverse((o) => {
         const part = o as THREE.Mesh;
-        if (!part.isMesh) {
-          entry.joints.push(o);
-          return;
-        }
-        const map = (part.material as THREE.MeshStandardMaterial).map;
-        const key = `${part.geometry.uuid}:${map?.uuid ?? ''}`;
-        let group = byKey.get(key);
-        if (!group) byKey.set(key, (group = { geometry: part.geometry, map, parts: [] }));
-        group.parts.push([entry, part]);
+        if (part.isMesh) sizes.set(keyOf(part), (sizes.get(keyOf(part)) ?? 0) + 1);
       });
-    }
-
-    for (const [key, { geometry, map, parts }] of byKey) {
-      let material = this.materials.get(key);
-      // White: each instance brings its own colour.
-      if (!material) this.materials.set(key, (material = new THREE.MeshStandardMaterial({ color: 0xffffff, map, flatShading: true, roughness: 0.85 })));
-      const batch: Batch = { mesh: this.instanced('near', geometry, material, parts.length), owners: [] };
-      for (const [entry, part] of parts) entry.parts.push({ part, batch, index: 0 });
+    for (const entry of this.entries) {
+      entry.level = 'hidden';
+      this.collect(entry, (key, geometry, map) => this.batchFor(key, geometry, map, sizes.get(key)!));
     }
     if (this.entries.length) this.far = this.farBuffers(this.entries.length * FarModel.BOXES);
     this.stale = false;
+  }
+
+  /** The parts and joints of someone's model, each part with a claim on a batch. */
+  private collect(entry: Entry, batchFor: (key: string, geometry: THREE.BufferGeometry, map: THREE.Texture | null) => Batch): void {
+    entry.parts = [];
+    entry.joints = [];
+    entry.person.mesh.traverse((o) => {
+      const part = o as THREE.Mesh;
+      if (!part.isMesh) {
+        entry.joints.push(o);
+        return;
+      }
+      const batch = batchFor(keyOf(part), part.geometry, (part.material as THREE.MeshStandardMaterial).map);
+      if (++batch.claimed > batch.mesh.instanceMatrix.count) this.grow(batch);
+      entry.parts.push({ part, batch, index: 0 });
+    });
+  }
+
+  private batchFor(key: string, geometry: THREE.BufferGeometry, map: THREE.Texture | null, size: number): Batch {
+    let batch = this.batches.get(key);
+    if (batch) return batch;
+    let material = this.materials.get(key);
+    // White: each instance brings its own colour.
+    if (!material) this.materials.set(key, (material = new THREE.MeshStandardMaterial({ color: 0xffffff, map, flatShading: true, roughness: 0.85 })));
+    batch = { mesh: this.instanced('near', geometry, material, size), owners: [], claimed: 0 };
+    this.batches.set(key, batch);
+    return batch;
+  }
+
+  /** Make room in a batch (for stumps): an instanced mesh cannot be resized, so replace it. */
+  private grow(batch: Batch): void {
+    const old = batch.mesh;
+    const mesh = this.instanced('near', old.geometry, old.material as THREE.Material, old.instanceMatrix.count * 2 + 8);
+    mesh.count = old.count;
+    mesh.instanceMatrix.array.set(old.instanceMatrix.array);
+    for (let i = 0; i < old.count; i++) mesh.setColorAt(i, colorOf(batch.owners[i].part));
+    this.group.remove(old);
+    this.moved.delete(old);
+    this.recoloured.delete(old);
+    old.dispose();
+    batch.mesh = mesh;
+    this.moved.add(mesh);
+    this.recoloured.add(mesh);
   }
 
   private farBuffers(size: number): FarBuffers {

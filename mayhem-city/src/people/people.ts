@@ -5,7 +5,10 @@ import { facingToYaw, round, yawToFacing } from '../core/math';
 import type { GameModule } from '../core/module';
 import { Rng } from '../core/rng';
 import type { World } from '../core/world';
+import { castModel, type ModelHit } from './anatomy';
 import { PeopleBatches } from './batches';
+import { Casualties, type Action } from './casualties';
+import { canBeWounded, condition, type Condition, type Loss } from './damage';
 import { WALK_CADENCE, applyWalk, buildPerson, randomLook, rigOf, type PersonLook } from './personModel';
 
 export const PERSON_RADIUS = 0.28;
@@ -19,6 +22,15 @@ export interface Person {
   body: RigidBody;
   /** Where in the stride a walking person is, in radians. */
   phase: number;
+  /** Hit or frightened: posed and moved by casualties.ts from then on. */
+  wounded: boolean;
+  /** Goes up whenever the model is re-posed or moved, so it is drawn again. */
+  revision: number;
+}
+
+/** A person hit by a ray: which one, and where on their model. */
+export interface PersonHit extends ModelHit {
+  person: Person;
 }
 
 /** One person as tests see them: found by `id` (`window.mc.target(id)`). */
@@ -34,6 +46,13 @@ export interface PersonSnapshot {
   z: number;
   facing: number;
   height: number;
+  /** `panic` runs, `crawl` drags themselves away. */
+  condition: Condition;
+  /** What they are doing; null until something happens to them. */
+  action: Action | null;
+  torsoHits: number;
+  /** Parts shot off, from there down. */
+  lost: Loss[];
 }
 
 /**
@@ -66,6 +85,9 @@ export class PeopleModule implements GameModule {
   readonly id = 'people';
   readonly people: Person[] = [];
   readonly batches = new PeopleBatches();
+  readonly casualties = new Casualties();
+  private readonly bodies = new Set<number>();
+  private children: Person[] = [];
   /** The stride every walker advances by: each one's phase is this plus their own offset. */
   stride = 0;
 
@@ -74,6 +96,8 @@ export class PeopleModule implements GameModule {
 
   init(world: World): void {
     world.scene.add(this.batches.group);
+    this.casualties.init(world);
+    this.casualties.isBody = (handle) => this.bodies.has(handle);
     for (const spec of world.city.people) this.spawn(world, spec);
   }
 
@@ -104,7 +128,9 @@ export class PeopleModule implements GameModule {
         .setRotation(new THREE.Quaternion().setFromEuler(new THREE.Euler(0, yaw, 0))),
     );
     world.physics.createCollider(RAPIER.ColliderDesc.capsule(cap.halfHeight, cap.radius), body);
-    const person: Person = { id: spec.id, kind, pose, look, mesh, body, phase };
+    const person: Person = { id: spec.id, kind, pose, look, mesh, body, phase, wounded: false, revision: 0 };
+    this.bodies.add(body.handle);
+    if (!canBeWounded(kind)) this.children.push(person);
     this.people.push(person);
     this.batches.add(person);
     return person;
@@ -114,9 +140,56 @@ export class PeopleModule implements GameModule {
     const step = dt * WALK_CADENCE * Math.PI * 2;
     this.stride = (this.stride + step) % (Math.PI * 2);
     for (const p of this.people) {
-      if (p.pose !== 'walking') continue;
+      if (p.pose !== 'walking' || p.wounded) continue;
       p.phase = (p.phase + step) % (Math.PI * 2);
     }
+    this.casualties.update(dt);
+  }
+
+  afterPhysics(dt: number): void {
+    this.casualties.afterPhysics(dt);
+  }
+
+  /** Is this physics body a person's? Bullets test people by their model, not their capsule. */
+  isPersonBody(handle: number): boolean {
+    return this.bodies.has(handle);
+  }
+
+  /**
+   * The first person a ray hits, tested against the parts of their posed model, so it knows a
+   * hand from a head however they stand, run or lie. Children are not hit.
+   */
+  cast(from: THREE.Vector3, direction: THREE.Vector3, length: number): PersonHit | null {
+    const ray = new THREE.Ray(from, direction);
+    const centre = new THREE.Vector3();
+    const along = new THREE.Vector3();
+    let best: PersonHit | null = null;
+    for (const person of this.people) {
+      if (!canBeWounded(person.kind)) continue;
+      const { position } = person.mesh;
+      // Roomy enough for outstretched arms, and for lying down.
+      const radius = person.look.height * 0.85;
+      centre.set(position.x, position.y + person.look.height * 0.4, position.z);
+      if (ray.distanceSqToPoint(centre) > radius * radius) continue;
+      if (ray.closestPointToPoint(centre, along).distanceTo(from) > (best?.distance ?? length) + radius) continue;
+      const hit = castModel(this.posed(person), from, direction, best?.distance ?? length);
+      if (hit) best = { ...hit, person };
+    }
+    return best;
+  }
+
+  /** A bullet fired from `from` hits someone. */
+  shoot(hit: PersonHit, direction: THREE.Vector3, from: THREE.Vector3): void {
+    this.posed(hit.person);
+    const parts = countParts(hit.person.mesh);
+    this.casualties.shoot(hit.person, hit, direction, from);
+    // Parts came off or a stump appeared: sort them into batches again.
+    if (parts !== countParts(hit.person.mesh)) this.batches.refit(hit.person);
+  }
+
+  /** A bullet passed from `a` to `b`. */
+  nearMiss(a: THREE.Vector3, b: THREE.Vector3, from: THREE.Vector3): void {
+    this.casualties.scare(this.children, a, b, from);
   }
 
   /**
@@ -125,7 +198,7 @@ export class PeopleModule implements GameModule {
    * After changing it, call `batches.redraw(person)`.
    */
   posed(person: Person): THREE.Group {
-    if (person.pose === 'walking') applyWalk(person.mesh, person.phase);
+    if (person.pose === 'walking' && !person.wounded) applyWalk(person.mesh, person.phase);
     person.mesh.updateMatrixWorld(true);
     return person.mesh;
   }
@@ -156,7 +229,12 @@ export class PeopleModule implements GameModule {
   }
 
   describe(p: Person): PersonSnapshot {
+    const c = this.casualties.all.get(p);
     return {
+      condition: c ? condition(c.health) : 'fine',
+      action: c?.action ?? null,
+      torsoHits: c?.health.torsoHits ?? 0,
+      lost: c?.health.lost.map((l) => ({ zone: l.zone, side: l.side })) ?? [],
       id: p.id,
       kind: p.kind,
       pose: p.pose,
@@ -171,7 +249,15 @@ export class PeopleModule implements GameModule {
   }
 
   dispose(world: World): void {
+    this.casualties.dispose(world);
     world.scene.remove(this.batches.group);
     this.batches.dispose();
   }
+}
+
+/** A fingerprint of which meshes a model has. */
+function countParts(model: THREE.Object3D): string {
+  const ids: number[] = [];
+  model.traverse((o) => void ((o as THREE.Mesh).isMesh && ids.push(o.id)));
+  return ids.join();
 }
