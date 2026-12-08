@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.11
+// @version      1.12
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -351,7 +351,7 @@
   // ---------- the fireball, burning debris and the smoke column ----------
   // Fire balls: one InstancedMesh of a rounded low-poly ball, unlit, per-instance colour (its
   // temperature), shared by every explosion. Smoke: the core's black smoke puffs.
-  const FIRE_CAP = 400;
+  const FIRE_CAP = 900;
   const RAMP = [[1, '#fffbe6'], [0.85, '#ffe27a'], [0.68, '#ffad33'], [0.5, '#ff6a14'], [0.34, '#d83a10'], [0.2, '#7a2210'], [0.08, '#2e1c16'], [0, '#1c1a19']];
   let fireMesh = null, ramp = null;
   const balls = [], embers = [], columns = [], bursts = [];
@@ -398,12 +398,13 @@
     return out;
   }
 
-  function bigBang(x, y, z, n) {
-    const w = W(), S = FIREBALL;
+  // o (optional): scale (size × FIREBALL), puffs, embers, column (× COLUMN_TIME), shake (px), life (× FIRE_LIFE)
+  function bigBang(x, y, z, n, o = {}) {
+    const w = W(), S = FIREBALL * (o.scale || 1), LIFE = o.life || 1;
     // which way the fire goes: away from what it hit, and up
     const nx = n ? n.x || 0 : 0, nz = n ? n.z || 0 : 0, ny = n ? n.y || 0 : 1;
     if (fireBall()) {
-      for (let k = 0; k < FIRE_PUFFS; k++) {
+      for (let k = 0, np = o.puffs || FIRE_PUFFS; k < np; k++) {
         if (balls.length >= FIRE_CAP) balls.shift();
         // a random direction on the sphere, folded to the open side, leaning up
         let dx = rnd(-1, 1), dy = rnd(-0.2, 1), dz = rnd(-1, 1);
@@ -411,31 +412,31 @@
         dx += nx * 0.5; dz += nz * 0.5; dy += 0.35;
         const l = Math.hypot(dx, dy, dz) || 1, inner = Math.random() < 0.35, sp = (inner ? rnd(0.3, 0.8) : rnd(0.9, 1.9)) * S;
         balls.push({ x, y, z, vx: dx / l * sp, vy: Math.max(0, dy / l * sp), vz: dz / l * sp,
-          age: -k * 0.004, life: rnd(...FIRE_LIFE) * (inner ? 1.15 : 0.85), size: rnd(0.03, 0.05) * S, max: (inner ? rnd(0.16, 0.24) : rnd(0.1, 0.18)) * S,
+          age: -k * 0.004, life: rnd(...FIRE_LIFE) * LIFE * (inner ? 1.15 : 0.85), size: rnd(0.03, 0.05) * S, max: (inner ? rnd(0.16, 0.24) : rnd(0.1, 0.18)) * S,
           hot: inner ? 1 : rnd(0.8, 0.95), lift: rnd(0.35, 0.7) * S, flick: Math.random() * 10, rot: Math.random() * 6.3 });
       }
     }
     // burning debris on smoke trails
-    for (let k = 0; k < EMBERS; k++) {
-      const a = Math.random() * Math.PI * 2, up = rnd(0.5, 1.4), sp = rnd(0.9, 1.8);
+    for (let k = 0, ne = o.embers ?? EMBERS; k < ne; k++) {
+      const a = Math.random() * Math.PI * 2, up = rnd(0.5, 1.4), sp = rnd(0.9, 1.8) * Math.sqrt(S / FIREBALL);
       embers.push({ x, y: y + 0.02, z, vx: Math.cos(a) * sp + nx * 0.8, vy: up * 1.6, vz: Math.sin(a) * sp + nz * 0.8, age: 0, smoke: 0 });
     }
     // dust ring rolling over the ground
     const core = C();
     if (core && core.smoke && y < 0.35) {
       for (let k = 0; k < 26; k++) {
-        const a = (k / 26) * Math.PI * 2 + rnd(-0.1, 0.1), sp = rnd(0.9, 1.5);
+        const a = (k / 26) * Math.PI * 2 + rnd(-0.1, 0.1), sp = rnd(0.9, 1.5) * Math.sqrt(S / FIREBALL);
         core.smoke('dust', x + Math.cos(a) * 0.05, 0.06, z + Math.sin(a) * 0.05, { vx: Math.cos(a) * sp, vy: 0.05, vz: Math.sin(a) * sp, size: rnd(0.05, 0.08), grow: 4, flat: 1.6, drag: 2.5, rise: 0.04, life: rnd(2, 3.2) });
       }
     }
-    columns.push({ x, y: Math.max(0.06, y), z, age: 0, emit: 0 });
+    columns.push({ x, y: Math.max(0.06, y), z, age: 0, emit: 0, len: COLUMN_TIME * (o.column || 1), s: S });
     // a light burst for the graphics script (rays, lens kick)
     const set = window.scLightBursts = window.scLightBursts || new Set();
-    const b = { x, y, z, radius: 0.25 * S, strength: 2, color: [1, 0.72, 0.42], source: 'rocket', t: 0 };
+    const b = { x, y, z, radius: 0.25 * S, strength: 2, color: [1, 0.72, 0.42], source: o.source || 'rocket', t: 0, s: S };
     set.add(b); bursts.push(b);
     // shake, less the further away you are
     const pl = w.player, d = pl ? Math.hypot(pl.x - x, pl.y - y, pl.z - z) : 3;
-    shakeAmp = Math.max(shakeAmp, SHAKE / (1 + d / 1.5)); shakeT = 0;
+    shakeAmp = Math.max(shakeAmp, (o.shake || SHAKE) / (1 + d / (1.5 * S / FIREBALL))); shakeT = 0;
     startFx();
   }
 
@@ -509,7 +510,7 @@
     for (let i = columns.length - 1; i >= 0; i--) {
       const c = columns[i];
       c.age += dt;
-      const f = c.age / COLUMN_TIME;
+      const f = c.age / c.len;
       if (f >= 1) { columns.splice(i, 1); continue; }
       if (c.age < 0.25) continue;                                  // the fireball comes first
       const rate = 30 * (1 - f) + 6;
@@ -518,7 +519,7 @@
         c.emit += 1;
         const a = Math.random() * Math.PI * 2, r = rnd(0, 0.08);
         core.smoke('blacksmoke', c.x + Math.cos(a) * r, c.y + rnd(0, 0.06), c.z + Math.sin(a) * r, {
-          vx: Math.cos(a) * 0.05, vy: rnd(0.5, 0.9), vz: Math.sin(a) * 0.05, size: rnd(0.09, 0.16) * (1 - f * 0.5) * FIREBALL, grow: rnd(3, 4.5),
+          vx: Math.cos(a) * 0.05, vy: rnd(0.5, 0.9), vz: Math.sin(a) * 0.05, size: rnd(0.09, 0.16) * (1 - f * 0.5) * c.s, grow: rnd(3, 4.5),
           rise: rnd(0.32, 0.55), drag: 0.7, life: rnd(12, 20), top: COLUMN_TOP, hold: 0.72, alpha: 0.95 });
       }
       // embers still glowing at the foot now and then
@@ -529,7 +530,7 @@
       const b = bursts[i];
       b.t += dt;
       b.strength = 2.2 * Math.exp(-b.t / 0.18) + 0.9 * Math.max(0, 1 - b.t / 1.6);
-      b.radius = (0.12 + 0.25 * Math.min(1, b.t / 0.4)) * FIREBALL;
+      b.radius = (0.12 + 0.25 * Math.min(1, b.t / 0.4)) * b.s;
       b.y += dt * 0.15;
       if (b.t > 1.6) { window.scLightBursts && window.scLightBursts.delete(b); bursts.splice(i, 1); }
     }
@@ -544,6 +545,6 @@
     }
     return balls.length || embers.length || columns.length || bursts.length || shakeAmp > 0;
   }
-  window.scRockets = { fire: (start, d) => launch(start, d), bang: (x, y, z, n) => bigBang(x, y, z, n || null), stats: () => ({ balls: balls.length, embers: embers.length, columns: columns.length }) };
+  window.scRockets = { fire: (start, d) => launch(start, d), bang: (x, y, z, n, o) => bigBang(x, y, z, n || null, o || {}), stats: () => ({ balls: balls.length, embers: embers.length, columns: columns.length }) };
 
 })();

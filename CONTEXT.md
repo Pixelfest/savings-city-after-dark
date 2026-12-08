@@ -1258,4 +1258,37 @@ script needed no change: a public building looks like a project to everything th
 - **Door:** the group's `userData.scDoor = { x, z, facing }` (middle of the front, on the road line);
   walk mode's `doorStart` uses it, and its fallback for groups without a door now starts 0.45
   outside the wall instead of on it.
-- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`.
+- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`; since 1.3 also
+  `only(kinds | null)` (plan only those kinds – the test city has room for little else), `pumps()`,
+  `boom(i)`, `burning()`.
+
+### Chains and exploding pumps (landmarks 1.3, rocket launcher 1.12)
+
+- New kinds, placed right after the stadium so they get a spot first: `furniture` (4×3, edge: a
+  blue box with a yellow band, a yellow entrance, a car park), two `petrol` (spread 8), two
+  `supermarket` (always 2 now), `burger`, `chicken`, `fastfood` (2×2, each with a drive-through
+  lane: `driveThru`) and `discounter` (3×2, a monopitch roof drawn with `b.quad`, ghost boxes under
+  it). Look-alikes of chains by shape and colour only: no names, no logos (signs are blank panels).
+  The full local city still fits every landmark.
+- Builder additions: `b.quad`, `b.mansard(x0, z0, x1, z1, y0, y1, inset, cols, stripe, top)` (sloped
+  sides, in stripes of `cols` when `stripe` > 0) and `b.piece(kind, at, fn)`: what `fn` draws goes
+  into a mesh of its own (extraMat), pivot `at` (no masses in it). Kinds: `spin` (turns around y:
+  the burger and the bucket on their poles), `pump`, `tanker`. Pieces are in the extras group; when
+  the building is in chunks they're hidden, except pumps (they go up instead; with the nuke they're
+  hidden).
+- **Pumps** (`pumps`, state `ok` → `fuse` → `boom`, or `gone`): set off by 3 bullets (walk-mode
+  target: a ray against the piece's bounding box; a rocket hit at once), a damage event within its
+  radius + `PUMP_REACH` (not `source` `petrol` / `nuke`), an `sc:blast` within its knock radius (burning
+  cars), driving into one (`scDrive.car` within 0.08), or the station shown as chunks (all remaining
+  pumps, 0.3–1.9 s apart). A fuse sprays sparks. `boom`: the pump becomes a black squashed stump;
+  `scRockets.bang` three times (scale 2.8 on the ground, 0.6× at 0.15 s higher up, 0.55× at 0.38 s on
+  top; the tanker 1.4×), a `blast` damage event (`hits: 2`, radius 0.3) for the canopy and shop,
+  `gibAround` / `blast` for people, `sc:blast` (`source: 'petrol'`), trees and lamps knocked over,
+  cars within 0.4 wrecked and within 0.9 set alight (`igniteCar`: they explode a few seconds later),
+  pumps within `CHAIN` fused (0.18 + 0.6 s per tile), and the spot burns for `BURN_TIME` s (walk-mode
+  fire cubes, core black smoke). Delays run in game time (`queue`). Event `sc:pump-exploded`.
+- Rocket launcher 1.12: `bang(x, y, z, n, opts)` – `scale`, `puffs`, `embers`, `column`, `shake`,
+  `life`, `source`; `FIRE_CAP` 900 (a station going up is ~10 bangs).
+- Test city: a blast on a building there makes people nearby panic; runners are removed when calm and
+  the held crowd isn't topped up, so they're simply gone (not counted as deaths). Test killing with
+  the first explosion.

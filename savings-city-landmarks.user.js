@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.2
-// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, supermarkets, a car park, a market, a pool, a petrol station, a water tower, and shops, cafés, parks, playgrounds and kiosks in the gaps between the buildings. All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
+// @version      1.3
+// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks, playgrounds and kiosks in the gaps between the buildings. All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -60,6 +60,16 @@
   const GAP = 1;                // free tiles between two public buildings (statues may stand closer)
   const CHECK_MS = 1500;        // how often the city is checked for changes
   const SAIL_SPEED = 0.9;       // windmill sails, radians per second
+  const SPIN_SPEED = 0.8;       // the burger and the bucket on their poles, radians per second
+  // petrol pumps (tiles; 1 tile ≈ 20 m)
+  const PUMP_HITS = 3;          // bullets before a pump starts leaking and goes up (a rocket or any blast: at once)
+  const PUMP_FUSE = [0.5, 1.1]; // seconds a shot pump sprays sparks and fuel before it blows
+  const PUMP_REACH = 0.25;      // a blast this much further than its own radius still sets a pump off
+  const FIREBALL = 2.8;         // size of a pump's fireball (× the rocket's; the tanker's is 1.4× that)
+  const CHAIN = 1.1;            // pumps (and the tanker) this close to one that blows go up too, one after the other
+  const GIB_R = 0.35, KNOCK_R = 0.95, PANIC_R = 4;   // people: blown apart / knocked down (some catch fire) / run
+  const CAR_WRECK_R = 0.4, CAR_FIRE_R = 0.9;          // cars: wrecked at once / catch fire and explode a little later
+  const BURN_TIME = 25;         // seconds the spot keeps burning
   // ----------------------------------------------------------------------------------------------
 
   const FL = 0.22;              // the app's storey height
@@ -73,7 +83,7 @@
 
   let K = null, facade = null, extraMat = null, TexClass = null, root = null;
   const built = new Map();      // id → { id, def, lot, grp, vis, extras, rect, sails, fall }
-  let sig = '', treesKey = '', enabled = true, lastPlan = [];
+  let sig = '', treesKey = '', enabled = true, lastPlan = [], onlyKinds = null;
 
   // =============================================================================================
   // The buildings. Lot coordinates: x 0…w across, z 0…d deep, the front (on the road) at z = 0.
@@ -89,6 +99,13 @@
   const DEFS = [
     { kind: 'tower', name: 'Toren', w: 2, d: 2, pref: 'center', tower: true, build: tower },
     { kind: 'stadium', name: 'Stadion', w: 4, d: 3, pref: 'edge', build: stadium },
+    { kind: 'furniture', name: 'Meubelwarenhuis', w: 4, d: 3, pref: 'edge', build: furniture },
+    { kind: 'petrol', name: 'Tankstation', w: 2, d: 2, pref: 'edge', count: () => 2, spread: 8, build: petrol },
+    { kind: 'supermarket', name: 'Supermarkt', w: 2, d: 2, pref: 'any', count: () => 2, spread: 8, build: supermarket },
+    { kind: 'burger', name: 'Burgerrestaurant', w: 2, d: 2, pref: 'any', spread: 4, build: burger },
+    { kind: 'chicken', name: 'Kiprestaurant', w: 2, d: 2, pref: 'any', spread: 4, build: chicken },
+    { kind: 'fastfood', name: 'Hamburgerrestaurant', w: 2, d: 2, pref: 'any', spread: 4, build: fastfood },
+    { kind: 'discounter', name: 'Supermarkt (discount)', w: 3, d: 2, pref: 'any', spread: 6, build: discounter },
     { kind: 'hospital', name: 'Ziekenhuis', w: 3, d: 2, pref: 'any', build: hospital },
     { kind: 'townhall', name: 'Stadhuis', w: 3, d: 2, pref: 'center', build: townhall },
     { kind: 'school', name: 'School', w: 3, d: 2, pref: 'any', build: school },
@@ -102,11 +119,9 @@
     { kind: 'statue', name: 'Standbeeld', w: 1, d: 1, pref: 'center', small: true, build: statuePerson },
     { kind: 'rider', name: 'Ruiterstandbeeld', w: 1, d: 1, pref: 'center', small: true, build: statueRider },
     { kind: 'sportshall', name: 'Sporthal', w: 3, d: 2, pref: 'any', build: sportshall },
-    { kind: 'supermarket', name: 'Supermarkt', w: 2, d: 2, pref: 'any', count: (n) => (n >= 40 ? 2 : 1), spread: 8, build: supermarket },
     { kind: 'garage', name: 'Parkeergarage', w: 2, d: 2, pref: 'center', build: garage },
     { kind: 'market', name: 'Markt', w: 2, d: 2, pref: 'center', build: market },
     { kind: 'pool', name: 'Zwembad', w: 2, d: 2, pref: 'edge', build: pool },
-    { kind: 'petrol', name: 'Tankstation', w: 2, d: 2, pref: 'edge', build: petrol },
     { kind: 'watertower', name: 'Watertoren', w: 1, d: 1, pref: 'edge', small: true, build: watertower },
     // the small things between the buildings
     { kind: 'park', name: 'Park', w: 2, d: 2, pref: 'any', count: (n) => Math.round(n / 30), small: true, fill: true, front: false, spread: 6, build: park },
@@ -568,17 +583,211 @@
     for (let i = 0; i < 5; i++) if (b.rng() < 0.65) b.vehicle(0.505 + i * 0.25, 0.53, 0.2, 0.095, cars[i], '#5fe0d8');
     b.tree(0.35, 0.85, 0.7); b.tree(1.65, 0.85, 0.7);
   }
+  // ---- the big chains (no names, no logos: shapes and colours only) ----
+  const CARS = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45', '#7fb069', '#b56576'];
+  const ASPHALT = '#8d9096', GLASS = '#bfe1ea';
+  // a row of parking bays from x0 to x1 (bays `bay` wide, z0…z1 deep), some taken
+  function parking(b, x0, x1, z0, z1, bay = 0.25, fill = 0.6) {
+    const n = Math.max(1, Math.floor((x1 - x0) / bay));
+    for (let i = 0; i <= n; i++) b.plate(x0 + i * bay - 0.006, z0, x0 + i * bay + 0.006, z1, WHITE, 0.0335);
+    for (let i = 0; i < n; i++) if (b.rng() < fill) b.vehicle(x0 + (i + 0.5) * bay, (z0 + z1) / 2, Math.min(0.2, (z1 - z0) * 0.85), 0.095, pick(b, CARS), '#5fe0d8');
+  }
+  // a drive-through lane along the right side (x0…x1), from the road to the back, with arrows and a menu board
+  function driveThru(b, x0, x1, z0, z1, wallX) {
+    b.plate(x0, z0, x1, z1, '#73777e', 0.0334);
+    const cx = (x0 + x1) / 2;
+    for (let z = z0 + 0.15; z < z1 - 0.1; z += 0.35) b.tri([cx - 0.04, 0.0337, z + 0.08], [cx + 0.04, 0.0337, z + 0.08], [cx, 0.0337, z], WHITE, [0, 1, 0]);
+    b.box(x1 - 0.02, B0, z1 - 0.42, x1 - 0.01, 0.1, z1 - 0.4, '#4b5058');
+    b.box(x1 - 0.03, 0.06, z1 - 0.5, x1 - 0.008, 0.17, z1 - 0.32, '#2b2f38');
+    b.box(x1 - 0.031, 0.075, z1 - 0.49, x1 - 0.03, 0.16, z1 - 0.33, '#f2e6b8', { only: 'w' });
+    if (wallX) b.box(wallX, 0.07, z1 - 0.75, wallX + 0.006, 0.19, z1 - 0.55, GLASS, { only: 'e' });
+  }
+  // a pole up to y with a turning piece on top (drawn by fn around the pole's top)
+  function poleSign(b, x, z, y, fn) {
+    b.box(x - 0.014, B0, z - 0.014, x + 0.014, y, z + 0.014, '#9aa0a8');
+    b.piece('spin', [x, y, z], fn);
+  }
+  // a tapered cylinder in vertical stripes (the chicken bucket)
+  function stripes(b, cx, cz, r0, r1, y0, y1, n, cols) {
+    const p = (r, y, a) => [cx + Math.cos(a) * r, y, cz + Math.sin(a) * r];
+    for (let i = 0; i < n; i++) {
+      const a0 = (i / n) * 2 * Math.PI, a1 = ((i + 1) / n) * 2 * Math.PI, am = (a0 + a1) / 2;
+      b.quad(p(r0, y0, a0), p(r0, y0, a1), p(r1, y1, a1), p(r1, y1, a0), cols[i % cols.length], [Math.cos(am), 0, Math.sin(am)]);
+      b.tri([cx, y0, cz], p(r0, y0, a0), p(r0, y0, a1), cols[i % cols.length], [0, -1, 0]);
+    }
+  }
+
+  // a furniture warehouse: a huge blue box with a yellow band, a yellow entrance, a big car park
+  function furniture(b) {
+    b.plate(0, 0, 4, 3, ASPHALT);
+    const blue = '#1b5fae', yellow = '#f7d117', roof = '#9aa1aa', top = 0.68;
+    b.solid(0.3, B0, 1.2, 3.7, top, 2.7, blue, roof, null);
+    b.box(0.295, top - 0.11, 1.195, 3.705, top - 0.06, 2.705, yellow, { only: 'nwe' });
+    // the entrance: a yellow block sticking out, glass doors under a blue canopy
+    b.solid(0.55, B0, 0.98, 1.45, 0.44, 1.2, yellow, roof, null);
+    b.box(0.72, B0, 0.974, 1.28, 0.2, 0.98, GLASS, { only: 'n' });
+    for (let x = 0.72; x <= 1.29; x += 0.14) b.box(x - 0.004, B0, 0.97, x + 0.004, 0.2, 0.974, '#5d626d');
+    b.box(0.68, 0.2, 0.86, 1.32, 0.225, 0.98, blue);
+    b.sign('MEUBELS', 0.62, 0.27, 0.974, 1.38, 0.4, 'n', { bg: blue, fg: yellow });
+    // the restaurant's windows high up, and a big blank panel on the box
+    b.box(2.55, 0.34, 1.194, 3.55, 0.48, 1.2, GLASS, { only: 'n' });
+    for (let x = 2.55; x <= 3.56; x += 0.1) b.box(x - 0.004, 0.34, 1.19, x + 0.004, 0.48, 1.194, '#d7dde3');
+    b.sign('MEUBELS', 1.7, 0.3, 1.194, 2.35, 0.52, 'n', { bg: yellow, fg: blue });
+    b.sign('MEUBELS', 0.294, 0.3, 1.5, 0.294, 0.52, 'w', { bg: yellow, fg: blue, z1: 2.2 });
+    // loading docks on the side, a cart shelter, flags, the car park
+    for (const z of [1.6, 1.95, 2.3]) { b.box(3.7, B0, z - 0.12, 3.706, 0.22, z + 0.12, '#c5c9ce', { only: 'e' }); b.box(3.706, 0.22, z - 0.14, 3.76, 0.235, z + 0.14, '#5d626d'); }
+    parking(b, 1.6, 3.6, 0.36, 0.84, 0.25, 0.7);
+    parking(b, 0.35, 0.6, 0.36, 0.84, 0.25, 0.7);
+    b.box(0.72, 0.15, 0.5, 1.28, 0.165, 0.7, blue);
+    for (const [x, z] of [[0.74, 0.52], [1.26, 0.52], [0.74, 0.68], [1.26, 0.68]]) b.box(x - 0.006, B0, z - 0.006, x + 0.006, 0.15, z + 0.006, '#9aa0a8');
+    for (let i = 0; i < 6; i++) b.box(0.8 + i * 0.075, B0, 0.56, 0.85 + i * 0.075, 0.06, 0.64, '#c9ced4');
+    [blue, yellow, blue].forEach((c, i) => {
+      const x = 1.85 + i * 0.15;
+      b.box(x - 0.005, B0, 0.31, x + 0.005, 0.62, 0.315, '#d9dce0');
+      b.box(x + 0.005, 0.5, 0.311, x + 0.12, 0.6, 0.314, c);
+    });
+    b.tree(3.55, 0.95, 0.7); b.tree(0.4, 0.95, 0.7);
+  }
+
+  // a burger restaurant: brown with an orange corner and a red band, a giant burger turning on a pole
+  function burger(b) {
+    b.plate(0, 0, 2, 2, ASPHALT);
+    const brown = '#6e3f26', orange = '#ef7d22', red = '#d0281c', cream = '#f3e6cf', roof = '#7d8189';
+    b.solid(0.3, B0, 0.85, 1.35, 0.3, 1.7, brown, roof, { bay: 0.18, fh: 0.27 });
+    b.box(0.295, 0.25, 0.845, 1.355, 0.3, 1.705, red, { only: 'nswe' });
+    b.solid(0.3, B0, 0.74, 0.72, 0.44, 1.12, orange, roof, null);
+    b.box(0.42, B0, 0.734, 0.6, 0.2, 0.74, GLASS, { only: 'n' });
+    b.sign('BURGERS', 0.34, 0.27, 0.734, 0.68, 0.4, 'n', { bg: cream, fg: red });
+    b.box(0.72, 0.36, 0.84, 1.35, 0.38, 1.1, red);
+    // a terrace with tables
+    for (const x of [0.85, 1.12]) { b.box(x - 0.004, B0, 0.72 - 0.004, x + 0.004, B0 + 0.05, 0.72 + 0.004, '#4b5058'); b.cyl(x, 0.72, 0.045, 0.045, B0 + 0.05, B0 + 0.056, 8, cream); }
+    driveThru(b, 1.43, 1.72, 0.5, 1.85, 1.35);
+    parking(b, 0.32, 1.32, 0.3, 0.6, 0.25, 0.55);
+    poleSign(b, 1.58, 0.34, 0.78, () => {
+      const x = 1.58, z = 0.34, y = 0.78;
+      b.cyl(x, z, 0.1, 0.11, y, y + 0.045, 12, '#d9913a');
+      b.cyl(x, z, 0.118, 0.118, y + 0.045, y + 0.075, 12, '#5a2d1a');
+      b.box(x - 0.1, y + 0.075, z - 0.1, x + 0.1, y + 0.083, z + 0.1, '#ffc928');
+      b.cyl(x, z, 0.122, 0.122, y + 0.083, y + 0.094, 12, '#5fb33f');
+      b.cyl(x, z, 0.108, 0.108, y + 0.094, y + 0.106, 12, '#e0402c');
+      b.cyl(x, z, 0.112, 0.112, y + 0.106, y + 0.13, 12, '#e09a40');
+      b.dome(x, z, 0.112, y + 0.13, 0.075, 12, 3, '#e09a40');
+      for (let i = 0; i < 9; i++) { const a = i * 2.4, r = 0.035 + (i % 3) * 0.022; b.ball(x + Math.cos(a) * r, y + 0.13 + 0.075 * Math.sqrt(1 - (r / 0.112) ** 2), z + Math.sin(a) * r, 0.008, '#fbf1d6'); }
+    });
+  }
+
+  // a fried-chicken place: white with a red-and-white striped roof, a bucket turning on a pole
+  function chicken(b) {
+    b.plate(0, 0, 2, 2, ASPHALT);
+    const white = '#f4f1ea', red = '#c41f2e', roof = '#7d8189';
+    b.solid(0.3, B0, 0.85, 1.38, 0.27, 1.7, white, roof, { bay: 0.2, fh: 0.24 });
+    b.box(0.295, B0, 0.845, 1.385, 0.075, 1.705, red, { only: 'nswe' });
+    b.mansard(0.25, 0.8, 1.43, 1.75, 0.27, 0.4, 0.08, [red, WHITE], 0.07, roof);
+    b.ghost(0.33, 0.27, 0.88, 1.35, 0.4, 1.67, red, roof);
+    b.box(0.7, B0, 0.839, 0.98, 0.2, 0.845, GLASS, { only: 'n' });
+    b.sign('KIP', 0.66, 0.205, 0.839, 1.02, 0.262, 'n', { bg: red, fg: WHITE });
+    driveThru(b, 1.46, 1.72, 0.5, 1.85, 1.38);
+    parking(b, 0.32, 1.32, 0.3, 0.62, 0.25, 0.55);
+    poleSign(b, 1.6, 0.34, 0.72, () => {
+      const x = 1.6, z = 0.34, y = 0.72;
+      stripes(b, x, z, 0.085, 0.115, y, y + 0.2, 14, [red, WHITE]);
+      b.cyl(x, z, 0.117, 0.117, y + 0.2, y + 0.215, 14, red);
+      for (let i = 0; i < 7; i++) { const a = i * 0.9; b.ball(x + Math.cos(a) * 0.06, y + 0.225, z + Math.sin(a) * 0.06, 0.04, '#c9852f'); }
+    });
+  }
+
+  // a hamburger restaurant of the classic kind: brick, a red mansard roof, a tall pylon, a play area
+  function fastfood(b) {
+    b.plate(0, 0, 2, 2, ASPHALT);
+    const brick = '#a9553b', red = '#b3262b', yellow = '#ffc72c', roof = '#7d8189';
+    b.solid(0.3, B0, 0.9, 1.38, 0.24, 1.7, brick, roof, { bay: 0.2, fh: 0.22 });
+    b.box(0.255, 0.232, 0.855, 1.425, 0.25, 1.745, yellow);
+    b.mansard(0.26, 0.86, 1.42, 1.74, 0.25, 0.38, 0.07, [red], 0, roof);
+    b.ghost(0.33, 0.24, 0.93, 1.35, 0.38, 1.67, red, roof);
+    b.box(0.95, B0, 0.82, 1.25, 0.2, 0.9, GLASS);
+    b.box(0.94, 0.2, 0.81, 1.26, 0.22, 0.9, red);
+    b.sign('RESTAURANT', 0.97, 0.205, 0.808, 1.23, 0.218, 'n', { bg: yellow, fg: red });
+    // the play area: a glass room with tubes and a slide
+    b.solid(0.32, B0, 0.55, 0.82, 0.3, 0.9, '#d7eef3', '#e9eaec', { bay: 0.08, fh: 0.1 });
+    for (const [x, z, c] of [[0.5, 0.52, '#e63946'], [0.7, 0.52, '#2a9d8f']]) b.rbox(x, 0.2, z, 0.05, 0.05, 0.12, 0.3, 0, 0, c);
+    b.rbox(0.4, 0.17, 0.48, 0.05, 0.012, 0.24, 0.85, 0, 0, '#f4a261');
+    b.cyl(0.57, 0.725, 0.08, 0.08, 0.3, 0.34, 12, '#457b9d');
+    driveThru(b, 1.46, 1.72, 0.5, 1.85, 1.38);
+    parking(b, 0.9, 1.4, 0.3, 0.62, 0.25, 0.6);
+    // the pylon: a red post with a yellow panel on top (blank)
+    b.box(1.57, B0, 0.3, 1.61, 0.95, 0.34, red);
+    b.box(1.47, 0.8, 0.3, 1.71, 1.0, 0.34, red);
+    b.box(1.49, 0.82, 0.296, 1.69, 0.98, 0.344, yellow);
+  }
+
+  // a discount supermarket: low, a roof that rises to the front over the entrance, a glass corner
+  function discounter(b) {
+    b.plate(0, 0, 3, 2, ASPHALT);
+    const wall = '#dcdfe3', acc = pick(b, ['#1d4f9c', '#e2001a', '#00843d']), roof = '#a9adb3';
+    b.solid(0.3, B0, 1.0, 2.7, 0.3, 1.72, wall, roof, null);
+    b.ghost(0.3, 0.3, 1.0, 2.7, 0.35, 1.5, roof, roof);
+    b.ghost(0.3, 0.35, 1.0, 2.7, 0.41, 1.2, roof, roof);
+    // the sloping roof and its ends
+    b.quad([0.27, 0.3, 1.75], [2.73, 0.3, 1.75], [2.73, 0.45, 0.84], [0.27, 0.45, 0.84], roof, [0, 1, 0.2]);
+    b.quad([0.27, 0.3, 1.75], [2.73, 0.3, 1.75], [2.73, 0.45, 0.84], [0.27, 0.45, 0.84], '#7d8189', [0, -1, -0.2]);
+    for (const x of [0.3, 2.7]) b.tri([x, 0.3, 1.72], [x, 0.3, 1.0], [x, 0.43, 1.0], wall, [x < 1 ? -1 : 1, 0, 0]);
+    b.box(0.26, 0.4, 0.83, 2.74, 0.46, 0.85, acc);
+    for (const x of [0.3, 2.7]) b.box(x - 0.012, B0, 0.84, x + 0.012, 0.4, 0.864, '#9aa0a8');
+    // glass front with mullions, a blank sign on the wall
+    b.box(1.55, B0, 0.994, 2.68, 0.27, 1.0, GLASS, { only: 'n' });
+    for (let x = 1.55; x <= 2.69; x += 0.14) b.box(x - 0.004, B0, 0.99, x + 0.004, 0.27, 0.994, '#5d626d');
+    b.sign('SUPERMARKT', 0.45, 0.1, 0.994, 1.4, 0.24, 'n', { bg: acc, fg: WHITE });
+    // carts, the car park
+    b.box(0.32, 0.14, 0.86, 0.62, 0.15, 0.96, '#9aa0a8');
+    for (let i = 0; i < 5; i++) b.box(0.34 + i * 0.055, B0, 0.88, 0.38 + i * 0.055, 0.06, 0.95, '#c9ced4');
+    parking(b, 0.35, 2.65, 0.32, 0.76, 0.25, 0.65);
+  }
+
+  // a petrol station: a canopy over two islands with four pumps (they blow up: see "Pumps" below),
+  // a shop, a price pylon, sometimes a tanker filling the tanks
   function petrol(b) {
-    b.plate(0, 0, 2, 2, '#8d9096');
-    const band = pick(b, ['#e63946', '#f2c230', '#2a9d8f', '#1d6fb8']);
-    for (const [x, z] of [[0.45, 0.5], [1.25, 0.5], [0.45, 0.95], [1.25, 0.95]]) b.solid(x - 0.02, B0, z - 0.02, x + 0.02, 0.27, z + 0.02, '#d9dce0', '#d9dce0', null);
-    b.solid(0.33, 0.27, 0.38, 1.37, 0.31, 1.07, '#f4f4f2', '#e9eaec', null);
-    b.box(0.325, 0.272, 0.375, 1.375, 0.3, 1.075, band, { only: 'nswe' });
-    for (const z of [0.6, 0.85]) { b.box(0.55, B0, z - 0.025, 1.15, B0 + 0.015, z + 0.025, '#cfd3d8'); for (const x of [0.7, 1.0]) b.box(x - 0.025, B0 + 0.015, z - 0.015, x + 0.025, B0 + 0.1, z + 0.015, band); }
-    b.solid(1.4, B0, 1.15, 1.7, 0.22, 1.7, '#f2f1ec', '#b4b8be', { bay: 0.15 });
-    b.box(1.4, 0.17, 1.145, 1.7, 0.22, 1.15, band, { only: 'n' });
-    b.solid(1.6, B0, 0.32, 1.66, 0.36, 0.36, band, band, null);
-    b.vehicle(0.85, 0.725, 0.2, 0.095, '#5fa8d3', '#5fe0d8');
+    b.plate(0, 0, 2, 2, ASPHALT);
+    const band = pick(b, ['#e63946', '#f2c230', '#2a9d8f', '#1d6fb8', '#e76f51']), dark = '#2b2f38';
+    for (const [x, z] of [[0.45, 0.6], [1.25, 0.6], [0.45, 1.0], [1.25, 1.0]]) b.solid(x - 0.02, B0, z - 0.02, x + 0.02, 0.3, z + 0.02, '#d9dce0', '#d9dce0', null);
+    b.solid(0.33, 0.3, 0.42, 1.37, 0.34, 1.18, '#f4f4f2', '#e9eaec', null);
+    b.box(0.325, 0.302, 0.415, 1.375, 0.335, 1.185, band, { only: 'nswe' });
+    for (const x of [0.55, 0.85, 1.15]) b.box(x - 0.05, 0.296, 0.5, x + 0.05, 0.3, 1.1, '#fffbe0');
+    // the islands and their pumps
+    for (const z of [0.6, 1.0]) {
+      b.box(0.52, B0, z - 0.03, 1.18, B0 + 0.015, z + 0.03, '#cfd3d8');
+      for (const x of [0.52, 1.18]) b.box(x - 0.01, B0, z - 0.01, x + 0.01, B0 + 0.06, z + 0.01, '#f2c230');
+      for (const x of [0.7, 1.0]) b.piece('pump', [x, B0 + 0.015, z], () => {
+        const y = B0 + 0.015;
+        b.box(x - 0.035, y, z - 0.018, x + 0.035, y + 0.11, z + 0.018, '#eceef0');
+        b.box(x - 0.037, y + 0.11, z - 0.02, x + 0.037, y + 0.135, z + 0.02, band);
+        for (const s of [-1, 1]) {
+          b.box(x - 0.022, y + 0.065, s < 0 ? z - 0.019 : z + 0.018, x + 0.022, y + 0.095, s < 0 ? z - 0.018 : z + 0.019, dark);
+          b.box(x - 0.018, y + 0.072, s < 0 ? z - 0.0195 : z + 0.019, x + 0.004, y + 0.082, s < 0 ? z - 0.019 : z + 0.0195, '#8ef0a0');
+          for (const dx of [-0.022, 0.022]) b.box(x + dx - 0.005, y + 0.035, s < 0 ? z - 0.026 : z + 0.018, x + dx + 0.005, y + 0.055, s < 0 ? z - 0.018 : z + 0.026, dx < 0 ? '#2a2a2e' : '#3a7d44');
+        }
+        b.box(x + 0.035, y + 0.02, z - 0.003, x + 0.04, y + 0.1, z + 0.003, '#2a2a2e');
+      });
+    }
+    // the shop at the back, the air post, the price pylon on the corner
+    b.solid(1.35, B0, 1.25, 1.7, 0.22, 1.7, '#f2f1ec', '#b4b8be', { bay: 0.15 });
+    b.box(1.35, 0.17, 1.245, 1.7, 0.22, 1.25, band, { only: 'n' });
+    b.box(1.42, B0, 1.244, 1.6, 0.15, 1.25, GLASS, { only: 'n' });
+    b.box(0.34, B0, 1.3, 0.38, 0.1, 1.34, '#1d6fb8');
+    b.solid(1.6, B0, 0.3, 1.66, 0.36, 0.36, band, band, null);
+    b.box(1.594, 0.12, 0.294, 1.666, 0.34, 0.366, dark);
+    b.sign('2,09', 1.593, 0.24, 0.31, 1.592, 0.33, 'w', { bg: dark, fg: '#ffcc33', keep: true, z1: 0.35 });
+    b.sign('1,85', 1.593, 0.14, 0.31, 1.592, 0.23, 'w', { bg: dark, fg: '#8ef0a0', keep: true, z1: 0.35 });
+    for (const [x, z] of [[0.95, 1.55], [1.07, 1.55], [1.19, 1.55]]) { b.disc(x, z, 0.03, 0.0336, 8, '#5d626d'); b.disc(x, z, 0.02, 0.0337, 8, band); }
+    // a tanker filling the tanks (now and then), or a car at a pump
+    if (b.rng() < 0.6) {
+      b.piece('tanker', [0.75, B0, 1.42], () => {
+        b.vehicle(0.75, 1.42, 0.46, 0.11, '#e9eaec', '#5fe0d8', (z0, z1) => {
+          b.rbox(0.75, B0 + 0.085, (z0 + 0.15 + z1) / 2, 0.1, 0.085, z1 - z0 - 0.16, 0, 0, 0, '#dfe2e6');
+          b.rbox(0.75, B0 + 0.085, (z0 + 0.15 + z1) / 2, 0.102, 0.02, z1 - z0 - 0.17, 0, 0, 0, band);
+        });
+      });
+    }
+    b.vehicle(0.85, 0.8, 0.2, 0.095, pick(b, CARS), '#5fe0d8');
   }
   function watertower(b) {
     b.plate(0, 0, 1, 1, LAWN);
@@ -657,7 +866,8 @@
     const vis = { P: [], N: [], U: [], C: [] };
     const mass = { P: [], N: [], U: [], C: [], I: [] };
     const signs = [];                 // { text, opts, quad: [4 world points], n }
-    let sails = null;
+    const pieces = [];                // separate meshes: { kind, at (world pivot), t (triangles), opts }
+    let sails = null, tgt = vis;
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -669,7 +879,7 @@
       let u = uv || [PLAIN, PLAIN, PLAIN];
       if (want && dot(n, want) < 0) { [b, c] = [c, b]; u = [u[0], u[2], u[1]]; n = [-n[0], -n[1], -n[2]]; }
       const cc = typeof hex === 'string' ? col(hex) : hex, nw = Nw(n);
-      for (const [p, t] of [[a, u[0]], [b, u[1]], [c, u[2]]]) { vis.P.push(...P(p)); vis.N.push(...nw); vis.U.push(t[0], t[1]); vis.C.push(...cc); }
+      for (const [p, t] of [[a, u[0]], [b, u[1]], [c, u[2]]]) { tgt.P.push(...P(p)); tgt.N.push(...nw); tgt.U.push(t[0], t[1]); tgt.C.push(...cc); }
     }
     const quad = (a, b, c, e, hex, want, uv) => { tri(a, b, c, hex, want, uv && [uv[0], uv[1], uv[2]]); tri(a, c, e, hex, want, uv && [uv[0], uv[2], uv[3]]); };
 
@@ -734,6 +944,14 @@
       rng: () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; },
       w, d, H: lot.H, m: lot.m || { l: 0.3, r: 0.3, b: 0.3 },
       tri: (a, bb, c, hex, want) => tri(a, bb, c, hex, want),
+      quad: (a, bb, c, e, hex, want) => quad(a, bb, c, e, hex, want),
+      // what fn draws becomes a mesh of its own around the pivot `at` (pumps that blow up, signs that turn); no masses in it
+      piece(kind, at, fn, opts) {
+        const t = { P: [], N: [], U: [], C: [] }, prev = tgt;
+        tgt = t;
+        try { fn(); } finally { tgt = prev; }
+        pieces.push({ kind, at: P(at), t, opts: opts || {} });
+      },
       box: (x0, y0, z0, x1, y1, z1, hex, opts) => box(x0, y0, z0, x1, y1, z1, hex, hex, null, opts && opts.only),
       solid(x0, y0, z0, x1, y1, z1, wall, roof, win) { box(x0, y0, z0, x1, y1, z1, wall, roof, win); massBox(x0, y0, z0, x1, y1, z1, wall, roof, win); },
       ghost: (x0, y0, z0, x1, y1, z1, wall, roof) => massBox(x0, y0, z0, x1, y1, z1, wall, roof, null),
@@ -776,6 +994,20 @@
           tri([x0, y0, z0], [x1, y0, z0], [xm, y1, z0], end, [0, 0, -1]);
           tri([x1, y0, z1], [x0, y0, z1], [xm, y1, z1], end, [0, 0, 1]);
         }
+      },
+      // a mansard roof: four sides sloping in by `inset` from y0 to y1 (in stripes of `cols` when stripe > 0), a flat top
+      mansard(x0, z0, x1, z1, y0, y1, inset, cols, stripe, top) {
+        const c = [[x0, z0], [x1, z0], [x1, z1], [x0, z1]], ci = [[x0 + inset, z0 + inset], [x1 - inset, z0 + inset], [x1 - inset, z1 - inset], [x0 + inset, z1 - inset]];
+        const outs = [[0, -1], [1, 0], [0, 1], [-1, 0]], L = (p, q, t) => [p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t];
+        for (let s = 0; s < 4; s++) {
+          const a = c[s], e = c[(s + 1) % 4], ai = ci[s], ei = ci[(s + 1) % 4], k = stripe ? Math.max(1, Math.round(Math.hypot(e[0] - a[0], e[1] - a[1]) / stripe)) : 1;
+          for (let i = 0; i < k; i++) {
+            const b0 = L(a, e, i / k), b1 = L(a, e, (i + 1) / k), u0 = L(ai, ei, i / k), u1 = L(ai, ei, (i + 1) / k);
+            quad([b0[0], y0, b0[1]], [b1[0], y0, b1[1]], [u1[0], y1, u1[1]], [u0[0], y1, u0[1]], cols[i % cols.length], [outs[s][0], 0.6, outs[s][1]]);
+          }
+        }
+        b.plate(x0 + inset, z0 + inset, x1 - inset, z1 - inset, top || cols[0], y1);
+        under(x0, y0, z0, x1, z1, cols[0]);
       },
       pyramid(x0, x1, z0, z1, y0, y1, hex) {
         const t = [(x0 + x1) / 2, y1, (z0 + z1) / 2], c = [t[0], (y0 + y1) / 2, t[2]];
@@ -890,7 +1122,7 @@
     }
     // the dome: a half sphere on y0, h high
     b.dome = (cx, cz, r, y0, h, n, rings, hex) => b.sphere(cx, y0, cz, r, n, rings, hex, h, 0);
-    return { b, vis, mass, signs, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
+    return { b, vis, mass, signs, pieces, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
   }
 
   // little pictures for the cinema's posters
@@ -1049,7 +1281,7 @@
     const top = tallest(v);
     const taken = new Set(), near = new Set(), out = [], spots = [];
     const list = [];
-    for (const def of DEFS) { const c = def.count ? def.count(placed.length) : 1; for (let i = 0; i < c; i++) list.push(def); }
+    for (const def of DEFS) { if (onlyKinds && !onlyKinds.has(def.kind)) continue; const c = def.count ? def.count(placed.length) : 1; for (let i = 0; i < c; i++) list.push(def); }
     for (const def of list) {
       let best = null;
       const want = def.pref === 'center' ? 0 : def.pref === 'edge' ? 0.85 * R : 0.5 * R;
@@ -1153,9 +1385,21 @@
     for (const s of bl.signs) extras.add(signMesh(s));
     let sails = null;
     if (bl.sails) { sails = sailsObject(bl.sails); extras.add(sails.holder); }
+    // pieces: a mesh each, around its pivot (pumps, turning signs)
+    const parts = [];
+    for (const pc of bl.pieces) {
+      const t = pc.t; if (!t.P.length) continue;
+      for (let i = 0; i < t.P.length; i += 3) { t.P[i] -= pc.at[0]; t.P[i + 1] -= pc.at[1]; t.P[i + 2] -= pc.at[2]; }
+      const m = new K.Mesh(geometryOf(t), extraMat);
+      m.castShadow = true; m.receiveShadow = true; m.userData.scLandmarkPart = pc.kind;
+      m.position.set(pc.at[0], pc.at[1], pc.at[2]);
+      extras.add(m);
+      parts.push({ kind: pc.kind, mesh: m, x: pc.at[0], y: pc.at[1], z: pc.at[2], bb: m.geometry.boundingBox, state: 'ok', hits: 0, t: 0, id });
+    }
     root.add(grp); root.add(vis); root.add(extras);
-    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, rect: bl.rect, gone: false, fall: 0 };
+    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, parts, rect: bl.rect, gone: false, fall: 0 };
     built.set(id, e);
+    for (const q of parts) if (q.kind === 'pump' || q.kind === 'tanker') pumps.push(q);
     return e;
   }
   function remove(e) {
@@ -1164,6 +1408,7 @@
       o.traverse((m) => { if (m.geometry) m.geometry.dispose(); if (m.material && m.material.map) { m.material.map.dispose(); m.material.dispose(); } });
     }
     built.delete(e.id);
+    for (let i = pumps.length - 1; i >= 0; i--) if (pumps[i].id === e.id) pumps.splice(i, 1);
   }
 
   function ready() {
@@ -1229,21 +1474,25 @@
 
   // every frame: sails turn; a building shown as chunks (or taken by the nuke) loses its extras
   function frame(dt) {
+    stepPumps(dt);
     if (!built.size) return;
     const bs = B();
     for (const e of built.values()) {
-      let down = false;
+      let down = false, claimed = false;
       if (bs && !e.gone) {
         try {
           down = bs.covers(e.id);
           // taken by the nuke? (state() counts every piece: ask now and then, and only once it's cut)
-          if (!down && bs.isSolid(e.id) && (e.claimAt = (e.claimAt || 0) - dt) <= 0) { e.claimAt = 0.5; const st = bs.state(e.id); down = !!(st && st.claimed); }
+          if (!down && bs.isSolid(e.id) && (e.claimAt = (e.claimAt || 0) - dt) <= 0) { e.claimAt = 0.5; const st = bs.state(e.id); down = claimed = !!(st && st.claimed); }
         } catch (err) { down = false; }
       }
       if (down && !e.gone) {
         e.gone = true;
-        for (const m of e.extras.children) if (m !== (e.sails && e.sails.holder)) m.visible = false;
+        // signs and turning things go; the pumps stay – and go up one after the other (with the nuke they're simply gone)
+        for (const m of e.extras.children) if (m !== (e.sails && e.sails.holder) && !(PUMPISH.has(m.userData.scLandmarkPart) && !claimed)) m.visible = false;
+        for (const q of e.parts) if (PUMPISH.has(q.kind)) { if (claimed) { q.state = 'gone'; q.mesh.visible = false; } else fuse(q, 0.3 + Math.random() * 1.6); }
       }
+      if (!e.gone) for (const q of e.parts) if (q.kind === 'spin') q.mesh.rotation.y += SPIN_SPEED * dt;
       if (e.sails) {
         const s = e.sails;
         if (!e.gone) s.spin.rotation.z += SAIL_SPEED * dt;
@@ -1260,9 +1509,176 @@
     }
   }
 
+  // =============================================================================================
+  // Pumps: shoot one (PUMP_HITS), hit one with any blast, crash into one, or bring the station down,
+  // and it goes up in a giant fireball (the rocket launcher's, much bigger, three bursts stacked),
+  // setting off the pumps and the tanker next to it, cars, people and the canopy.
+  // =============================================================================================
+  const PUMPISH = new Set(['pump', 'tanker']);
+  const pumps = [];             // parts of kind pump / tanker: { x, y, z, mesh, bb, state: ok | fuse | boom | gone, hits, t }
+  const burns = [];             // spots still burning: { x, z, t, big }
+  const queue = [];             // things to do a little later (game time): { t, fn }
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const W = () => window.scWalk;
+  const later = (t, fn) => queue.push({ t, fn });
+
+  function fuse(p, delay) {
+    if (p.state !== 'ok') return;
+    p.state = 'fuse'; p.t = delay;
+  }
+  function boom(p) {
+    if (p.state === 'boom' || p.state === 'gone') return;
+    p.state = 'boom';
+    const big = p.kind === 'tanker' ? 1.4 : 1, x = p.x, z = p.z, w = W(), c = C(), res = window.scResidents, up = { x: 0, y: 1, z: 0 };
+    // what's left: a black, squashed stump
+    try {
+      const col = p.mesh.geometry.attributes.color;
+      for (let i = 0; i < col.array.length; i++) col.array[i] = col.array[i] * 0.08 + 0.03;
+      col.needsUpdate = true;
+      p.mesh.scale.set(1.15, p.kind === 'tanker' ? 0.45 : 0.3, 1.15);
+      p.mesh.rotation.y = rnd(-0.4, 0.4);
+    } catch (e) { p.mesh.visible = false; }
+    // the fireball: a giant one on the ground, a second one rolling up out of it, a third on top
+    const R = window.scRockets;
+    try {
+      if (R && R.bang) {
+        R.bang(x, 0.1, z, up, { scale: FIREBALL * big, puffs: Math.round(130 * big), embers: 18, column: 3, shake: 24, life: 1.5, source: 'petrol' });
+        later(0.15, () => R.bang(x + rnd(-0.12, 0.12), 0.4 * big, z + rnd(-0.12, 0.12), up, { scale: FIREBALL * 0.6 * big, puffs: 70, embers: 6, shake: 10, life: 1.4, source: 'petrol' }));
+        later(0.38, () => R.bang(x + rnd(-0.08, 0.08), 0.85 * big, z + rnd(-0.08, 0.08), up, { scale: FIREBALL * 0.55 * big, puffs: 60, embers: 0, column: 0.6, shake: 6, life: 1.7, source: 'petrol' }));
+      } else if (w && w.spawn) {
+        w.spawn('flash', x, 0.1, z, { size: 1.2, life: 0.4, grow: 2.5 });
+        for (let i = 0; i < 160; i++) { const a = Math.random() * Math.PI * 2, u = Math.random(), sp = rnd(0.6, 2.4); w.spawn('fire', x, 0.1, z, { vx: Math.cos(a) * sp * (1 - u * 0.5), vy: 0.6 + u * 2.6, vz: Math.sin(a) * sp * (1 - u * 0.5), g: 1.2, size: rnd(0.06, 0.14), grow: 1.8, life: rnd(0.7, 1.4) }); }
+        w.startEffects();
+      }
+      if (w && w.sound) { w.sound('boom'); later(0.13, () => w.sound('boom')); later(0.4, () => w.sound('boom')); }
+    } catch (e) { console.warn('[landmarks] fireball', e); }
+    // the canopy and the shop take it (a crater that counts twice); the core puts out the lamps
+    try { if (c && c.damage) c.damage({ kind: 'blast', source: 'petrol', x, y: 0.2, z, n: up, radius: 0.3 * big, hits: 2 }); } catch (e) { console.warn('[landmarks] damage', e); }
+    // people
+    try {
+      if (res && res.gibAround) res.gibAround(x, z, GIB_R * big, 1.6);
+      if (res && res.blast) res.blast(x, z, KNOCK_R * big, PANIC_R, 10, GIB_R * big);
+    } catch (e) { console.warn('[landmarks] people', e); }
+    window.dispatchEvent(new CustomEvent('sc:blast', { detail: { x, y: 0.1, z, gib: GIB_R * big, knock: KNOCK_R * big, panic: PANIC_R, source: 'petrol' } }));
+    if (w) {
+      try {
+        // trees and lamps fall over, away from the blast
+        if (w.propsNear) for (const q of w.propsNear(x, z, 0.75 * big)) { const dx = q.x - x, dz = q.z - z, l = Math.hypot(dx, dz) || 1; w.knockProp(q, { x: dx / l, y: 0, z: dz / l }); }
+        // cars: close by blown to wrecks, a bit further they catch fire and go up a few seconds later
+        const cars = [...((w.trafficCars && w.trafficCars()) || []), ...((w.parkedCars && w.parkedCars()) || [])];
+        for (const car of cars) {
+          if (!car || car.x === undefined) continue;
+          const d = Math.hypot(car.x - x, car.z - z);
+          if (d < CAR_WRECK_R * big && w.wreck) w.wreck(car);
+          else if (d < CAR_FIRE_R * big && w.igniteCar) w.igniteCar(car);
+        }
+        if (w.startEffects) w.startEffects();
+      } catch (e) { console.warn('[landmarks] props/cars', e); }
+    }
+    // the pumps next to it go up one after the other
+    for (const q of pumps) if (q !== p && q.state === 'ok') { const d = Math.hypot(q.x - x, q.z - z); if (d < CHAIN * big) fuse(q, 0.18 + d * 0.6 + rnd(0, 0.15)); }
+    burns.push({ x, z, t: BURN_TIME * big, big, emit: 0, smoke: 0 });
+    window.dispatchEvent(new CustomEvent('sc:pump-exploded', { detail: { x, z, kind: p.kind } }));
+  }
+
+  function stepPumps(dt) {
+    for (let i = queue.length - 1; i >= 0; i--) { const q = queue[i]; q.t -= dt; if (q.t <= 0) { queue.splice(i, 1); try { q.fn(); } catch (e) { console.warn('[landmarks]', e); } } }
+    if (!pumps.length && !burns.length) return;
+    const w = W(), c = C();
+    // a shot pump sprays sparks and burning fuel before it goes
+    for (const p of pumps) {
+      if (p.state !== 'fuse') continue;
+      p.t -= dt;
+      if (w && w.spawn && Math.random() < dt * 40) w.spawn('fire', p.x + rnd(-0.02, 0.02), p.y + 0.08, p.z + rnd(-0.02, 0.02), { vx: rnd(-0.4, 0.4), vy: rnd(0.4, 1.1), vz: rnd(-0.4, 0.4), g: 2.5, size: rnd(0.008, 0.02), life: rnd(0.2, 0.5) });
+      if (p.t <= 0) boom(p);
+    }
+    // crashing into one with a car
+    const dv = window.scDrive;
+    if (dv && dv.driving) {
+      const car = dv.car;
+      if (car) for (const p of pumps) if ((p.state === 'ok' || p.state === 'fuse') && Math.hypot(car.x - p.x, car.z - p.z) < (p.kind === 'tanker' ? 0.13 : 0.08)) boom(p);
+    }
+    // the spots keep burning: flames and a column of black smoke, dying down
+    let any = false;
+    for (let i = burns.length - 1; i >= 0; i--) {
+      const b = burns[i];
+      b.t -= dt;
+      if (b.t <= 0) { burns.splice(i, 1); continue; }
+      const f = Math.min(1, b.t / (BURN_TIME * b.big * 0.6));
+      b.emit -= dt * (4 + 22 * f);
+      while (b.emit <= 0 && w && w.spawn) {
+        b.emit += 1; any = true;
+        w.spawn('fire', b.x + rnd(-0.08, 0.08) * b.big, 0.05, b.z + rnd(-0.08, 0.08) * b.big, { vx: rnd(-0.05, 0.05), vy: rnd(0.25, 0.7), vz: rnd(-0.05, 0.05), size: rnd(0.03, 0.06) * (0.5 + f), grow: 1.4, life: rnd(0.4, 0.8) });
+      }
+      b.smoke -= dt * (1 + 5 * f);
+      while (b.smoke <= 0 && c && c.smoke) {
+        b.smoke += 1;
+        c.smoke('blacksmoke', b.x + rnd(-0.05, 0.05), 0.12, b.z + rnd(-0.05, 0.05), { vx: rnd(-0.03, 0.03), vy: rnd(0.4, 0.7), vz: rnd(-0.03, 0.03), size: rnd(0.07, 0.12) * (0.6 + f), grow: 3.5, rise: rnd(0.3, 0.5), drag: 0.8, life: rnd(10, 16), top: 6, hold: 0.7, alpha: 0.95 });
+      }
+    }
+    if (any && w.startEffects) w.startEffects();
+  }
+
+  // shooting a pump (walk mode's targets): the ray against its box
+  function rayPump(o, d, p) {
+    const bb = p.bb, sx = p.mesh.scale.x, sy = p.mesh.scale.y;
+    const lo = [p.x + bb.min.x * sx, p.y + bb.min.y * sy, p.z + bb.min.z * sx], hi = [p.x + bb.max.x * sx, p.y + bb.max.y * sy, p.z + bb.max.z * sx];
+    const O = [o.x, o.y, o.z], D = [d.x, d.y, d.z];
+    let t0 = 0, t1 = Infinity;
+    for (let k = 0; k < 3; k++) {
+      if (Math.abs(D[k]) < 1e-9) { if (O[k] < lo[k] || O[k] > hi[k]) return null; continue; }
+      let a = (lo[k] - O[k]) / D[k], b2 = (hi[k] - O[k]) / D[k];
+      if (a > b2) [a, b2] = [b2, a];
+      t0 = Math.max(t0, a); t1 = Math.min(t1, b2);
+      if (t0 > t1) return null;
+    }
+    return t0;
+  }
+  let walkHooked = false;
+  function hookWalk() {
+    const w = W();
+    if (walkHooked || !w || !w.addTarget) return;
+    walkHooked = true;
+    w.addTarget({
+      hit(o, d, maxT) {
+        let best = null;
+        for (const p of pumps) {
+          if ((p.state !== 'ok' && p.state !== 'fuse') || !p.mesh.visible) continue;
+          const t = rayPump(o, d, p);
+          if (t !== null && t > 0 && t < (best ? best.t : maxT)) best = { t, pump: p };
+        }
+        return best;
+      },
+      onHit(h, d, weapon) {
+        const p = h.pump; if (!p || p.state !== 'ok') return;
+        p.hits++;
+        const w2 = W();
+        if (w2 && w2.spawn) for (let k = 0; k < 6; k++) w2.spawn('fire', p.x, p.y + 0.07, p.z, { vx: rnd(-0.6, 0.6), vy: rnd(0.3, 0.9), vz: rnd(-0.6, 0.6), g: 3, size: rnd(0.006, 0.012), life: rnd(0.1, 0.25) });
+        if (w2 && w2.startEffects) w2.startEffects();
+        if (weapon === 'rocket' || p.hits >= PUMP_HITS) fuse(p, rnd(...PUMP_FUSE));
+      },
+    });
+  }
+  // blasts from anything else (rockets, meteors, the monster, a falling building, burning cars)
+  function blastNear(x, z, r) {
+    for (const p of pumps) if (p.state === 'ok' && Math.hypot(p.x - x, p.z - z) < r) fuse(p, rnd(0.03, 0.15));
+  }
+  window.addEventListener('sc:blast', (ev) => {
+    const d = ev.detail; if (!d || d.source === 'petrol' || d.x === undefined) return;
+    blastNear(d.x, d.z, Math.max(d.knock || 0, d.gib || 0, 0.2));
+  });
+
+  whenCore((c) => {
+    if (c.onDamage) c.onDamage((ev) => {
+      if (ev && ev.x !== undefined && ev.source !== 'petrol' && ev.source !== 'nuke' && (ev.y ?? 0) < 1) blastNear(ev.x, ev.z, (ev.radius || 0.16) + PUMP_REACH);
+      return null;
+    });
+    c.onFrame(() => hookWalk());
+  });
+
   whenCore((c) => {
     if (c.settings) c.settings.define({ id: 'landmarks', label: 'Openbare gebouwen', type: 'toggle', value: true, group: 'Stad',
-      help: 'Een toren in het centrum, een stadhuis, kerk, moskee, bibliotheek, bioscoop, stadion, ziekenhuis, brandweer, politie, school, molen, sporthal, supermarkt, parkeergarage, markt, zwembad, tankstation, watertoren en standbeelden op vrije plekken in de stad, en winkels, cafés, parken, speeltuinen en kiosken tussen de gebouwen. Ze kunnen kapot, net als de andere gebouwen.' });
+      help: 'Een toren in het centrum, een stadhuis, kerk, moskee, bibliotheek, bioscoop, stadion, ziekenhuis, brandweer, politie, school, molen, sporthal, een meubelwarenhuis, supermarkten, fastfoodrestaurants (burgers, kip, hamburgers), parkeergarage, markt, zwembad, twee tankstations, watertoren en standbeelden op vrije plekken in de stad, en winkels, cafés, parken, speeltuinen en kiosken tussen de gebouwen. Ze kunnen kapot, net als de andere gebouwen. Schiet op een benzinepomp (of raak hem met een explosie, of rijd erin) en hij ontploft in een gigantische vuurbal.' });
     if (c.settings && c.settings.onChange) c.settings.onChange('landmarks', () => { sig = ''; check(); });
     c.onFrame((dt) => { try { frame(Math.min(0.1, dt || 0.016)); } catch (e) { /* next frame */ } });
   });
@@ -1272,5 +1688,10 @@
     list: () => [...built.values()].map((e) => ({ id: e.id, kind: e.def.kind, name: e.def.name, ...e.lot, rect: e.rect, gone: e.gone })),
     plan: () => lastPlan.map((p) => ({ id: p.id, kind: p.def.kind, ...p.lot })),
     refresh: () => { sig = ''; return check(); },
+    // tests: plan only these kinds (null: all), the pumps, blow one up
+    only: (kinds) => { onlyKinds = kinds ? new Set(kinds) : null; sig = ''; return check(); },
+    pumps: () => pumps.map((p, i) => ({ i, kind: p.kind, x: p.x, z: p.z, state: p.state, hits: p.hits, station: p.id })),
+    boom: (i) => { const p = pumps[i]; if (p) boom(p); return !!p; },
+    burning: () => burns.length,
   };
 })();
