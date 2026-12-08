@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.3
+// @version      1.4
 // @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks, playgrounds and kiosks in the gaps between the buildings. All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -319,7 +319,7 @@
     const hy = ry + 0.0305;
     b.plate(2.06, 1.2, 2.09, 1.42, WHITE, hy); b.plate(2.21, 1.2, 2.24, 1.42, WHITE, hy); b.plate(2.09, 1.295, 2.21, 1.325, WHITE, hy);
     b.solid(0.5, B0 + 5 * FL, 1.1, 0.8, B0 + 5 * FL + 0.1, 1.4, '#c9ccd1', '#b4b8be', null);
-    b.ambulance(0.55, 0.42);
+    b.ambulance(0.55, 0.5);
     b.tree(0.3, 1.86, 0.8); b.tree(2.7, 1.86, 0.8);
   }
 
@@ -339,7 +339,7 @@
     b.solid(1.32, B0 + 2 * FL, 1.3, 1.64, 1.02, 1.62, wall, roof, { bay: 0.16, fh: 0.3 });
     b.pyramid(1.3, 1.66, 1.28, 1.64, 1.02, 1.14, roof);
     b.spireMass(1.48, 1.46, 0.18, 1.02, 1.14, roof, 2);
-    b.firetruck(0.57, 0.34);
+    b.firetruck(0.57, 0.41);
     b.tree(0.3, 1.84, 0.75);
   }
 
@@ -353,7 +353,7 @@
     b.box(0.9, B0, 0.594, 1.1, 0.2, 0.6, '#2f3540');
     b.sign('POLITIE', 0.62, 0.3, 0.588, 1.38, 0.4, 'n', { bg: blue, fg: '#ffffff' });
     b.box(0.86, 0.225, 0.43, 0.9, 0.265, 0.47, '#3d7bff');
-    b.policecar(1.5, 0.38);
+    b.policecar(1.5, 0.43);
     b.tree(0.3, 1.84, 0.75); b.tree(1.7, 1.84, 0.75);
   }
 
@@ -579,18 +579,39 @@
     b.box(0.7, B0, 1.044, 1.3, B0 + 0.2, 1.05, '#bfe1ea', { only: 'n' });
     b.box(0.68, B0 + 0.19, 0.95, 1.32, B0 + 0.215, 1.044, band);
     for (let i = 0; i <= 5; i++) b.plate(0.38 + i * 0.25 - 0.006, 0.4, 0.38 + i * 0.25 + 0.006, 0.66, WHITE, 0.0335);
-    const cars = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45'];
-    for (let i = 0; i < 5; i++) if (b.rng() < 0.65) b.vehicle(0.505 + i * 0.25, 0.53, 0.2, 0.095, cars[i], '#5fe0d8');
+    for (let i = 0; i < 5; i++) if (b.rng() < 0.65) b.car(0.505 + i * 0.25, 0.53);
     b.tree(0.35, 0.85, 0.7); b.tree(1.65, 0.85, 0.7);
   }
   // ---- the big chains (no names, no logos: shapes and colours only) ----
-  const CARS = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45', '#7fb069', '#b56576'];
+  // the app's cars and vans (CityCanvas Hg / Vg, the same boxes): [x, y, z, w, h, d, colour], the
+  // corner and size of each box, the front at +x, the length along x
+  const APP_CARS = ['#4f8fd8', '#5aa0e6', '#e25d5d', '#f2f2f2', '#7bc77b', '#f0a24a'];
+  const CAR_GLASS = '#5fe0d8', TYRE = '#2a2a2e', HEAD = '#fff6c2', TAIL = '#c8322a';
+  function appCar(kind, color) {
+    const body = kind === 'taxi' ? '#f6e46f' : kind === 'police' ? '#1f2230' : kind === 'sport' ? '#e8434f' : color;
+    const roof = kind === 'police' || kind === 'sport' ? '#f4f4f4' : body;
+    const r = [[-0.11, 0.022, -0.0525, 0.22, 0.045, 0.105, body], [-0.055, 0.067, -0.0445, 0.1, 0.04, 0.089, CAR_GLASS], [-0.05, 0.107, -0.0425, 0.09, 0.008, 0.085, roof],
+      [0.106, 0.035, -0.0405, 0.006, 0.014, 0.02, HEAD], [0.106, 0.035, 0.0205, 0.006, 0.014, 0.02, HEAD], [-0.112, 0.035, -0.0405, 0.006, 0.014, 0.02, TAIL], [-0.112, 0.035, 0.0205, 0.006, 0.014, 0.02, TAIL]];
+    if (kind === 'police') r.push([-0.005, 0.067, -0.0505, 0.095, 0.03, 0.101, '#f4f4f4'], [-0.005, 0.115, -0.03, 0.03, 0.016, 0.028, '#e33b3b'], [-0.005, 0.115, 0.002, 0.03, 0.016, 0.028, '#3b6fe3']);
+    if (kind === 'taxi') r.push([-0.01, 0.115, -0.025, 0.04, 0.02, 0.05, '#222222']);
+    if (kind === 'sport') r.push([-0.11, 0.075, -0.0525, 0.02, 0.012, 0.105, '#e8434f']);
+    for (const e of [-0.065, 0.065]) for (const t of [-0.054, 0.038]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
+    return r;
+  }
+  function appVan(o = {}) {
+    const r = [[-0.18, 0.012, -0.0525, 0.36, 0.03, 0.105, TYRE], [0.045, 0.03, -0.0575, 0.135, 0.13, 0.115, o.cab || '#f0a24a'],
+      [0.176, 0.09, -0.0495, 0.006, 0.05, 0.099, CAR_GLASS], [0.11, 0.09, -0.0585, 0.05, 0.04, 0.002, CAR_GLASS], [0.11, 0.09, 0.0565, 0.05, 0.04, 0.002, CAR_GLASS],
+      [0.176, 0.035, -0.0455, 0.006, 0.014, 0.02, HEAD], [0.176, 0.035, 0.0255, 0.006, 0.014, 0.02, HEAD], [-0.182, 0.035, -0.0455, 0.006, 0.014, 0.02, TAIL], [-0.182, 0.035, 0.0255, 0.006, 0.014, 0.02, TAIL]];
+    if (o.box !== null) r.push([-0.18, 0.03, -0.0575, 0.22, 0.17, 0.115, o.box || '#e9ecef']);
+    for (const e of [-0.13, 0.1]) for (const t of [-0.059, 0.043]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
+    return r.concat(o.extra || []);
+  }
   const ASPHALT = '#8d9096', GLASS = '#bfe1ea';
   // a row of parking bays from x0 to x1 (bays `bay` wide, z0…z1 deep), some taken
   function parking(b, x0, x1, z0, z1, bay = 0.25, fill = 0.6) {
     const n = Math.max(1, Math.floor((x1 - x0) / bay));
     for (let i = 0; i <= n; i++) b.plate(x0 + i * bay - 0.006, z0, x0 + i * bay + 0.006, z1, WHITE, 0.0335);
-    for (let i = 0; i < n; i++) if (b.rng() < fill) b.vehicle(x0 + (i + 0.5) * bay, (z0 + z1) / 2, Math.min(0.2, (z1 - z0) * 0.85), 0.095, pick(b, CARS), '#5fe0d8');
+    for (let i = 0; i < n; i++) if (b.rng() < fill) b.car(x0 + (i + 0.5) * bay, (z0 + z1) / 2);
   }
   // a drive-through lane along the right side (x0…x1), from the road to the back, with arrows and a menu board
   function driveThru(b, x0, x1, z0, z1, wallX) {
@@ -637,7 +658,7 @@
     // loading docks on the side, a cart shelter, flags, the car park
     for (const z of [1.6, 1.95, 2.3]) { b.box(3.7, B0, z - 0.12, 3.706, 0.22, z + 0.12, '#c5c9ce', { only: 'e' }); b.box(3.706, 0.22, z - 0.14, 3.76, 0.235, z + 0.14, '#5d626d'); }
     parking(b, 1.6, 3.6, 0.36, 0.84, 0.25, 0.7);
-    parking(b, 0.35, 0.6, 0.36, 0.84, 0.25, 0.7);
+    b.van(0.475, 0.6, { back: true });
     b.box(0.72, 0.15, 0.5, 1.28, 0.165, 0.7, blue);
     for (const [x, z] of [[0.74, 0.52], [1.26, 0.52], [0.74, 0.68], [1.26, 0.68]]) b.box(x - 0.006, B0, z - 0.006, x + 0.006, 0.15, z + 0.006, '#9aa0a8');
     for (let i = 0; i < 6; i++) b.box(0.8 + i * 0.075, B0, 0.56, 0.85 + i * 0.075, 0.06, 0.64, '#c9ced4');
@@ -780,14 +801,11 @@
     for (const [x, z] of [[0.95, 1.55], [1.07, 1.55], [1.19, 1.55]]) { b.disc(x, z, 0.03, 0.0336, 8, '#5d626d'); b.disc(x, z, 0.02, 0.0337, 8, band); }
     // a tanker filling the tanks (now and then), or a car at a pump
     if (b.rng() < 0.6) {
-      b.piece('tanker', [0.75, B0, 1.42], () => {
-        b.vehicle(0.75, 1.42, 0.46, 0.11, '#e9eaec', '#5fe0d8', (z0, z1) => {
-          b.rbox(0.75, B0 + 0.085, (z0 + 0.15 + z1) / 2, 0.1, 0.085, z1 - z0 - 0.16, 0, 0, 0, '#dfe2e6');
-          b.rbox(0.75, B0 + 0.085, (z0 + 0.15 + z1) / 2, 0.102, 0.02, z1 - z0 - 0.17, 0, 0, 0, band);
-        });
-      });
+      // the app's van with a tank in place of the box (rounded: three boxes), the cab in the station's colour
+      b.piece('tanker', [0.75, B0, 1.42], () => b.van(0.75, 1.42, { box: null, cab: band, extra: [
+        [-0.18, 0.05, -0.0575, 0.215, 0.11, 0.115, '#dfe2e6'], [-0.18, 0.035, -0.045, 0.215, 0.14, 0.09, '#dfe2e6'], [-0.178, 0.095, -0.0585, 0.211, 0.025, 0.117, band]] }));
     }
-    b.vehicle(0.85, 0.8, 0.2, 0.095, pick(b, CARS), '#5fe0d8');
+    b.car(0.85, 0.8);
   }
   function watertower(b) {
     b.plate(0, 0, 1, 1, LAWN);
@@ -802,16 +820,17 @@
   function garage(b) {
     b.plate(0, 0, 2, 2, '#9a9ea6');
     const conc = '#c4c8cd', deck = '#9a9ea6', stripe = pick(b, ['#f2c230', '#2a9d8f', '#e76f51']);
-    const levels = 4, step = 0.16, cars = ['#5fa8d3', '#e9c46a', '#e76f51', '#f6f4ee', '#3a3d45', '#7fb069'];
+    const levels = 4, step = FL;
     for (let k = 0; k < levels; k++) {
       const y = B0 + k * step, fl = y + (k > 0 ? 0.025 : 0);
       if (k > 0) b.solid(0.3, y, 0.35, 1.7, fl, 1.7, conc, deck, null);
       for (const x of [0.32, 1.0, 1.68]) for (const z of [0.37, 1.02, 1.68]) b.solid(x - 0.018, fl, z - 0.018, x + 0.018, y + step, z + 0.018, conc, conc, null);
       if (k > 0) b.box(0.3, y, 0.345, 1.7, fl + 0.035, 0.35, stripe, { only: 'n' });
-      for (let i = 0; i < 5; i++) if (b.rng() < 0.55) b.vehicle(0.45 + i * 0.26, 1.35, 0.2, 0.095, cars[(i + k) % 6], '#5fe0d8', null, fl - B0);
+      for (const z of [0.7, 1.35]) for (const x of [0.47, 0.73, 1.27, 1.53]) if (b.rng() < 0.55) b.car(x, z, { yo: fl - B0 });
     }
     const top = B0 + levels * step;
     b.solid(0.3, top, 0.35, 1.7, top + 0.04, 1.7, conc, deck, null);
+    for (const x of [0.47, 0.73, 1.0, 1.27]) if (b.rng() < 0.4) b.car(x, 1.0, { yo: top + 0.04 - B0 });
     b.solid(1.48, top + 0.04, 1.45, 1.7, top + 0.16, 1.7, conc, conc, { bay: 0.1, fh: 0.1 });
   }
   function pool(b) {
@@ -1071,35 +1090,29 @@
         b.box(cx - s * 0.12, cy - s * 0.38, cz - 0.007, cx + s * 0.12, cy + s * 0.38, cz - 0.004, '#d63a35');
         b.box(cx - s * 0.38, cy - s * 0.12, cz - 0.007, cx + s * 0.38, cy + s * 0.12, cz - 0.004, '#d63a35');
       },
-      // vehicles parked on the lot (along z, the front towards the road)
-      vehicle(x, z, len, wid, body, cabin, extra, yo = 0) {
-        const z0 = z - len / 2, z1 = z + len / 2, Y = B0 + yo;
-        b.box(x - wid / 2, Y + 0.012, z0, x + wid / 2, Y + 0.05, z1, body);
-        b.box(x - wid / 2 + 0.006, Y + 0.05, z0 + len * 0.08, x + wid / 2 - 0.006, Y + 0.085, z0 + len * 0.32, cabin);
-        for (const zz of [z0 + len * 0.18, z1 - len * 0.2]) for (const s of [-1, 1]) b.box(x + s * wid / 2 - 0.008, Y, zz - 0.02, x + s * wid / 2 + 0.008, Y + 0.04, zz + 0.02, '#2a2a2e');
-        if (extra) extra(z0, z1);
+      // the app's own car and van (APP_CAR / APP_VAN), parked along z: the front towards the road
+      // (back: towards the back of the lot); yo lifts it (a car park's deck)
+      model(x, z, boxes, yo = 0, back = false) {
+        const Y = B0 + yo;
+        for (const [bx, by, bz, w, h, d, c] of boxes) {
+          const z0 = back ? z + bx : z - bx - w, z1 = back ? z + bx + w : z - bx;
+          b.box(x + bz, Y + by, z0, x + bz + d, Y + by + h, z1, c);
+        }
       },
+      car(x, z, o = {}) {
+        const kind = o.kind || (b.rng() < 0.12 ? 'sport' : 'sedan');
+        b.model(x, z, appCar(kind, o.color || pick(b, APP_CARS)), o.yo, o.back ?? b.rng() < 0.5);
+      },
+      van(x, z, o = {}) { b.model(x, z, appVan(o), o.yo, o.back); },
       firetruck(x, z) {
-        b.vehicle(x, z, 0.4, 0.11, '#d4372c', '#5fe0d8', (z0, z1) => {
-          b.box(x - 0.055, B0 + 0.05, z0 + 0.32 * 0.4, x + 0.055, B0 + 0.07, z1 - 0.01, '#c0c4ca');
-          for (const s of [-1, 1]) b.box(x + s * 0.03 - 0.005, B0 + 0.07, z0 + 0.14, x + s * 0.03 + 0.005, B0 + 0.08, z1 + 0.02, '#eeeeee');
-          for (let zz = z0 + 0.16; zz < z1 + 0.02; zz += 0.04) b.box(x - 0.03, B0 + 0.072, zz - 0.003, x + 0.03, B0 + 0.078, zz + 0.003, '#eeeeee');
-          b.box(x - 0.03, B0 + 0.085, z0 + 0.06, x + 0.03, B0 + 0.095, z0 + 0.075, '#3d7bff');
-        });
+        const ladder = [[-0.17, 0.2, -0.035, 0.3, 0.008, 0.006, '#eeeeee'], [-0.17, 0.2, 0.029, 0.3, 0.008, 0.006, '#eeeeee']];
+        for (let k = 0; k < 8; k++) ladder.push([-0.16 + k * 0.038, 0.2, -0.029, 0.006, 0.006, 0.058, '#eeeeee']);
+        b.van(x, z, { box: '#d4372c', cab: '#d4372c', extra: [[-0.181, 0.09, -0.0585, 0.22, 0.012, 0.117, '#eeeeee'], [0.09, 0.16, -0.03, 0.04, 0.015, 0.06, '#3d7bff'], ...ladder] });
       },
       ambulance(x, z) {
-        b.vehicle(x, z, 0.26, 0.1, '#f7f7f2', '#5fe0d8', (z0, z1) => {
-          b.box(x - 0.05, B0 + 0.05, z0 + 0.26 * 0.33, x + 0.05, B0 + 0.1, z1, '#f7f7f2');
-          b.box(x - 0.051, B0 + 0.06, z0 + 0.1, x + 0.051, B0 + 0.072, z1, '#f2c230');
-          b.box(x - 0.025, B0 + 0.1, z0 + 0.09, x + 0.025, B0 + 0.11, z0 + 0.105, '#3d7bff');
-        });
+        b.van(x, z, { box: '#f7f7f2', cab: '#f7f7f2', extra: [[-0.181, 0.1, -0.0585, 0.357, 0.022, 0.117, '#f2c230'], [0.07, 0.16, -0.03, 0.05, 0.015, 0.06, '#3d7bff']] });
       },
-      policecar(x, z) {
-        b.vehicle(x, z, 0.22, 0.1, '#f7f7f2', '#5fe0d8', (z0) => {
-          b.box(x - 0.051, B0 + 0.025, z0, x + 0.051, B0 + 0.04, z0 + 0.22, '#1f4e9c');
-          b.box(x - 0.02, B0 + 0.085, z0 + 0.04, x + 0.02, B0 + 0.095, z0 + 0.05, '#3d7bff');
-        });
-      },
+      policecar(x, z) { b.car(x, z, { kind: 'police', back: false }); },
       // a poster on the front wall: a little picture (no text)
       poster(cx, cy, z, wv, hv, bg, fg, seed) { signs.push(signQuad({ draw: posterArt(bg, fg, seed) }, cx - wv / 2, cy, z, cx + wv / 2, cy + hv, 'n')); },
       // a name sign: text on a quad facing dir (n: the front)

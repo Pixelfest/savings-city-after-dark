@@ -3,8 +3,9 @@
 Notes for future sessions: what the Savings City app is, how its 3D city is built internally, and
 how these Tampermonkey scripts get into it. Everything here was worked out by reading the app's
 minified bundles (no source code was available) and is true for the versions seen in Nov 2026
-(bundles `index-BErtZ7Ms.js` + lazy-loaded `CityCanvas-HITv6BJv.js` + `index-CfR_kx9B.css` of 27 Nov
-2026; before that `index-CF0NHCg9.js` + `CityCanvas-kvJpXrfx.js` of 26 Nov, `index-Cj0dj4Sy.js` +
+(bundles `index-CfpD9v2e.js` + lazy-loaded `CityCanvas-Cbw4TX6E.js` + `index-CfR_kx9B.css`, brought in on 8 Dec
+2026 – the CSS unchanged, the scripts kept working without changes; before that `index-BErtZ7Ms.js` +
+`CityCanvas-HITv6BJv.js` of 27 Nov, `index-CF0NHCg9.js` + `CityCanvas-kvJpXrfx.js` of 26 Nov, `index-Cj0dj4Sy.js` +
 `CityCanvas-CcnEJIm2.js` of 25 Nov,
 `index-CuJOOrbL.js` + `CityCanvas-D7u1hgTg.js`, and `CityCanvas-D-BN8eQV.js`).
 Minified names (`Jf`, `Q`, `qp` …) change with every app build – find things by their shape/strings.
@@ -34,8 +35,8 @@ placeholder `https://your-savings-city-host.example/`.
 - The 3D code is in a lazily loaded chunk (`assets/CityCanvas-*.js`); it is not in a "Save page as"
   download – fetch it separately (DevTools → Network) when you need to read it.
 - A copy of the app is in `app/`: `Savings City.html` + `Savings City_files/`
-  (`index-BErtZ7Ms.js` = React app + shared code, `CityCanvas-HITv6BJv.js` = three.js r186 and the
-  whole city/traffic/rendering code, `index-CfR_kx9B.css` – all 27 Nov 2026; logo and the HTML's
+  (`index-CfpD9v2e.js` = React app + shared code, `CityCanvas-Cbw4TX6E.js` = three.js r186 and the
+  whole city/traffic/rendering code, `index-CfR_kx9B.css` – 8 Dec 2026; logo and the HTML's
   references were updated to them). The copy is anonymised: the real host is replaced by the placeholder, the
   project names in the saved page are made up and the totals are those of the test city. The local
   runner picks up whatever `index-*.js` / `index-*.css` is there. Search it rather than reading it:
@@ -1287,6 +1288,17 @@ script needed no change: a public building looks like a project to everything th
   cars within 0.4 wrecked and within 0.9 set alight (`igniteCar`: they explode a few seconds later),
   pumps within `CHAIN` fused (0.18 + 0.6 s per tile), and the spot burns for `BURN_TIME` s (walk-mode
   fire cubes, core black smoke). Delays run in game time (`queue`). Event `sc:pump-exploded`.
+- **Vehicles (landmarks 1.4)** are the app's own models, box for box: `appCar(kind, colour)` = CityCanvas
+  `Hg` (sedan 0.22 × 0.105, 0.115 high, wheels 0.044; kinds sedan / police / taxi / sport, palette `kg`,
+  sport 12 %), `appVan(o)` = `Vg` (0.36 × 0.115, white box 0.2 high, orange cab; `box: null` drops the
+  box, `cab`, `extra` boxes). Boxes are `[x, y, z, w, h, d, colour]` with the front at +x, as in the
+  bundle (`$(…)`); `b.model` turns them to lie along z, the front to the road (`back` flips it). The
+  fire engine, ambulance and tanker are vans with extra boxes; the police car is the app's. The car
+  park's storeys are `FL` (0.22) high. Find `Hg` / `Vg` again by shape: `sedan:${…}`, `#5fe0d8`, `.36`.
+- Car tyres is not in the loader (and not in the local runner's default list: `EXCLUDED` in
+  `local/server.js`) since 1.66; `?plugins=…,car-tyres` still loads it.
+- A `THREE.Object3D.add: object not an instance of THREE.Object3D` error in the console comes from the
+  app itself (it shows with the core alone, old and new bundles).
 - Rocket launcher 1.12: `bang(x, y, z, n, opts)` – `scale`, `puffs`, `embers`, `column`, `shake`,
   `life`, `source`; `FIRE_CAP` 900 (a station going up is ~10 bangs).
 - Test city: a blast on a building there makes people nearby panic; runners are removed when calm and

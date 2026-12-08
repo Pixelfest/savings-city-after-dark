@@ -38,7 +38,9 @@ const PLUGINS = fs.readdirSync(ROOT)
 // Load order matters a little: walk mode before the scripts that register weapons with it.
 const ORDER = ['core', 'buildings', 'bodycount', 'car-tyres', 'auto-layout', 'graphics', 'walk-mode', 'residents', 'rocket-launcher', 'flamethrower', 'cops', 'heli-crane', 'billboard', 'drive', 'nuke', 'monster'];
 PLUGINS.sort((a, b) => (ORDER.indexOf(a.id) + 1 || 99) - (ORDER.indexOf(b.id) + 1 || 99));
-const DEFAULT_PLUGINS = opt('plugins', PLUGINS.map((p) => p.id).join(','));
+// Scripts the loader leaves out for now (still loadable with ?plugins=…).
+const EXCLUDED = ['car-tyres'];
+const DEFAULT_PLUGINS = opt('plugins', PLUGINS.filter((p) => !EXCLUDED.includes(p.id)).map((p) => p.id).join(','));
 
 function pickPlugins(query) {
   const list = query.has('plugins') ? query.get('plugins') : DEFAULT_PLUGINS;
