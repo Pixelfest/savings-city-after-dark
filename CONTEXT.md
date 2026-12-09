@@ -266,6 +266,9 @@ Explosions are real point lights (setting "Licht van explosies": Uit / Licht / L
   adding/removing/hiding lights or switching `castShadow` recompiles every shader. Only the first casts
   shadows; its `shadow.autoUpdate` is off and `needsUpdate` is set once per frame while it's busy, so the
   cube (6 renders) is drawn once per frame and not at all when nothing explodes.
+  The cube is also drawn once as soon as the light exists: every lit shader samples it, and with no
+  texture there WebGL refuses the draw calls (no error in the console) – in 1.8 the whole city was
+  gone until the first explosion.
 - Something that should not block explosion light (the nuke's mushroom cloud, which the fireball sits in)
   gets a `customDistanceMaterial` that writes nothing: the point-light shadow pass uses that material,
   the sun's pass doesn't.

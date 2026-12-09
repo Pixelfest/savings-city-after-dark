@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.8
+// @version      1.9
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1305,7 +1305,9 @@
         L.castShadow = want === 2 && i === 0;                    // only the strongest burst casts shadows
         L.shadow.mapSize.set(LIGHT_SHADOW_MAP, LIGHT_SHADOW_MAP);
         L.shadow.bias = -0.002; L.shadow.normalBias = 0.01; L.shadow.radius = 2;
-        L.shadow.autoUpdate = false; L.shadow.needsUpdate = false;
+        // draw the shadow cube once right away: every lit shader samples it, and with no texture
+        // there WebGL refuses the draw calls – the whole city (buildings, roads) disappears (1.8)
+        L.shadow.autoUpdate = false; L.shadow.needsUpdate = L.castShadow;
         L.position.set(0, -100, 0);
         scene.add(L);
         pool.push(L);
@@ -1351,7 +1353,7 @@
           const L = pool[i], b = list[i];
           if (!b) {
             if (L.intensity !== 0) { L.intensity = 0; L.position.set(0, -100, 0); }
-            L.shadow.autoUpdate = false; L.shadow.needsUpdate = false;
+            L.shadow.autoUpdate = false; L.shadow.needsUpdate = L.castShadow && !L.shadow.map;   // until the cube exists
             continue;
           }
           const reach = Math.max(LIGHT_REACH_MIN, b.radius * LIGHT_REACH);
