@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.43
+// @version      1.44
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -56,6 +56,7 @@
   const BULLET_SPEED = 40;        // tiles per second: very fast, but you can still see it fly
   const BULLET_SIZE = 0.007;      // thickness of the bullet
   const BULLET_LENGTH = 0.06;     // stretched along its flight, so it reads as a streak
+  const BULLET_MIN_DIST = 0.05;   // tiles (1 m ≈ 0.05 tile): a bullet closer to you than this is not drawn – right at the muzzle it covered the view as a grey square
   const BULLET_HOLES = true;      // leave a hole where a bullet hits a building
   const HOLE_SIZE = 0.012;        // diameter of a bullet hole
   const MAX_HOLES = 500;          // the oldest disappear after this many
@@ -1337,6 +1338,9 @@
       if (!b) continue;                                            // (an arrival before this one cleared the list)
       b.t = Math.min(b.len, b.t + BULLET_SPEED * dt);
       b.mesh.position.set(b.start.x + b.dir.x * b.t, b.start.y + b.dir.y * b.t, b.start.z + b.dir.z * b.t);
+      // only drawn once it is at least BULLET_MIN_DIST away from you (the hit still happens at the end)
+      const p = b.mesh.position;
+      b.mesh.visible = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z) >= BULLET_MIN_DIST;
       if (b.t >= b.len) { b.mesh.removeFromParent(); bullets.splice(i, 1); b.onArrive(); }
     }
   }
