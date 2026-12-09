@@ -50,6 +50,13 @@ things by their shape/strings.
   top right (menu row; the building's details card `.info-card` opens below it), `.hz-bc` bottom
   centre (Nieuw project / Wegen / Water), `.hz-br` zoom and rotate. The keys 1–9 open the bottom
   bar's tools (the app's `keydown` on window, bubbling; not in inputs, not with Ctrl/Alt/Meta).
+- The Stadstour (the tour, core setting 'stadstour'): its button is `.tour-control` with a `#tour-panel`
+  (the `.tour-control` of the Instellingen button has `#graphics-panel` – don't hide that one). The tour is
+  the route `<city>/stadstour` (`go('tour')` = replaceState; the app's `co` table maps `city`/`overview`/
+  `tour` to path segments, and `#/stadstour` is read at start). It starts from the T key (window keydown,
+  bubbling) and from "Vanzelf starten" after idle minutes, stored as `localStorage['citysaver:tour']`
+  = `{ auto, minutes }` (default auto on, 5 minutes). Core 1.14 hides the button, stops T, reads that key
+  back with `auto: false` and rewrites `/stadstour` addresses while the setting is off.
 - Selecting: the view (`scCore.view()`) listens to `pointerdown/move/up` on its canvas. pointerdown
   keeps `view.down = { x, y, button, ground, dragging }` (and captures the pointer), a move of more
   than 5 px sets `dragging` (the map pans), pointerup clears `down` and – if it wasn't a drag, in
