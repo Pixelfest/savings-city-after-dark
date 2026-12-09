@@ -1,0 +1,96 @@
+# Public buildings, chains and exploding pumps
+
+## Public buildings (savings-city-landmarks 1.2)
+
+A town hall, church, mosque, library, cinema, stadium, hospital, fire station, police station,
+school, windmill and two statues, placed on open space. No app code is changed and the buildings
+script needed no change: a public building looks like a project to everything that breaks things.
+
+- **Free tiles** come from the app's city view (`scCore.view()`): `placed` (`gx, gy, fp.w, fp.d`;
+  `fp.w` is the x extent, `fp.d` the y extent – `fp.rows` has `w` strings of `d` characters), the
+  tiles the app paves or parks on between projects (`context.paving[].tile`, `context.parking[].tile`,
+  kinds `square` / `alley` / parking), `water`, the welcome sign (`app().n`, ±3 tiles), and the
+  bounds of `christmasDecor` and `billboard`. The view also has `treeSpots`, `bushSpots`, `solids`,
+  `obstacles`, `lotKeepOff` (boxes `{ x, z, angle, hu, hv }`), `lamps`, `greenery` (+ `greeneryKey`).
+  A lot is a free rectangle with no road line inside it and its front along a road (`facing` as for
+  projects: 0 N = line y = gy, 1 E = x = gx + w, 2 S = y = gy + d, 3 W = x = gx). Placed one at a
+  time in `DEFS` order, scored by distance from the centroid of the projects' tiles against a wanted
+  distance (`center` 0, `any` 0.5 R, `edge` 0.85 R), GAP tiles apart (statues may touch). The plan is
+  redone when `placed` / roads / water / paving change; a building whose id (kind + tile + facing)
+  stays is kept as it is (also in ruins).
+- **Model:** an invisible group with `userData.projectId` and one indexed facade-material mesh of
+  quads (4 walls + top per box, the app's window mapping `u` = along / bay, `v` = y / storey) – the
+  masses `readMasses` reads; parts that aren't boxes get "ghost" boxes there only (stepped under
+  gable roofs and spires, so their chunks keep the shape). What you see is a non-indexed mesh in the
+  same facade material (vertex colours, `uv` (0.04, 0.96) for plain surfaces): when the building is
+  swapped for chunks, the buildings script's `removeIn` hides its triangles above y 0.036 inside the
+  footprint + 0.08, as with the app's city blocks, and the nuke sweeps it like any other mesh. Keep
+  masses ≥ 0.3 from a lot's edge (sidewalks, street lamps) and make every mass touch the ground or
+  another mass (the support graph drops floating ones).
+- **Extras** (name signs on canvas textures with an unlit material, the windmill's sails) are in
+  their own group: hidden when `scBuildings.covers(id)` or the nuke claimed it (`state(id).claimed`,
+  asked twice a second – `state()` counts every piece); the sails drop flat in front of the mill.
+- The app's trees and bushes on the lots (instances in `view.greenery`) get a zero matrix, again
+  when `greeneryKey` changes.
+- **Placement (1.2):** `DEFS` entries can have `count(n)` (instances for n projects), `fill`
+  (between buildings: skipped without a project/landmark tile in the ring around the lot, scored by
+  how much of that ring is buildings, pulled less to its wanted distance, no GAP zone of its own),
+  `front: false` (no road needed: parks), `likes` (−1.5 within 3 tiles of one of those kinds) and
+  `spread` (min. distance to its own kind). Each lot gets `m` = room on its left/right/back: 0.3 where
+  a road runs on that side, else 0.08 (so shops stand wall to wall). Local sides → world sides: right
+  = (f + 1) % 4, back = (f + 2) % 4, left = (f + 3) % 4. Builders get `b.rng()` (seeded by the id),
+  `b.w`, `b.d`, `b.m`, `b.H`. A model without masses (a small park) gets no `projectId`.
+- **The tower** is placed first (`pref: 'center'`). Its top `b.H` = the highest world y of the
+  facade-material meshes in `view.buildings` + 0.5 (10 m); the height is part of its id.
+- **No names:** signs are coloured panels with a trim (`signMesh`); text is drawn only with
+  `keep: true` (the stadium's scoreboard).
+- **Undersides:** every box, gable, pyramid and cylinder that doesn't stand on the lot (y0 > 0.036)
+  gets a bottom face, so nothing is open seen from below in walk mode.
+- **Door:** the group's `userData.scDoor = { x, z, facing }` (middle of the front, on the road line);
+  walk mode's `doorStart` uses it, and its fallback for groups without a door now starts 0.45
+  outside the wall instead of on it.
+- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`; since 1.3 also
+  `only(kinds | null)` (plan only those kinds – the test city has room for little else), `pumps()`,
+  `boom(i)`, `burning()`.
+
+### Chains and exploding pumps (landmarks 1.3, rocket launcher 1.12)
+
+- New kinds, placed right after the stadium so they get a spot first: `furniture` (4×3, edge: a
+  blue box with a yellow band, a yellow entrance, a car park), two `petrol` (spread 8), two
+  `supermarket` (always 2 now), `burger`, `chicken`, `fastfood` (2×2, each with a drive-through
+  lane: `driveThru`) and `discounter` (3×2, a monopitch roof drawn with `b.quad`, ghost boxes under
+  it). Look-alikes of chains by shape and colour only: no names, no logos (signs are blank panels).
+  The full local city still fits every landmark.
+- Builder additions: `b.quad`, `b.mansard(x0, z0, x1, z1, y0, y1, inset, cols, stripe, top)` (sloped
+  sides, in stripes of `cols` when `stripe` > 0) and `b.piece(kind, at, fn)`: what `fn` draws goes
+  into a mesh of its own (extraMat), pivot `at` (no masses in it). Kinds: `spin` (turns around y:
+  the burger and the bucket on their poles), `pump`, `tanker`. Pieces are in the extras group; when
+  the building is in chunks they're hidden, except pumps (they go up instead; with the nuke they're
+  hidden).
+- **Pumps** (`pumps`, state `ok` → `fuse` → `boom`, or `gone`): set off by 3 bullets (walk-mode
+  target: a ray against the piece's bounding box; a rocket hit at once), a damage event within its
+  radius + `PUMP_REACH` (not `source` `petrol` / `nuke`), an `sc:blast` within its knock radius (burning
+  cars), driving into one (`scDrive.car` within 0.08), or the station shown as chunks (all remaining
+  pumps, 0.3–1.9 s apart). A fuse sprays sparks. `boom`: the pump becomes a black squashed stump;
+  `scRockets.bang` three times (scale 2.8 on the ground, 0.6× at 0.15 s higher up, 0.55× at 0.38 s on
+  top; the tanker 1.4×), a `blast` damage event (`hits: 2`, radius 0.3) for the canopy and shop,
+  `gibAround` / `blast` for people, `sc:blast` (`source: 'petrol'`), trees and lamps knocked over,
+  cars within 0.4 wrecked and within 0.9 set alight (`igniteCar`: they explode a few seconds later),
+  pumps within `CHAIN` fused (0.18 + 0.6 s per tile), and the spot burns for `BURN_TIME` s (walk-mode
+  fire cubes, core black smoke). Delays run in game time (`queue`). Event `sc:pump-exploded`.
+- **Vehicles (landmarks 1.4)** are the app's own models, box for box: `appCar(kind, colour)` = CityCanvas
+  `Hg` (sedan 0.22 × 0.105, 0.115 high, wheels 0.044; kinds sedan / police / taxi / sport, palette `kg`,
+  sport 12 %), `appVan(o)` = `Vg` (0.36 × 0.115, white box 0.2 high, orange cab; `box: null` drops the
+  box, `cab`, `extra` boxes). Boxes are `[x, y, z, w, h, d, colour]` with the front at +x, as in the
+  bundle (`$(…)`); `b.model` turns them to lie along z, the front to the road (`back` flips it). The
+  fire engine, ambulance and tanker are vans with extra boxes; the police car is the app's. The car
+  park's storeys are `FL` (0.22) high. Find `Hg` / `Vg` again by shape: `sedan:${…}`, `#5fe0d8`, `.36`.
+- Car tyres is not in the loader (and not in the local runner's default list: `EXCLUDED` in
+  `local/server.js`) since 1.66; `?plugins=…,car-tyres` still loads it.
+- A `THREE.Object3D.add: object not an instance of THREE.Object3D` error in the console comes from the
+  app itself (it shows with the core alone, old and new bundles).
+- Rocket launcher 1.12: `bang(x, y, z, n, opts)` – `scale`, `puffs`, `embers`, `column`, `shake`,
+  `life`, `source`; `FIRE_CAP` 900 (a station going up is ~10 bangs).
+- Test city: a blast on a building there makes people nearby panic; runners are removed when calm and
+  the held crowd isn't topped up, so they're simply gone (not counted as deaths). Test killing with
+  the first explosion.

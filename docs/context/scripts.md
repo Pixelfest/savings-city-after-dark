@@ -1,0 +1,189 @@
+# How the scripts talk to each other: the core, the damage bus, events, smoke, bits
+
+## Scripts and how they talk to each other
+
+| Script | Exposes / uses |
+|---|---|
+| core | `window.scCore`: `settings` (`define({ id, label, min, max, step, value, format, help })`, or `type: 'toggle'`, or `options: [names]` (value = index), `reload: true` = applies after a reload; `get`, `set`, `onChange`; popup from a menu button with tabs (`SETTINGS_TABS` in core 1.12: Graphics and Overig, each two columns of sections; a setting not listed there goes to the tab named by its `tab` field or the last tab, in section `group` or Overig; last tab in localStorage `sc-settings-tab`), stored in localStorage `sc-settings`), `detail()` → `{ level 1…5, factor 1…16 }` (scripts multiply piece budgets by it), `renderer`, `scene`, `camera` (the app's orthographic one), `classes()`, `city` / `onCity(fn)`, `traffic()`, `out(ctx)` / `audio()` (sound), `onFrame(fn(dt, now))`, `smoke(kind, x, y, z, opts)` / `smokeStats()`, `puff(x, y, z, opts)`, `damage(ev)` / `onDamage(fn)`, `isFacade(m)`, `projectOf(o)` |
+| buildings | `window.scBuildings` (see "Solid buildings"); handles `damage` events of kind `blast` / `impact` (crater + hit) and `push` (pushed over) |
+| walk mode | `window.scWalk` (hit tests, effects, sounds, props, cars) and `window.scWalkWeapons.push(def)` for plugin weapons; listens to `sc:geometry-changed` (rebuild walls) |
+| residents | `window.scResidents` = `{ hit, knockDown, behead, gib, gibAround, alarm, blast, people, ignite, igniteAround, burning, skin, … }`. Since 2.0 `people` = the app's pedestrians + ours (a fresh array), and every call that takes a person accepts the **object or the id** (`hit().index` is the id, stable over time; see "People" below) |
+| drive | uses `scWalk.setDriver` / `onKey` / `setHelp` / `note` / `parkedCars`; takes traffic cars (`car.scTaken = true`, held and proxy hidden); `window.scDrive` = `{ driving, car, getIn, getOut, place }` (camera always behind the car; `car.jumping` during the Tesla jump: Space, the app's barrel roll – `startBarrelRoll`, 1.2 s, 0.16 up, one roll around the length – redone on our own car mesh; Shift is the handbrake) |
+| billboard | shootable via `scWalk.addTarget`, listens to `sc:blast`; `window.scBillboard` = `{ tilesLeft, postsLeft, center }` |
+| cops | `window.scCops` = `{ hearts, dead, officers, cars, spawnCar, hurt, burgers, skin, freeze, placeAt, ignite }` |
+| flamethrower | registers weapon `flamethrower` (`auto: true`, fires every 0.05 s while held); its fire blobs are one InstancedMesh (unlit); sets residents in a cone along the stream alight (`scResidents.ignite`) |
+| rocket launcher | registers weapon `rocket` with walk mode; every explosion is `scCore.damage({ kind: 'blast', … })`; while it's the selected weapon (`scWalk.weapon`), cuts the building under the crosshair ahead (`scBuildings.prepare` / `expect(p, r, { dir, prio: 'aim' })`), and again when it fires (`prio: 'fire'`) |
+| black hole | registers weapon `blackhole` (key 7); takes people via `scResidents.skin(p, 'blackhole')` / `scCops.skin(i, 'blackhole')`, traffic cars (`scBurst`, proxy hidden, moved off the map like drive's `hideGhost`), props via `scWalk.takeProp`; buildings via `scBuildings.well`; `window.scBlackhole` test hooks |
+| cryo | registers weapon `cryo` (key 8, `auto`); takes residents via `scResidents.skin(p, 'frozen')` and draws them as statues, freezes officers with `scCops.freeze(i)` (a handle: `x, z, h`, `frost(f)`, `gone`, `shatter()`), ices traffic cars (taken like drive does: `scTaken`, proxy hidden, moved off the map); statues are shootable (`scWalk.addTarget`), listen to `sc:blast` / `sc:crush`; `window.scCryo` test hooks |
+| balloon | registers weapon `balloon` (key 9); takes residents via `scResidents.skin(p, 'balloon')`, officers via `scCops.skin(i, 'balloon')`; `scWalk.addTarget` (shooting a balloon pops it), listens to `sc:blast`; `window.scBalloon` test hooks |
+| monster | `scBuildings.list()` / `alive()` / `collapse(bd, { at, push, force, spread })`; dust from `scCore.puff` |
+| meteors | `scBuildings.list()` / `near()` / `prepare()` / `crater()` / `collapse()`, `scResidents.gibAround` / `blast` / `avoid` / `alarm`, `scWalk.wreck` / `igniteCar` / `propsNear` / `knockProp`, `scCore.lampsOut` / `smoke`; sends `sc:blast` and `damage({ kind: 'meteor' })`; `window.scMeteors` test hooks |
+| aliens | `scBuildings.list()` / `prepare()` / `alive()` / `covers()` / `ray()` / `crater()` (never `collapse`), `scResidents.people` / `skin(p, 'ufo')` / `alarm`, `scCops.officers()` / `skin(i, 'ufo')`, `scCore.smoke` / `audio`; Rampen entry `aliens`; `window.scAliens` test hooks |
+| landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`; `window.scLandmarks` = `{ list, plan, refresh }` |
+| snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
+| nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
+| car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
+
+Events: `window.dispatchEvent(new Event('sc:geometry-changed'))` after changing buildings, so walk
+mode rebuilds its collision grid (expensive – do it once per change, not per frame/hit).
+
+More events (CustomEvent on `window`, data in `detail`) – scripts announce, others listen:
+
+| Event | Sent by | detail |
+|---|---|---|
+| `sc:walk` | walk mode | `{ walking }` on start/stop |
+| `sc:shot` | walk mode | `{ x, y, z, weapon }` every shot of yours (cops respond) |
+| `sc:blast` | walk mode (car explosion, `blastResidents` for rockets), cops (their own cars), meteors (`source: 'meteor'`) | `{ x, y, z, gib, knock, panic }` radii |
+| `sc:crush` | buildings (a building coming down), heli-crane (a crane falling), drive (running officers over) | `{ x0, z0, x1, z1, margin }` something coming down |
+| `sc:kill` | residents, cops, walk mode (car occupants), nuke (car occupants), heli-crane (pilot) | `{ x, z, cause, who }` every death (bodycount) |
+| `sc:car-exploded` | walk mode (also via `wreck()`), nuke, cops, black hole | `{ x, z }` (cops) |
+| `sc:damage` | core (every `scCore.damage(ev)`) | the damage event: `{ kind: 'blast' \| 'impact' \| 'push' \| 'crush' \| 'meteor', x, y, z, radius, power, dir, n, source }` (buildings ignore `meteor`: the meteor script breaks buildings itself) |
+
+Walk mode 1.20 also gives `scWalk.player` (x, y = eye, z, yaw, pitch), `leave()`, `blocked(x, z)`,
+`tracer(start, end, cb)`, `addTarget({ hit(o, d, max), onHit(h, d, weapon) })` (things you can
+shoot, e.g. officers; rockets check them via `hitTargets`), `blackSmoke(x, y, z, opts)`,
+`moveTo(x, z)` and `lookAt(x, y, z)` (handy in tests). `spawn(kind, …, { fade: true, alpha, rise,
+drag, flat, grow })` makes smoke puffs; since walk mode 1.28 every smoke/dust spawn (`smoke`,
+`blacksmoke`, `dust`, anything with `fade`) goes to the core's solid puffs (see "Smoke and dust"),
+other kinds (fire, debris, sparks…) are still small cube meshes. Walk mode 1.28: `scWalk.weapon`. Walk mode 1.29: double-click open ground (no road or building within
+`OPEN_GROUND` = 1 tile) in the normal view to start walking there, facing the middle of the city
+(the centre of the box around all roads and buildings). Residents 1.10: `crush(x0, z0, x1, z1)`,
+`killInside(x, z, r)`, `deaths`; residents remember where they are inside a building (`insideAt`).
+
+Walk mode 1.26: `scWalk.setDriver({ step(dt, keysHeld, mouseMove) → { x, z, eye, yaw, pitch, roll?, cam? } })`
+hands moving and the camera to another script (null gives it back; the weapon is put away, eye
+height restored), `onKey(fn(code, e) → handled)` sees keys first (not Escape), `setHelp(text|null)`,
+`note(text, ms)` (the small notice), `parkedCars()`. Traffic `car.parked` is a countdown in seconds
+(Infinity = held for good); a car stands still while it's set.
+Traffic avoids a car by its street, not its position: it queues behind cars on the same
+`from>to` street (or the next one) with a larger `s`, and overtakes parked ones when it can. `place()`
+recomputes `x, z, heading` from `from, to, s, lane` (lane offset `lane × 0.075` to the right). Node
+ids are `"x,y"` strings. On a road-network change, cars whose street no longer exists are dropped.
+The drive script uses this: a car you parked in a lane is a parked traffic car at that spot.
+
+## Core and the damage bus
+
+`savings-city-core` sets up once what every script used to copy: the devtools hook (renderer,
+scene, camera), borrowed three.js classes, the `/api/city` data, the traffic list, the sound output,
+one `requestAnimationFrame` loop and dust puffs. Scripts look `window.scCore` up when they need it
+(never at load time). Something that has to be registered at page start (a render hook, the
+geometry trap) goes through `whenCore(fn)`: `window.scCoreWaiting.push(fn)` when the core isn't
+there yet, run as soon as it is – so the order scripts are installed in doesn't matter as long as
+all run at document-start. Core 1.5: `onDraw(fn(scene, camera, draw) → handled)` – the last step
+of every render call, including the ones onRender hooks make with their `render` (so walk mode's
+frames get it too); `onRenderer(fn(renderer))` – right when the renderer is created, before the
+app configures it. Core 1.1 also has `onRender(fn(scene, camera, render) → handled)` (walk
+mode draws with its own camera there), `overlay` (the app's selection/hover layer),
+`onGeometryProto(fn)` (BufferGeometry's prototype; walk mode and car tyres patch it) and `app()`
+(the app's helpers, found by code shape). All scripts use the core now, except the bodycount,
+season toggle and billboard, which need none of it (the billboard uses walk mode's classes).
+No script hooks `__THREE_DEVTOOLS__`, `Response.prototype.json`, `Array.prototype.forEach` or the
+`isBufferGeometry` trap itself any more – add new needs to the core instead.
+
+Breaking things goes through `scCore.damage(ev)`: a weapon or disaster says what happens (a blast
+at a point, a push in a direction), whatever can break registers `onDamage(fn)` and decides for
+itself (so far: buildings). A new way to destroy stuff only needs to send damage events.
+
+## Smoke and dust (core 1.3)
+
+`scCore.smoke(kind, x, y, z, opts)` – kinds `dust`, `blacksmoke`, `smoke` (and `exhaust`, used
+internally). One `InstancedMesh` of a flat-shaded icosahedron (radius 0.5, Lambert, white ×
+instance colour) per kind, fixed capacity (1600/1600/500/600), a ring buffer: when full, the oldest
+puff's slot is reused. Per puff 18 floats in one `Float32Array` (position, velocity, age, life, size,
+grow, rise, drag, flat, thin, wind, colour) plus a random rotation (9 floats, made once per slot);
+per frame a handful of multiplications per puff (velocity settles with `1 / (1 + drag·dt)` towards
+`rise` + wind, size grows `1 − (1 − f)²`, pops in over the first 6 %, shrinks away over the second
+half of its life and over the last 0.7 tiles below `SMOKE_TOP` = 1.5 tiles ≈ 30 m, where it is
+removed), the matrix and colour (towards the kind's "thin" colour as it ages) written straight into
+the instance arrays, uploaded up to the highest live slot. Dead slots get a zero matrix; `count`
+is the highest live slot + 1, 0 when none (no draw call). Solid (no transparency): no sorting, no
+overdraw; `alpha` makes a puff smaller and lighter instead. Opts as walk mode's fade puffs: `vx, vy,
+vz, size, grow, life, delay, rise, drag, flat, alpha, wind, color`. `scCore.puff` is a `dust` puff.
+The meshes have `userData.scSmoke` (kind) and `scPuff` (the nuke skips them).
+Core 1.11: two more per-puff opts (20 floats per puff now): `top` (tiles: the height it may climb to
+before it's gone, default `SMOKE_TOP`) and `hold` (0…1: the part of its life it keeps its size
+before shrinking away, default 0.5). The rocket launcher's smoke column uses `top: 6`, `hold: 0.7`.
+
+Rocket launcher 1.9 – the fireball: its own `InstancedMesh` (`sc-rocket-fireball`, cap 400) of an
+80-face ball with a baked per-face shade (vertex colours) and an unlit material; per instance a
+colour from a temperature ramp (white-yellow → orange → red → soot). Each explosion adds 44 balls
+(folded away from the hit surface's normal, braking hard, then climbing), 8 burning embers (fire
+cubes + black smoke trails), a dust ring (ground hits), a column emitter (black smoke for 1.2 s since 1.10,
+thinning out), an `scLightBursts` entry (1.6 s) and a short CSS shake of the renderer's canvas. A
+ball that burns out becomes a black smoke puff of its size. Driven by `scCore.onFrame` while
+anything is alive; `window.scRockets.fire(start, d)` fires a rocket and `bang(x, y, z, n)` sets off a fireball (tests; the alien invasion calls it with the wall normal n).
+
+Cops 1.18: setting `cops` (toggle "Politie", default on, in Stad). Off: `sc:shot` is ignored (no
+response, no spawned cars), `clearAll()` removes the officers who are out, hearts hidden, `hurt()` does
+nothing. `scCops.placeAt` (the test city) still places officers.
+The app's own exhaust (a `Points` with `aSize`/`aAlpha` and no `aColor`, white soft points sized for
+the top-down camera, only emitted in a barrel roll) is hidden and mirrored every frame as solid
+puffs of the same place and size (`APP_EXHAUST`). The app's explosion points (`aColor`: fire, smoke,
+debris of a crash) are left alone: they're one draw call already, and fire wants glow.
+With 6 burning wrecks the draw calls went from ~400 to ~170 per frame (the rest: the city, fire cubes).
+
+Sound gotcha: never name a local variable `out` in a script that uses the shared `out(ctx)` –
+residents' scream did (`const out = a.createGain()`), `out(a)` threw inside a try and fleeing
+people were silent from the sound-button change until residents 1.18.
+
+Performance of chunks: every flying chunk's vertices are recomputed on the CPU and uploaded each
+frame, so the vertex count is the cost. The nuke keeps its whole city under ~60k vertices
+(measured ~140 vertices per volume ÷ size³, ruin columns 0.8 × chunk size wide) and 1500 rubble
+cubes; a 15 kt blast over the whole local city: 1437 pieces / 53k vertices (was 7620 / 274k).
+
+Settings so far: `detail` (core; buildings: chunk budget × factor and minimum chunk size ÷ ∛factor;
+nuke: vertex budget and rubble × factor, fixed when the bomb is prepared), `hitsToCollapse`
+(buildings), `residents` (per road, respawns everyone), `carTopSpeed` (drive). Define settings at
+load time through `whenCore`, read them when needed (so a change applies to what happens next).
+
+Residents 1.16: `avoid(x, z, r, seconds)` – places to stay away from (the nuke's damage radius for
+good, rubble for 2 minutes). Nobody plans a way into one, whoever is in one walks out, doors in one
+aren't used. People in a panic still look before crossing, at their running pace (20 % don't:
+`RECKLESS`). The nuke only hurts people and cars while its wave passes (`waving(t)`); before 3.1 it
+kept knocking down everyone within its radius every frame, so the death toll kept rising.
+
+
+- Read the boxes from the facade mesh (top quads give the rect + height, wall quads give the base
+  and the UV mapping per wall).
+- Cut each box into convex chunks by random, slightly tilted planes (`split` = Sutherland–Hodgman on
+  every face + a cap polygon; `shatter` cuts the longest direction until ≤ size). Faces on the
+  box's outside get the facade UVs and colours (windows line up), inside faces are "concrete"
+  (wall colour, dusty). Precompute in time slices (generators / `setTimeout`) – it's heavy.
+- Swap: hide the original triangles (collapse them to a point) in the city block meshes – test the
+  triangle's centre against the footprint + 0.08 (roof rims stick out) – and draw all chunks in one
+  mesh with the facade material; animate chunks on the CPU (per-chunk rotation + offset), land on
+  their largest face.
+- GPU uploads: use `attribute.addUpdateRange(...)` + `needsUpdate`, **never `clearUpdateRanges()`
+  before adding** (if a frame isn't rendered in between, earlier changes are lost).
+
+## Bits: small flying pieces (core 1.13, walk mode 1.48, black hole 1.1)
+
+`scCore.bits(x, y, z, opts)` – chips, debris, sparks, leaves, blood mist. Like the smoke: one
+InstancedMesh of a unit cube per look (`lit`: Lambert, cap 6000; `glow`: unlit, cap 2500, for sparks
+and embers), a ring buffer (24 floats per piece, a random spin axis per slot), nothing drawn when
+nothing flies. Opts: `vx, vy, vz, size` (edge), `life, delay, color, glow, g` (gravity, 3), `drag`
+(0.4), `bounce` (0.3; a piece slower than 0.25 on landing rests and stops spinning), `flat` (>1: a
+flake), `spin` (rad/s; 0 none), `flutter` (0…1: sways and drifts with the wind – leaves), `streak`
+(stretched along its speed – sparks), `hold` (part of its life at full size, 0.8), `floor` (0.04).
+`scCore.bitsStats()` → `{ lit: { live, capacity }, glow: … }`. Meshes: `userData.scBits`, `scPuff`.
+- Walk mode's `spawn` sends `spark`, `leaf`, `wood`, `glass`, `debris` there (fire and flash stay
+  cubes: they grow); before 1.48 every piece was its own Mesh (a draw call each).
+- Bullet impacts (walk mode `impactFx`, `scWalk.impact(type, at, d, n)`): `wall` (also the coarse
+  wall grid), `car`, `ground` (a shot that ends on the ground with nothing else hit) – sparks along
+  the ricochet, chips around the normal, a small dust puff. People (residents and officers –
+  `other.h.cop`): `bloodMist` (`scWalk.bloodMist(at, d)`), a fine spray (× √ blood setting) plus a
+  tiny red smoke puff; it leaves no stains (the residents' drops do that).
+- Every `sc:blast` (not `source: 'yuletide'`): `BLAST_DEBRIS` pieces (× the knock radius ÷
+  `BLAST_KNOCK_RADIUS` × 0.8, clamped 0.5…1.6; meteors × 0.35, they have their own), every 5th a glowing
+  ember; trees (`tree`/`itree`, not down/gone) within knock × `LEAF_REACH` shed leaves from their
+  crown spheres (`parts` with `c, r`), up to `LEAF_MAX`, blown away from the blast, a twig now and then.
+- Black hole 1.1 – the disk on the GPU: `DISK_BITS` (2400) per hole, one InstancedMesh per hole slot
+  (made once, `visible` while in use). Per particle its constants go once into its instance matrix
+  (column 0: orbit radius, phase, 1/r^1.5, height; column 1: length, thickness; columns 2–3 identity,
+  so the normal chunks don't divide by zero). The vertex shader replaces `#include <project_vertex>`:
+  orbit angle = phase + `scBhSpin` (CPU: += dt·2.6·(1 + 3·collapse)) / r^1.5, a spiral ripple,
+  the streak along its orbit, the disk basis (`scBhB`, column-major Float32Array – a mat3 uniform
+  takes a plain array), then lensing in view space: a point behind the centre (−z) is pushed
+  out across the line of sight to θ' = (θ + √(θ² + 4E²)) / 2, E = `DISK_LENS` × r; and Doppler
+  (`vColor` × 1 + 0.7·dot(orbit direction, towards the camera)). The material chains the core's
+  unlit `onBeforeCompile` and has its own cache key (`sc-blackhole-disk|…`; graphics skips `sc-` keys).
