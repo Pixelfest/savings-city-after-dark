@@ -913,6 +913,38 @@ kept knocking down everyone within its radius every frame, so the death toll kep
 - GPU uploads: use `attribute.addUpdateRange(...)` + `needsUpdate`, **never `clearUpdateRanges()`
   before adding** (if a frame isn't rendered in between, earlier changes are lost).
 
+## Bits: small flying pieces (core 1.13, walk mode 1.48, black hole 1.1)
+
+`scCore.bits(x, y, z, opts)` – chips, debris, sparks, leaves, blood mist. Like the smoke: one
+InstancedMesh of a unit cube per look (`lit`: Lambert, cap 6000; `glow`: unlit, cap 2500, for sparks
+and embers), a ring buffer (24 floats per piece, a random spin axis per slot), nothing drawn when
+nothing flies. Opts: `vx, vy, vz, size` (edge), `life, delay, color, glow, g` (gravity, 3), `drag`
+(0.4), `bounce` (0.3; a piece slower than 0.25 on landing rests and stops spinning), `flat` (>1: a
+flake), `spin` (rad/s; 0 none), `flutter` (0…1: sways and drifts with the wind – leaves), `streak`
+(stretched along its speed – sparks), `hold` (part of its life at full size, 0.8), `floor` (0.04).
+`scCore.bitsStats()` → `{ lit: { live, capacity }, glow: … }`. Meshes: `userData.scBits`, `scPuff`.
+- Walk mode's `spawn` sends `spark`, `leaf`, `wood`, `glass`, `debris` there (fire and flash stay
+  cubes: they grow); before 1.48 every piece was its own Mesh (a draw call each).
+- Bullet impacts (walk mode `impactFx`, `scWalk.impact(type, at, d, n)`): `wall` (also the coarse
+  wall grid), `car`, `ground` (a shot that ends on the ground with nothing else hit) – sparks along
+  the ricochet, chips around the normal, a small dust puff. People (residents and officers –
+  `other.h.cop`): `bloodMist` (`scWalk.bloodMist(at, d)`), a fine spray (× √ blood setting) plus a
+  tiny red smoke puff; it leaves no stains (the residents' drops do that).
+- Every `sc:blast` (not `source: 'yuletide'`): `BLAST_DEBRIS` pieces (× the knock radius ÷
+  `BLAST_KNOCK_RADIUS` × 0.8, clamped 0.5…1.6; meteors × 0.35, they have their own), every 5th a glowing
+  ember; trees (`tree`/`itree`, not down/gone) within knock × `LEAF_REACH` shed leaves from their
+  crown spheres (`parts` with `c, r`), up to `LEAF_MAX`, blown away from the blast, a twig now and then.
+- Black hole 1.1 – the disk on the GPU: `DISK_BITS` (2400) per hole, one InstancedMesh per hole slot
+  (made once, `visible` while in use). Per particle its constants go once into its instance matrix
+  (column 0: orbit radius, phase, 1/r^1.5, height; column 1: length, thickness; columns 2–3 identity,
+  so the normal chunks don't divide by zero). The vertex shader replaces `#include <project_vertex>`:
+  orbit angle = phase + `scBhSpin` (CPU: += dt·2.6·(1 + 3·collapse)) / r^1.5, a spiral ripple,
+  the streak along its orbit, the disk basis (`scBhB`, column-major Float32Array – a mat3 uniform
+  takes a plain array), then lensing in view space: a point behind the centre (−z) is pushed
+  out across the line of sight to θ' = (θ + √(θ² + 4E²)) / 2, E = `DISK_LENS` × r; and Doppler
+  (`vColor` × 1 + 0.7·dot(orbit direction, towards the camera)). The material chains the core's
+  unlit `onBeforeCompile` and has its own cache key (`sc-blackhole-disk|…`; graphics skips `sc-` keys).
+
 ## Testing without the real app
 
 **Preferred (since 25 Nov 2026): the local app.** `node local/server.js --port 8123 &` serves the

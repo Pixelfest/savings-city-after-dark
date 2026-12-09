@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – black hole grenade (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.0
+// @version      1.1
 // @description  Adds a black hole grenade to walk mode (key 7, click to throw): a dark marble that rolls to a stop and opens into a black hole with a glowing accretion disk. It pulls in people, police officers, cars, trees, lamps, benches and building chunks on a growing spiral – people stretch into long strands as they cross the horizon – and after a few seconds it collapses and spits everything back out, mangled.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -16,7 +16,9 @@
  * - The throw: a dark marble with a violet glow leaves your hand along the crosshair, bounces off
  *   walls and rolls along the ground. FUSE seconds after the throw it rises to HOVER and opens.
  * - The hole: a black ball (the horizon) with a glowing rim and an accretion disk of hot streaks
- *   circling it (white near the middle, orange and red further out, faster inside). Dust and grit
+ *   circling it (white near the middle, orange and red further out, faster inside). Since 1.1 the
+ *   disk is thousands of particles moved on the GPU (see makeDisk), bent around the hole by
+ *   lensing (the far side shows as an arc over and under it) and brighter on the approaching side. Dust and grit
  *   from the ground spiral into it. It grows for GROW seconds and lives LIFE seconds.
  * - Nobody notices it: people walk on as if nothing happens until the pull has them.
  * - The pull reaches further and further (up to REACH). Whatever it reaches is taken out of the
@@ -62,7 +64,10 @@
   const SPIT_SPEED = 3.2;          // tiles/s things fly back out at (at most)
   const MAX_HOLES = 3;
   const MAX_BODIES = 180;          // people, cars and props in flight at once (all holes)
-  const DISK_BITS = 260;           // streaks in an accretion disk
+  const DISK_BITS = 2400;          // particles in an accretion disk (moved on the GPU: they cost no CPU time)
+  const DISK_LENS = 1.7;           // × the hole's radius: how far light from behind it is bent around it (the far side of the disk arcs over and under the hole)
+  const DISK_WARP = 1;             // how much the disk ripples (spiral waves through it)
+  const DISK_DOPPLER = 0.7;        // how much brighter the side coming towards you is
   const DUST_BITS = 110;           // bits of grit spiralling in per hole
   const GORE_TIME = 25;            // seconds the spat-out remains lie there…
   const GORE_FADE = 1.2;           // …then they shrink away this fast
@@ -70,7 +75,7 @@
   const BURN_TIME = 8;             // seconds it burns
   const SCREAM_GAP = 0.25;         // seconds between two screams at least
   const VOLUME = 0.3;
-  const CAP_BOXES = 2600, CAP_BLOBS = 1600, CAP_DISK = DISK_BITS * MAX_HOLES, CAP_DUST = DUST_BITS * MAX_HOLES;
+  const CAP_BOXES = 2600, CAP_BLOBS = 1600, CAP_DUST = DUST_BITS * MAX_HOLES;
   // --------------------------------------------------------------
 
   const H_PERSON = 0.135, FLOOR = 0.038;
@@ -233,7 +238,7 @@
     const box = boxTris();
     pools.box = makePool('box', box, CAP_BOXES, true, true);
     pools.blob = makePool('blob', blobTris(), CAP_BLOBS, true, false);
-    pools.disk = makePool('disk', box, CAP_DISK, false, false);
+    for (let k = 0; k < MAX_HOLES; k++) disks.push(makeDisk(box));
     pools.dust = makePool('dust', box, CAP_DUST, true, false);
     sphereGeo = new K.Geometry();
     sphereGeo.setAttribute('position', new K.Attr(new Float32Array(sphereTris()), 3));
@@ -251,6 +256,81 @@
       p.mesh.instanceMatrix.needsUpdate = true;
     }
   }
+  // ---------- the accretion disk: thousands of particles, moved on the GPU ----------
+  // One InstancedMesh (a unit box) per hole slot. A particle never changes what it is, so its data
+  // is written once into its instance matrix (column 0: orbit radius, phase, angular speed, height;
+  // column 1: length, thickness) and the vertex shader puts it on its orbit from a few uniforms per
+  // hole (centre, the disk's tilt, the hole's size, how far it has turned, grown, collapsed). There:
+  // - the streak lies along its orbit, the disk ripples with slow spiral waves;
+  // - lensing: what is behind the hole (seen from the camera) is pushed outwards across the line
+  //   of sight, θ' = (θ + √(θ² + 4E²)) / 2 with E the Einstein radius – the far side of the disk shows
+  //   as an arc over (and under) the horizon, the way a black hole looks;
+  // - Doppler: the side orbiting towards the camera is brighter, the other side dimmer.
+  const disks = [];
+  const DISK_VERT = `
+    vec4 scP = instanceMatrix[0], scQ = instanceMatrix[1];
+    float scHr = max(scBhR, 0.02), scRR = scP.x * (1.0 - scBhCollapse * 0.75), scRad = scHr * scRR;
+    float scA = scP.y + scBhSpin * scP.z;
+    float scCa = cos(scA), scSa = sin(scA);
+    vec3 scRv = vec3(scCa, 0.0, scSa), scTv = vec3(-scSa, 0.0, scCa);
+    float scWarp = scBhWarp * sin(scA * 2.0 - scBhTime * 1.3 + scP.x * 1.7) * scHr * 0.09 * scP.x;
+    float scL = scQ.x * scRad * 0.6 * scBhGrow, scTh = scQ.y * scHr * 0.25 * scBhGrow;
+    vec3 scLoc = scRv * (scRad + transformed.x * scTh) + scTv * (transformed.z * scL) + vec3(0.0, scP.w * scHr + scWarp + transformed.y * scTh * 0.6, 0.0);
+    vec3 scW = scBhC + scBhB * scLoc;
+    vec4 mvPosition = viewMatrix * vec4(scW, 1.0);
+    vec3 scCv = (viewMatrix * vec4(scBhC, 1.0)).xyz, scO = mvPosition.xyz - scCv;
+    float scBehind = smoothstep(0.0, scHr * 1.2, -scO.z);
+    float scD = max(length(scO.xy), 1e-5), scE = scHr * scBhLens;
+    float scNew = 0.5 * (scD + sqrt(scD * scD + 4.0 * scE * scE));
+    scO.xy *= mix(1.0, scNew / scD, scBehind);
+    mvPosition.xyz = scCv + scO;
+    gl_Position = projectionMatrix * mvPosition;
+    #ifdef USE_INSTANCING_COLOR
+      float scDop = clamp(1.0 + scBhDop * dot(scBhB * scTv, normalize(cameraPosition - scW)), 0.3, 1.9);
+      vColor.rgb *= scDop;
+    #endif
+  `;
+  function makeDisk(box) {
+    const g = new K.Geometry();
+    g.setAttribute('position', new K.Attr(new Float32Array(box), 3));
+    g.computeVertexNormals();
+    const mat = new K.Basic({ color: '#ffffff' });
+    const U = { scBhC: { value: new K.V3() }, scBhB: { value: new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]) }, scBhR: { value: 0 }, scBhSpin: { value: 0 },
+      scBhGrow: { value: 0 }, scBhCollapse: { value: 0 }, scBhLens: { value: DISK_LENS }, scBhTime: { value: 0 }, scBhWarp: { value: DISK_WARP }, scBhDop: { value: DISK_DOPPLER } };
+    const prev = mat.onBeforeCompile;                                // the core's unlit class patches the shader too: keep that
+    mat.onBeforeCompile = function (sh, r) {
+      if (typeof prev === 'function') prev.call(this, sh, r);
+      Object.assign(sh.uniforms, U);
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform vec3 scBhC; uniform mat3 scBhB; uniform float scBhR, scBhSpin, scBhGrow, scBhCollapse, scBhLens, scBhTime, scBhWarp, scBhDop;')
+        .replace('#include <project_vertex>', DISK_VERT);
+    };
+    const prevKey = mat.customProgramCacheKey;
+    mat.customProgramCacheKey = () => 'sc-blackhole-disk|' + (typeof prevKey === 'function' ? prevKey.call(mat) : '');
+    noSnow(mat);
+    const mesh = new K.Instanced(g, mat, DISK_BITS);
+    mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false; mesh.visible = false; mesh.name = 'sc-blackhole-disk';
+    for (let i = 0; i < DISK_BITS; i++) mesh.setColorAt(i, new K.Color('#ffffff'));
+    scene.add(mesh);
+    return { mesh, U, used: false };
+  }
+  // a new set of particles for a hole: written once
+  function fillDisk(dk) {
+    const e = dk.mesh.instanceMatrix.array, col = dk.mesh.instanceColor.array, c = new K.Color();
+    for (let i = 0; i < DISK_BITS; i++) {
+      const u = Math.pow(Math.random(), 1.6), rr = 1.35 + u * 3.4, o = i * 16;
+      const ci = Math.max(0, Math.min(DISK_COLORS.length - 1, Math.floor(u * (DISK_COLORS.length - 0.2) + rnd(-0.6, 0.6))));
+      const dot = Math.random() < 0.4;                                // some round sparks, most streaks
+      e[o] = rr; e[o + 1] = rnd(0, Math.PI * 2); e[o + 2] = 1 / Math.pow(rr, 1.5); e[o + 3] = rnd(-0.12, 0.12) * (0.3 + u) * (0.5 + Math.random());
+      e[o + 4] = dot ? rnd(0.03, 0.06) : rnd(0.12, 0.5) * (0.6 + u * 0.6); e[o + 5] = rnd(0.025, 0.07) * (dot ? 1.4 : 1); e[o + 6] = 0; e[o + 7] = 0;
+      e[o + 8] = 0; e[o + 9] = 0; e[o + 10] = 1; e[o + 11] = 0; e[o + 12] = 0; e[o + 13] = 0; e[o + 14] = 0; e[o + 15] = 1;
+      c.set(DISK_COLORS[ci]);
+      const k = rnd(0.75, 1.15);
+      col[i * 3] = c.r * k; col[i * 3 + 1] = c.g * k; col[i * 3 + 2] = c.b * k;
+    }
+    dk.mesh.instanceMatrix.needsUpdate = true; dk.mesh.instanceColor.needsUpdate = true;
+  }
+
   // a ball: black, or a glowing shell (additive, back faces only: a rim around what's in front)
   function ball(hex, glow, opacity = 1) {
     const mat = new K.Basic({ color: hex });
@@ -311,15 +391,12 @@
   function openHole(p) {
     while (holes.length >= MAX_HOLES) spit(holes[0]);
     const h = { x: p.x, z: p.z, y0: p.y, y: p.y, phase: 'rise', t: 0, r: 0, reach: 0, spin: rnd(0, Math.PI * 2), tilt: rnd(0.25, 0.45), tiltDir: rnd(0, Math.PI * 2),
-      core: ball('#000000'), rim: ball('#c8561a', true, 0.75), halo: ball('#7a1f63', true, 0.3), disk: [], dust: [], swallowed: [], well: null, capAt: 0, sound: null };
+      core: ball('#000000'), rim: ball('#c8561a', true, 0.75), halo: ball('#7a1f63', true, 0.3), disk: null, spinAcc: 0, dust: [], swallowed: [], well: null, capAt: 0, sound: null };
     h.core.scale.setScalar(0.012);
     scene.add(h.core); scene.add(h.rim); scene.add(h.halo);
-    // the accretion disk: streaks on circles in the disk's plane, faster further in
-    for (let k = 0; k < DISK_BITS; k++) {
-      const u = Math.pow(Math.random(), 1.6), rr = 1.35 + u * 3.4;
-      const ci = Math.min(DISK_COLORS.length - 1, Math.floor(u * (DISK_COLORS.length - 0.2) + rnd(-0.6, 0.6)));
-      h.disk.push({ slot: take(pools.disk, DISK_COLORS[Math.max(0, ci)]), rr, a: rnd(0, Math.PI * 2), y: rnd(-0.12, 0.12) * (0.3 + u), len: rnd(0.35, 0.8) * (0.6 + u * 0.6), thick: rnd(0.05, 0.11) });
-    }
+    // the accretion disk: particles on circles in the disk's plane, faster further in
+    h.disk = disks.find((dk) => !dk.used) || null;
+    if (h.disk) { h.disk.used = true; fillDisk(h.disk); }
     holes.push(h);
     hum(h);
     crackle();
@@ -360,18 +437,16 @@
   }
 
   function drawDisk(h, dt) {
+    const dk = h.disk; if (!dk) return;
     const B = diskBasis(h), collapsing = h.phase === 'collapse' ? clamp01(h.t / COLLAPSE) : 0;
     const grow = h.phase === 'rise' ? 0 : clamp01(h.t / GROW + (h.phase === 'collapse' ? 1 : 0));
-    for (const b of h.disk) {
-      const rr = b.rr * (1 - collapsing * 0.75), R = Math.max(h.r, 0.02) * rr;
-      b.a += dt * (2.6 / Math.pow(rr, 1.5)) * (1 + collapsing * 3);   // faster inside (and when it falls in)
-      if (grow <= 0 || b.slot < 0) { hide(pools.disk, b.slot); continue; }
-      const c = Math.cos(b.a), s = Math.sin(b.a);
-      const p = apply(B, [c * R, b.y * Math.max(h.r, 0.02), s * R]);
-      const orient = mul(B, rotY(-b.a));                                // the streak along its path
-      const L = b.len * R * 0.6 * grow, T = b.thick * Math.max(h.r, 0.02) * 0.25 * grow;
-      put(pools.disk, b.slot, orient, [h.x + p[0], h.y + p[1], h.z + p[2]], T, T * 0.6, L);
-    }
+    h.spinAcc += dt * 2.6 * (1 + collapsing * 3);                      // faster inside (the shader: × 1/r^1.5) and when it falls in
+    const U = dk.U;
+    U.scBhC.value.set(h.x, h.y, h.z);
+    const m = U.scBhB.value;                                           // row-major B → column-major mat3
+    m[0] = B[0]; m[1] = B[3]; m[2] = B[6]; m[3] = B[1]; m[4] = B[4]; m[5] = B[7]; m[6] = B[2]; m[7] = B[5]; m[8] = B[8];
+    U.scBhR.value = h.r; U.scBhSpin.value = h.spinAcc; U.scBhGrow.value = grow; U.scBhCollapse.value = collapsing; U.scBhTime.value += dt;
+    dk.mesh.visible = grow > 0;
   }
 
   // grit and dust from the ground, spiralling in (respawned while the hole lives)
@@ -595,7 +670,7 @@
     for (let k = bodies.length - 1; k >= 0; k--) if (bodies[k].h === h) { swallow(bodies[k]); bodies.splice(k, 1); }
     // the ball and its disk
     for (const m of [h.core, h.rim, h.halo]) m.removeFromParent();
-    for (const b of h.disk) give(pools.disk, b.slot);
+    if (h.disk) { h.disk.mesh.visible = false; h.disk.used = false; h.disk = null; }
     for (const d of h.dust) give(pools.dust, d.slot);
     if (h.sound) h.sound.stop();
     // the buildings' chunks

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.47
+// @version      1.48
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -852,10 +852,12 @@
     if (d.y < -1e-6) tEnd = Math.min(tEnd, o.y / -d.y);
     // exact hit on a building's surface (its triangles); the coarse wall grid as a fallback
     const wall = rayBuildings(o, d, tEnd);
+    let gridWall = false;
     if (wall) tEnd = wall.t;
     else for (let t = 0; t < tEnd; t += CELL / 2) {
-      if (wallAt(o.x + d.x * t, o.z + d.z * t) && o.y + d.y * t < 3) { tEnd = t; break; }
+      if (wallAt(o.x + d.x * t, o.z + d.z * t) && o.y + d.y * t < 3) { tEnd = t; gridWall = true; break; }
     }
+    const ground = !wall && !gridWall && d.y < -1e-6 && tEnd < SHOOT_RANGE;
     // a tree or lamp before that? (a little slack: trees on lots also exist as hidden building parts)
     const propHit = DESTRUCTIBLE_PROPS ? hitProp(o, d, tEnd + 0.03) : null;
     if (propHit) tEnd = propHit.t;
@@ -877,12 +879,50 @@
     const rx = Math.cos(yaw), rz = -Math.sin(yaw);
     const start = muzzleWorld(o) || { x: o.x + rx * 0.025 + d.x * 0.04, y: o.y - 0.02 + d.y * 0.04, z: o.z + rz * 0.025 + d.z * 0.04 };
     fire(start, end, () => {
-      if (other) other.target.onHit(other.h, d, kind);
-      else if (target) { if (target.head && typeof res.behead === 'function' ? res.behead(target.index, d) : res.knockDown(target.index, d, undefined, end)) sound('hit'); }   // end: where it went in (the wound)
-      else if (carHit) damageCar(carHit.car);
+      if (other) { if (other.h && other.h.cop) bloodMist(end, d); other.target.onHit(other.h, d, kind); }
+      else if (target) { bloodMist(end, d); if (target.head && typeof res.behead === 'function' ? res.behead(target.index, d) : res.knockDown(target.index, d, undefined, end)) sound('hit'); }   // end: where it went in (the wound)
+      else if (carHit) { impactFx('car', end, d, null); damageCar(carHit.car); }
       else if (propHit) damageProp(propHit.prop, d, end);
-      else if (wall && BULLET_HOLES) addHole(end, wall.n);
+      else if (wall || gridWall) { impactFx('wall', end, d, wall && wall.n); if (wall && BULLET_HOLES) addHole(end, wall.n); }
+      else if (ground) impactFx('ground', end, d, { x: 0, y: 1, z: 0 });
     });
+  }
+
+  // ---------- bullet impacts: chips, sparks, a little dust; blood mist on people ----------
+  const CHIPS = { wall: ['#c9c2b6', '#b3ac9f', '#9a9488', '#dcd5c8', '#7f7a72'], ground: ['#6b655d', '#7d766c', '#575249', '#8a8072', '#4a4640'], car: ['#2b2d31', '#3d4046', '#5b5f66', '#c9ccd1'] };
+  const SPARKS = ['#fff6c8', '#ffe27a', '#ffc04a', '#ff9a2a'];
+  const BLOOD_MIST = ['#8a0b0b', '#a31010', '#6e0808', '#b81818'];
+  const pick = (a) => a[Math.floor(Math.random() * a.length)];
+  function impactFx(type, at, d, n) {
+    const core = window.scCore;
+    if (!core || !core.bits) return;
+    if (!n) n = { x: -d.x, y: -d.y, z: -d.z };
+    const dn = d.x * n.x + d.y * n.y + d.z * n.z, r = { x: d.x - 2 * dn * n.x, y: d.y - 2 * dn * n.y, z: d.z - 2 * dn * n.z };   // the ricochet
+    const x = at.x + n.x * 0.004, y = Math.max(0.042, at.y + n.y * 0.004), z = at.z + n.z * 0.004;
+    const sparks = type === 'car' ? 8 : type === 'wall' ? 4 : 1, chips = type === 'car' ? 3 : type === 'wall' ? 8 : 7;
+    for (let k = 0; k < sparks; k++) {
+      const sp = rnd(1.2, 2.8), vx = r.x * 0.6 + n.x * 0.4 + rnd(-0.45, 0.45), vy = r.y * 0.6 + n.y * 0.4 + rnd(-0.2, 0.5), vz = r.z * 0.6 + n.z * 0.4 + rnd(-0.45, 0.45), l = Math.hypot(vx, vy, vz) || 1;
+      core.bits(x, y, z, { glow: true, color: pick(SPARKS), vx: vx / l * sp, vy: vy / l * sp, vz: vz / l * sp, size: 0.0022, streak: 6, life: rnd(0.12, 0.35), g: 2.5, drag: 1.5, hold: 0.2, bounce: 0.5, spin: 0 });
+    }
+    for (let k = 0; k < chips; k++) {
+      const sp = rnd(0.3, 1.1), vx = n.x * rnd(0.5, 1) + r.x * 0.3 + rnd(-0.5, 0.5), vy = n.y * rnd(0.5, 1) + r.y * 0.3 + rnd(0, 0.7), vz = n.z * rnd(0.5, 1) + r.z * 0.3 + rnd(-0.5, 0.5);
+      core.bits(x, y, z, { color: pick(CHIPS[type]), vx: vx * sp, vy: vy * sp, vz: vz * sp, size: rnd(0.0018, 0.0045), life: rnd(0.8, 1.8), g: 3, drag: 0.6 });
+    }
+    if (type !== 'car' && core.smoke) for (let k = 0, m = type === 'ground' ? 2 : 1; k < m; k++) {
+      core.smoke('dust', x, y, z, { vx: n.x * 0.12 + rnd(-0.03, 0.03), vy: n.y * 0.12 + 0.03, vz: n.z * 0.12 + rnd(-0.03, 0.03), size: rnd(0.012, 0.02), grow: 3, life: rnd(0.8, 1.4), rise: 0.02, drag: 2.5, alpha: 0.6, wind: 0.5 });
+    }
+  }
+  // a fine red spray where a bullet goes in (most of it out the other side, some back at you); it
+  // leaves no stains (the residents' drops and pools do that)
+  function bloodMist(at, d) {
+    const core = window.scCore;
+    if (!core || !core.bits) return;
+    const f = core.blood ? core.blood() : 1, n = Math.round(12 * Math.sqrt(f));
+    for (let k = 0; k < n; k++) {
+      const back = Math.random() < 0.3 ? -0.6 : 1, sp = rnd(0.3, 1.3) * back;
+      core.bits(at.x, at.y, at.z, { color: pick(BLOOD_MIST), vx: d.x * sp + rnd(-0.3, 0.3), vy: d.y * sp + rnd(-0.1, 0.4), vz: d.z * sp + rnd(-0.3, 0.3), size: rnd(0.0014, 0.0032), life: rnd(0.4, 1), g: 3, drag: 1.5, hold: 0.5, bounce: 0, spin: 0 });
+    }
+    if (core.smoke) core.smoke('smoke', at.x + d.x * 0.01, at.y, at.z + d.z * 0.01, { color: '#7a0d0d', vx: d.x * 0.15, vy: 0.02, vz: d.z * 0.15, size: 0.014, grow: 2.5, life: 0.5, rise: 0, drag: 3, alpha: 0.5, wind: 0.2 });
   }
 
   // ---------- cars ----------
@@ -1044,6 +1084,47 @@
   function blastEvent(x, z, gib, knock, panic, y = 0.08) {
     window.dispatchEvent(new CustomEvent('sc:blast', { detail: { x, y, z, gib, knock, panic } }));
   }
+
+  // ---------- every explosion (sc:blast): debris in all directions, leaves blown off the trees ----------
+  // Rockets, exploding cars, the police's cars, meteors, petrol pumps, the black hole's end. All
+  // pieces are the core's bits, so a few hundred per blast cost next to nothing.
+  const BLAST_DEBRIS = 220;        // pieces for a rocket-sized blast (more for bigger ones, fewer for meteors: they have their own)
+  const LEAF_REACH = 1.6;          // × the blast's knock-down radius: trees this close lose leaves…
+  const LEAF_MAX = 60;             // …this many from a tree right next to it
+  const DEBRIS_COLORS = ['#2a2624', '#3a3532', '#5b5f66', '#6e6a64', '#8d877d', '#4a4640', '#b3ac9f'];
+  const EMBER_COLORS = ['#fff3b0', '#ffd24a', '#ff9a2a', '#f0531f'];
+  function blastFx(b) {
+    const core = window.scCore;
+    if (!b || !core || !core.bits || b.source === 'yuletide' || !Number.isFinite(b.x) || !Number.isFinite(b.z)) return;
+    const x = b.x, z = b.z, y = Math.max(0.06, Number.isFinite(b.y) ? b.y : 0.08), knock = b.knock || BLAST_KNOCK_RADIUS;
+    const big = Math.min(1.6, Math.max(0.5, knock / BLAST_KNOCK_RADIUS * 0.8));
+    const n = Math.round(BLAST_DEBRIS * big * (b.source === 'meteor' ? 0.35 : 1));
+    for (let k = 0; k < n; k++) {
+      const a = Math.random() * Math.PI * 2, up = rnd(-0.25, 1), side = Math.sqrt(1 - up * up), sp = rnd(0.5, 3) * (0.7 + 0.3 * big);
+      const vx = Math.cos(a) * side * sp, vy = (up + 0.25) * sp, vz = Math.sin(a) * side * sp;
+      if (k % 5 === 0) core.bits(x, y, z, { glow: true, color: pick(EMBER_COLORS), vx, vy, vz, size: rnd(0.003, 0.006), streak: 2, life: rnd(0.6, 1.8), g: 2.5, drag: 0.5, hold: 0.3, bounce: 0.3 });
+      else { const r = Math.random(); core.bits(x, y, z, { color: pick(DEBRIS_COLORS), vx, vy, vz, size: 0.003 + 0.012 * r * r, life: rnd(3, 7), g: 3, drag: 0.25, bounce: 0.35 }); }
+    }
+    // the trees around it: a cloud of leaves (and a few twigs) blown off, away from the blast
+    if (!DESTRUCTIBLE_PROPS) return;
+    const R = Math.max(0.5, knock * LEAF_REACH);
+    for (const p of props.values()) {
+      if ((p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'down' || p.state === 'gone') continue;
+      const dx = p.x - x, dz = p.z - z, l = Math.hypot(dx, dz);
+      if (l > R) continue;
+      const near = 1 - l / R, ux = dx / (l || 1), uz = dz / (l || 1), crowns = (p.parts || []).filter((q) => q.c);
+      if (!crowns.length) continue;
+      for (let k = 0, m = Math.round(8 + LEAF_MAX * near * near); k < m; k++) {
+        const q = pick(crowns), ca = Math.random() * Math.PI * 2, cr = q.r * Math.cbrt(Math.random()), cy = rnd(-0.6, 0.8);
+        const px = q.c[0] + Math.cos(ca) * cr, py = q.c[1] + cy * q.r, pz = q.c[2] + Math.sin(ca) * cr;
+        const sp = (0.3 + 2.4 * near) * rnd(0.4, 1);
+        const twig = k % 9 === 0;
+        core.bits(px, py, pz, { color: pick(twig ? PALETTE.wood : PALETTE.leaf), vx: ux * sp + rnd(-0.25, 0.25), vy: rnd(0.1, 0.8) * (0.4 + near), vz: uz * sp + rnd(-0.25, 0.25),
+          size: twig ? rnd(0.004, 0.008) : rnd(0.004, 0.009), flat: twig ? 1 : 5, flutter: twig ? 0 : 0.8, drag: twig ? 0.6 : 2.2, g: twig ? 3 : 1.2, life: rnd(3, 6), spin: rnd(3, 10) });
+      }
+    }
+  }
+  window.addEventListener('sc:blast', (e) => { try { blastFx(e.detail); } catch (err) { if (!blastFx.warned) { blastFx.warned = true; console.warn('[walk] blast effects', err); } } });
   // black smoke: rises (slowing to `rise`), drifts with the wind, grows big and shrinks away as it goes up
   function blackSmoke(x, y, z, o) {
     spawn('blacksmoke', x, y, z, { fade: true, alpha: 0.9, grow: 7, rise: 0.3, drag: 1.2, ...o });
@@ -1111,8 +1192,19 @@
     // a plain smoke puff (rockets, car parts): rises at its own speed, grows, shrinks away
     return core.smoke('smoke', x, y, z, { vx: o.vx, vy: o.vy, vz: o.vz, rise: o.vy || 0.1, drag: 0.6, size: o.size, grow: o.grow || 1, life: o.life, color: o.color, alpha: 0.8 });
   }
+  // Sparks, leaves, wood, glass and debris go to the core's bits (core 1.13: one InstancedMesh for
+  // all of them, nothing per piece); fire and flashes (they grow) stay cubes.
+  const BIT_KINDS = { spark: { glow: true, streak: 4, hold: 0.3 }, leaf: { flat: 5, flutter: 0.8, drag: 2.5 }, wood: {}, glass: { hold: 0.5 }, debris: {} };
+  function bitPiece(kind, x, y, z, o) {
+    const core = window.scCore, k = BIT_KINDS[kind];
+    if (!k || !core || !core.bits) return false;
+    const pal = PALETTE[kind];
+    return core.bits(x, y, z, { vx: o.vx, vy: o.vy, vz: o.vz, g: o.g || 0, size: o.size, life: o.life, color: o.color || pal[Math.floor(Math.random() * pal.length)],
+      glow: k.glow, streak: k.streak, flat: k.flat, flutter: k.flutter, drag: k.drag ?? 0.3, hold: k.hold ?? 0.8, spin: o.spin ? rnd(4, 12) : 0, bounce: o.land ? 0.3 : 0.15 });
+  }
   function spawn(kind, x, y, z, o) {
     if ((o.fade || SMOKE_KINDS.has(kind)) && smokePuff(kind, x, y, z, o)) return;
+    if (BIT_KINDS[kind] && bitPiece(kind, x, y, z, o)) return;
     if (!bulletParts()) return;
     if (!cubeGeo) {
       const P = [], N = [], h = 0.5;
@@ -1490,6 +1582,9 @@
     // or null. The prop is gone for good (also after the app redraws that part of the city).
     takeProp: (p) => takeProp(p),
     spawn: (kind, x, y, z, o) => spawn(kind, x, y, z, o),
+    // a bullet's impact: type 'wall' | 'car' | 'ground', at the point, d the shot's direction, n the surface normal (or null)
+    impact: (type, at, d, n) => impactFx(type, at, d, n || null),
+    bloodMist: (at, d) => bloodMist(at, d),                        // a red spray where a bullet goes into someone
     startEffects: () => startEffects(),
     sound: (kind) => sound(kind),
     blastResidents(x, z, gib = 0, y) { blastEvent(x, z, gib, BLAST_KNOCK_RADIUS, BLAST_PANIC_RADIUS, y); const r = window.scResidents; if (r && r.blast) return r.blast(x, z, BLAST_KNOCK_RADIUS, BLAST_PANIC_RADIUS, PANIC_SECONDS, gib); },
@@ -2019,7 +2114,7 @@
     if (p.breaks) { hitBreakable(p, d, at); return; }
     const l = Math.hypot(d.x, d.z) || 1, axis = [d.z / l, 0, -d.x / l];       // falls away from you
     if (p.kind === 'lamp') for (let k = 0; k < 6; k++) spawn('spark', at.x, at.y, at.z, { vx: rnd(-0.5, 0.5), vy: rnd(0.2, 0.8), vz: rnd(-0.5, 0.5), g: 3, size: 0.004, life: rnd(0.2, 0.5) });
-    else for (let k = 0; k < 5; k++) spawn(at.y > p.y0 + p.hc * 0.6 ? 'leaf' : 'wood', at.x, at.y, at.z, { vx: rnd(-0.3, 0.3) - d.x * 0.3, vy: rnd(0, 0.4), vz: rnd(-0.3, 0.3) - d.z * 0.3, g: 1.5, size: rnd(0.005, 0.009), life: rnd(0.8, 1.6), land: true, spin: true });
+    else for (let k = 0; k < 14; k++) spawn(at.y > p.y0 + p.hc * 0.6 ? 'leaf' : 'wood', at.x, at.y, at.z, { vx: rnd(-0.3, 0.3) - d.x * 0.3, vy: rnd(0, 0.4), vz: rnd(-0.3, 0.3) - d.z * 0.3, g: 1.5, size: rnd(0.005, 0.009), life: rnd(0.8, 1.6), land: true, spin: true });
     startEffects();
     if (!p.inst) detach(p);
     if (p.hits < PROP_HITS) { p.wobble = { t: 0, axis }; propsBusy(); return; }

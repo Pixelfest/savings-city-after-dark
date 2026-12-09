@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.12
+// @version      1.13
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -41,6 +41,8 @@
  * - smoke(kind, x, y, z, opts): smoke and dust ('dust', 'blacksmoke', 'smoke') as solid low-poly
  *   puffs, one InstancedMesh per kind (see "smoke and dust" below); walk mode's smoke goes here too.
  *   puff(x, y, z, opts): the older dust puff (vx, vy, vz, size, life, delay, color), now one of those.
+ * - bits(x, y, z, opts): small flying pieces (chips, debris, sparks, leaves, blood mist), one
+ *   InstancedMesh of cubes for lit pieces and one for glowing ones (see "bits" below); bitsStats().
  * - settings: sliders other scripts add (define({ id, label, min, max, step, value, format?, help? }),
  *   get(id), set(id, v), onChange(id, fn)); kept in localStorage. type: 'toggle' (value true/false)
  *   is an on/off switch, options: ['a', 'b', …] a row of buttons (value = index); reload: true
@@ -430,6 +432,143 @@
   }
   // what's in use, per kind (for tests): { kind: { live, capacity } }
   function smokeStats() { const r = {}; for (const [k, sk] of smokeKinds) r[k] = { live: sk.kind === 'exhaust' ? sk.mesh.count : sk.live, capacity: sk.cap }; return r; }
+
+  // ---------- bits: small flying pieces (chips, debris, sparks, leaves, blood mist) ----------
+  // The same idea as the smoke: one InstancedMesh of a unit cube per look ('lit': Lambert, lit
+  // like the city; 'glow': unlit, for sparks and embers), a ring buffer of flat typed arrays, a
+  // handful of multiplications per piece per frame, nothing drawn when nothing flies. A piece
+  // falls (gravity), slows (drag), bounces on the ground and comes to rest there, spins while it
+  // flies and shrinks away at the end of its life. Leaves ('flutter') sway and drift with the wind,
+  // sparks ('streak') are stretched along their flight.
+  const BITS_CAP = { lit: 6000, glow: 2500 };
+  const BITS_FLOOR = 0.04;         // the ground (tiles)
+  // per piece, at offset i × BT
+  const BT = 24, bX = 0, bY = 1, bZ = 2, bVX = 3, bVY = 4, bVZ = 5, bAGE = 6, bLIFE = 7, bSIZE = 8, bG = 9, bDRAG = 10, bBOUNCE = 11,
+    bFLAT = 12, bSPIN = 13, bANG = 14, bFLUT = 15, bSTREAK = 16, bHOLD = 17, bFLOOR = 18, bREST = 19, bCR = 20, bPH = 23;
+  const bitKinds = new Map();      // 'lit' | 'glow' → { mesh, d, A (axis per slot), cap, next, used, live }
+  let bitGeo = null, bitLit = null, bitGlow = null;
+  function cubeGeo() {
+    const P = [], N = [], h = 0.5;
+    const quad = (a, b, c, e, n) => { for (const v of [a, b, c, a, c, e]) { P.push(...v); N.push(...n); } };
+    quad([-h, -h, h], [h, -h, h], [h, h, h], [-h, h, h], [0, 0, 1]); quad([h, -h, -h], [-h, -h, -h], [-h, h, -h], [h, h, -h], [0, 0, -1]);
+    quad([h, -h, h], [h, -h, -h], [h, h, -h], [h, h, h], [1, 0, 0]); quad([-h, -h, -h], [-h, -h, h], [-h, h, h], [-h, h, -h], [-1, 0, 0]);
+    quad([-h, h, h], [h, h, h], [h, h, -h], [-h, h, -h], [0, 1, 0]); quad([-h, -h, -h], [h, -h, -h], [h, -h, h], [-h, -h, h], [0, -1, 0]);
+    const g = new K.Geometry();
+    g.setAttribute('position', new K.Attr(new Float32Array(P), 3));
+    g.setAttribute('normal', new K.Attr(new Float32Array(N), 3));
+    return g;
+  }
+  function bitKind(kind) {
+    let bk = bitKinds.get(kind);
+    if (bk) return bk;
+    if (!scene || !classes() || !K.Instanced) return null;
+    if (!bitGeo) bitGeo = cubeGeo();
+    const glow = kind === 'glow', cap = BITS_CAP[kind];
+    const mat = glow ? (bitGlow || (bitGlow = new K.Basic({ color: '#ffffff' }))) : (bitLit || (bitLit = new K.Lambert({ color: '#ffffff' })));
+    const mesh = new K.Instanced(bitGeo, mat, cap);
+    mesh.count = 0; mesh.frustumCulled = false; mesh.castShadow = mesh.receiveShadow = false;
+    mesh.userData.scBits = kind; mesh.userData.scPuff = true; mesh.name = 'sc-bits-' + kind;
+    mesh.setColorAt(0, new K.Color('#ffffff'));
+    if (mesh.instanceMatrix.setUsage) { mesh.instanceMatrix.setUsage(35048); mesh.instanceColor.setUsage(35048); }
+    scene.add(mesh);
+    const A = new Float32Array(cap * 3);
+    for (let i = 0; i < cap; i++) {                                // a random spin axis per slot, once
+      let x = Math.random() * 2 - 1, y = Math.random() * 2 - 1, z = Math.random() * 2 - 1;
+      const l = Math.hypot(x, y, z) || 1; A[i * 3] = x / l; A[i * 3 + 1] = y / l; A[i * 3 + 2] = z / l;
+    }
+    bk = { kind, mesh, d: new Float32Array(cap * BT), A, cap, next: 0, used: 0, live: 0 };
+    bitKinds.set(kind, bk);
+    return bk;
+  }
+  // One piece. opts (tiles, seconds): vx, vy, vz; size (edge length); life; color ('#rrggbb');
+  // glow (unlit: sparks, embers); g (gravity, default 3); drag (air, default 0.4); bounce (0…1,
+  // default 0.3); flat (>1: a flake, that much thinner); spin (rad/s, default random up to 12;
+  // 0: none); flutter (0…1: sways and drifts like a leaf); streak (stretched along its speed: length
+  // = size × (1 + streak × speed)); hold (0…1 of its life it keeps its size, default 0.8); floor
+  // (the ground's height, default 0.04).
+  function bits(x, y, z, o = {}) {
+    const bk = bitKind(o.glow ? 'glow' : 'lit'); if (!bk) return false;
+    const i = bk.next; bk.next = (i + 1) % bk.cap; if (bk.used < bk.cap) bk.used = Math.max(bk.used, i + 1);
+    const d = bk.d, b = i * BT;
+    if (!(d[b + bAGE] < d[b + bLIFE])) bk.live++;
+    d[b + bX] = x; d[b + bY] = y; d[b + bZ] = z;
+    d[b + bVX] = o.vx || 0; d[b + bVY] = o.vy || 0; d[b + bVZ] = o.vz || 0;
+    d[b + bAGE] = -(o.delay || 0); d[b + bLIFE] = o.life || 2; d[b + bSIZE] = o.size || 0.01;
+    d[b + bG] = o.g ?? 3; d[b + bDRAG] = o.drag ?? 0.4; d[b + bBOUNCE] = o.bounce ?? 0.3; d[b + bFLAT] = o.flat || 1;
+    d[b + bSPIN] = o.spin ?? (Math.random() * 12); d[b + bANG] = Math.random() * 6.283; d[b + bFLUT] = o.flutter || 0;
+    d[b + bSTREAK] = o.streak || 0; d[b + bHOLD] = Math.min(0.99, Math.max(0, o.hold ?? 0.8)); d[b + bFLOOR] = o.floor ?? BITS_FLOOR;
+    d[b + bREST] = 0; d[b + bPH] = Math.random() * 6.283;
+    const c = lin(o.color || '#5b5f66');
+    d[b + bCR] = c[0]; d[b + bCR + 1] = c[1]; d[b + bCR + 2] = c[2];
+    return true;
+  }
+  function stepBits(bk, dt) {
+    const d = bk.d, A = bk.A, m = bk.mesh.instanceMatrix.array, col = bk.mesh.instanceColor.array;
+    let live = 0, hi = 0;
+    for (let i = 0; i < bk.used; i++) {
+      const b = i * BT, life = d[b + bLIFE], e = i * 16;
+      let age = d[b + bAGE];
+      if (!(age < life)) { if (m[e + 15] !== 0) zero(m, e); continue; }
+      live++; hi = i + 1;
+      age += dt; d[b + bAGE] = age;
+      if (age < 0) { zero(m, e); continue; }
+      let x = d[b + bX], y = d[b + bY], z = d[b + bZ], vx = d[b + bVX], vy = d[b + bVY], vz = d[b + bVZ];
+      const size = d[b + bSIZE], flat = d[b + bFLAT], floor = d[b + bFLOOR] + size * 0.5 / flat;
+      if (!d[b + bREST]) {
+        const flut = d[b + bFLUT];
+        vy -= d[b + bG] * dt;
+        if (flut > 0) {                                            // a leaf: sways, drifts with the wind
+          const ph = d[b + bPH];
+          vx += (Math.sin(age * 4.1 + ph) * 1.4 + SMOKE_WIND[0] * 6) * flut * dt;
+          vz += (Math.cos(age * 3.3 + ph) * 1.4 + SMOKE_WIND[1] * 6) * flut * dt;
+        }
+        const k = 1 / (1 + d[b + bDRAG] * dt);
+        vx *= k; vy *= k; vz *= k;
+        x += vx * dt; y += vy * dt; z += vz * dt;
+        if (y < floor) {
+          y = floor;
+          if (vy < -0.25) { vy = -vy * d[b + bBOUNCE]; vx *= 0.6; vz *= 0.6; }
+          else { vy = 0; const f = 1 / (1 + 10 * dt); vx *= f; vz *= f; if (vx * vx + vz * vz < 0.0004) { d[b + bREST] = 1; vx = vz = 0; } }
+        }
+        d[b + bANG] += d[b + bSPIN] * dt;
+        d[b + bX] = x; d[b + bY] = y; d[b + bZ] = z; d[b + bVX] = vx; d[b + bVY] = vy; d[b + bVZ] = vz;
+      }
+      const f = age / life, hold = d[b + bHOLD];
+      const s = size * (f > hold ? (1 - f) / (1 - hold) : 1);
+      const streak = d[b + bSTREAK], sp2 = vx * vx + vy * vy + vz * vz;
+      if (streak > 0 && sp2 > 1e-4) {
+        // stretched along the flight: u = v/|v|, two sides across it
+        const sp = Math.sqrt(sp2), ux = vx / sp, uy = vy / sp, uz = vz / sp, len = s * (1 + streak * sp);
+        let px = uz, py = 0, pz = -ux; let pl = Math.hypot(px, pz);
+        if (pl < 1e-3) { px = 1; pz = 0; pl = 1; }
+        px /= pl; pz /= pl;
+        const qx = uy * pz - uz * py, qy = uz * px - ux * pz, qz = ux * py - uy * px;
+        m[e] = px * s; m[e + 1] = py * s; m[e + 2] = pz * s; m[e + 3] = 0;
+        m[e + 4] = qx * s; m[e + 5] = qy * s; m[e + 6] = qz * s; m[e + 7] = 0;
+        m[e + 8] = ux * len; m[e + 9] = uy * len; m[e + 10] = uz * len; m[e + 11] = 0;
+      } else {
+        // spinning: rotation about the slot's axis by its angle (Rodrigues), × size (y ÷ flat)
+        const a = i * 3, ax = A[a], ay = A[a + 1], az = A[a + 2], ang = d[b + bANG];
+        const c = Math.cos(ang), sn = Math.sin(ang), t = 1 - c, sy = s / flat;
+        m[e] = (t * ax * ax + c) * s; m[e + 1] = (t * ax * ay + sn * az) * s; m[e + 2] = (t * ax * az - sn * ay) * s; m[e + 3] = 0;
+        m[e + 4] = (t * ax * ay - sn * az) * sy; m[e + 5] = (t * ay * ay + c) * sy; m[e + 6] = (t * ay * az + sn * ax) * sy; m[e + 7] = 0;
+        m[e + 8] = (t * ax * az + sn * ay) * s; m[e + 9] = (t * ay * az - sn * ax) * s; m[e + 10] = (t * az * az + c) * s; m[e + 11] = 0;
+      }
+      m[e + 12] = x; m[e + 13] = y; m[e + 14] = z; m[e + 15] = 1;
+      const o3 = i * 3; col[o3] = d[b + bCR]; col[o3 + 1] = d[b + bCR + 1]; col[o3 + 2] = d[b + bCR + 2];
+    }
+    bk.live = live;
+    if (!live) { bk.used = 0; bk.next = 0; }
+    bk.mesh.count = live ? hi : 0;
+    upload(bk.mesh.instanceMatrix, hi * 16); upload(bk.mesh.instanceColor, hi * 3);
+  }
+  onFrame((dt) => {
+    for (const bk of bitKinds.values()) {
+      if (bk.mesh.parent !== scene && scene) scene.add(bk.mesh);
+      if (bk.used) stepBits(bk, dt);
+    }
+  });
+  function bitsStats() { const r = {}; for (const [k, bk] of bitKinds) r[k] = { live: bk.live, capacity: bk.cap }; return r; }
 
   // ---------- the damage bus ----------
   const damageFns = [];
@@ -1030,7 +1169,7 @@
   });
 
   window.scCore = {
-    version: '1.9',
+    version: '1.13',
     get renderer() { return renderer; },
     get scene() { return scene; },
     get camera() { return camera; },
@@ -1044,7 +1183,7 @@
     get cityVersion() { return cityVersion; },
     onCity(fn) { if (typeof fn === 'function') { cityFns.push(fn); if (city) try { fn(city); } catch (e) { console.warn('[core] city', e); } } },
     traffic: () => trafficCars,
-    out, audio, onFrame, puff, smoke, smokeStats, damage, onDamage, isFacade, projectOf,
+    out, audio, onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
     view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id),
     settings, detail, blood, openSettings, menu,
   };
