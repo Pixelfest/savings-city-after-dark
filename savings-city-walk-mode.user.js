@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.44
+// @version      1.45
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -57,6 +57,7 @@
   const BULLET_SIZE = 0.007;      // thickness of the bullet
   const BULLET_LENGTH = 0.06;     // stretched along its flight, so it reads as a streak
   const BULLET_MIN_DIST = 0.05;   // tiles (1 m ≈ 0.05 tile): a bullet closer to you than this is not drawn – right at the muzzle it covered the view as a grey square
+  const BULLET_APPARENT = 0.0037; // radians: a bullet looks this wide at any distance (≈ 2 px on screen), see stepBullets
   const BULLET_HOLES = true;      // leave a hole where a bullet hits a building
   const HOLE_SIZE = 0.012;        // diameter of a bullet hole
   const MAX_HOLES = 500;          // the oldest disappear after this many
@@ -1338,9 +1339,14 @@
       if (!b) continue;                                            // (an arrival before this one cleared the list)
       b.t = Math.min(b.len, b.t + BULLET_SPEED * dt);
       b.mesh.position.set(b.start.x + b.dir.x * b.t, b.start.y + b.dir.y * b.t, b.start.z + b.dir.z * b.t);
-      // only drawn once it is at least BULLET_MIN_DIST away from you (the hit still happens at the end)
+      // Same thin look at any distance: the box is 0.14 m wide, so flying straight away from you it
+      // was a big grey square for the first tens of metres. Now it is scaled with its distance so it
+      // always looks BULLET_APPARENT wide (about 2 px). Only drawn once it is BULLET_MIN_DIST away.
       const p = b.mesh.position;
-      b.mesh.visible = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z) >= BULLET_MIN_DIST;
+      const dist = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z);
+      const k = dist * BULLET_APPARENT / BULLET_SIZE;
+      b.mesh.scale.set(k, k, 1);
+      b.mesh.visible = dist >= BULLET_MIN_DIST;
       if (b.t >= b.len) { b.mesh.removeFromParent(); bullets.splice(i, 1); b.onArrive(); }
     }
   }
