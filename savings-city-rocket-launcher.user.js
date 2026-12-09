@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.13
+// @version      1.14
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -49,6 +49,7 @@
   const CAR_RADIUS = 0.35;         // cars this close burst into parts
   const PROP_RADIUS = 0.45;        // trees and lamps this close fall over
   const HOLE_RADIUS = 0.16;        // chunks within this distance of the impact are blown out (chunk size, hits to collapse: buildings script)
+  const FLIGHT_LIGHT = 1.2, FLIGHT_LIGHT_REACH = 1.6;   // the flame's light in flight (graphics' explosion lights): strength, world units (≈ 30 m)
   const PART_SPEED = 2.2;          // how hard car parts fly
   const PART_LIGHT = 0.035, PART_HEAVY = 0.3;   // a part bigger than PART_LIGHT (half size) flies slower, at least PART_HEAVY × as fast
   const PRECUT_EVERY = 0.25;       // seconds: while the launcher is in your hands, the building under the crosshair is cut this often…
@@ -152,7 +153,11 @@
     m.lookAt(start.x + d.x, start.y + d.y, start.z + d.z);        // +z (the nose) forward
     m.frustumCulled = false;
     w.scene.add(m);
-    rockets.push({ m, flame: m.userData.flame, p: { ...start }, d, travelled: 0, smoke: 0, speed: ROCKET_SPEED * 0.6 });
+    // its flame lights the street and walls it flies past (graphics: a moving point light, with shadows)
+    const lights = window.scLightBursts = window.scLightBursts || new Set();
+    const light = { x: start.x, y: start.y, z: start.z, radius: 0.03, reach: FLIGHT_LIGHT_REACH, strength: FLIGHT_LIGHT, color: [1, 0.6, 0.25], source: 'rocket-flight', lightOnly: true };
+    lights.add(light);
+    rockets.push({ m, flame: m.userData.flame, p: { ...start }, d, travelled: 0, smoke: 0, speed: ROCKET_SPEED * 0.6, light });
     // the building it is going to hit: start cutting it into chunks now, while the rocket flies
     // the building it will hit is cut into chunks now, while the rocket flies – small ones around
     // where it will hit (buildings script: expect)
@@ -170,10 +175,11 @@
       const len = r.speed * dt;
       if (len > 0) {
         const hit = firstHit(r.p, r.d, len);
-        if (hit) { r.m.removeFromParent(); rockets.splice(k, 1); explode(hit); continue; }
+        if (hit) { r.m.removeFromParent(); dropLight(r); rockets.splice(k, 1); explode(hit); continue; }
       }
       r.p.x += r.d.x * len; r.p.y += r.d.y * len; r.p.z += r.d.z * len; r.travelled += len;
       r.m.position.set(r.p.x, r.p.y, r.p.z);
+      if (r.light) { r.light.x = r.p.x - r.d.x * 0.06; r.light.y = r.p.y - r.d.y * 0.06; r.light.z = r.p.z - r.d.z * 0.06; r.light.strength = FLIGHT_LIGHT * (0.8 + Math.random() * 0.4); }   // flickers with the flame
       // the flame out of its back flickers; now and then a spark is left behind (no smoke)
       const fl = 0.75 + Math.random() * 0.5;
       r.flame.scale.set(fl, fl, 0.7 + Math.random() * 0.8);
@@ -183,10 +189,12 @@
         w.spawn('fire', r.p.x - r.d.x * 0.06, r.p.y - r.d.y * 0.06, r.p.z - r.d.z * 0.06, { vx: rnd(-0.05, 0.05), vy: rnd(-0.05, 0.05), vz: rnd(-0.05, 0.05), size: rnd(0.006, 0.011), life: rnd(0.05, 0.12) });
       }
       w.startEffects();
-      if (r.travelled > RANGE) { r.m.removeFromParent(); rockets.splice(k, 1); }
+      if (r.travelled > RANGE) { r.m.removeFromParent(); dropLight(r); rockets.splice(k, 1); }
     }
     if (rockets.length) requestAnimationFrame(loop); else loopOn = false;
   }
+
+  function dropLight(r) { if (r.light && window.scLightBursts) window.scLightBursts.delete(r.light); r.light = null; }
 
   // what the rocket meets first on this stretch
   function firstHit(o, d, len) {

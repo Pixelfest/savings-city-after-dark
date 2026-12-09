@@ -279,6 +279,10 @@ Explosions are real point lights (setting "Licht van explosies": Uit / Licht / L
 - Something that should not block explosion light (the nuke's mushroom cloud, which the fireball sits in)
   gets a `customDistanceMaterial` that writes nothing: the point-light shadow pass uses that material,
   the sun's pass doesn't.
+- Moving lights (graphics 1.11, rocket launcher 1.14, meteors 1.3): a flying rocket and a falling meteor
+  each keep a burst in the set with `lightOnly: true` (no rays, no lens kick, not counted when a blast
+  checks for an existing burst, sits at the object, no lift) and their own `reach`. The pool takes the
+  bursts with the highest strength × reach. The meteor rock has the empty `customDistanceMaterial`.
 - The nuke's light boost (`setLightBoost`) skips `userData.scBurstLight` lights.
 - `scGraphics.blastLight.state()` / `.pool` for testing.
 

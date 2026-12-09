@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.10
+// @version      1.11
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -553,7 +553,7 @@
     const bursts = window.scLightBursts = window.scLightBursts || new Set();
     function strongestBurst() {
       let best = null;
-      for (const b of bursts) if (b && b.strength > 0.01 && (!best || b.strength > best.strength)) best = b;
+      for (const b of bursts) if (b && !b.lightOnly && b.strength > 0.01 && (!best || b.strength > best.strength)) best = b;   // lightOnly: a light, no rays or lens kick (a flying rocket or meteor)
       return best;
     }
     // where a world point lands on screen: uv (0…1) and the uv height of `radius` there; null behind the camera
@@ -1259,6 +1259,9 @@
   // Every light burst in window.scLightBursts (rockets, alien hits, petrol pumps, the nuke) and every
   // sc:blast / sc:car-exploded without one (meteors, exploding cars) becomes a real point light: the
   // fireball lights walls, streets and people around it, and (Licht en schaduw) casts shadows.
+  // Moving lights use the same set: a flying rocket or meteor puts in a burst with lightOnly: true
+  // (no rays, no lens kick, sits at the object) and its own reach. The brightest (strength × reach)
+  // get the lights; the first of those casts the shadows.
   // The app's three.js build has no PointLight class (tree-shaken), but its renderer still handles
   // point lights and their cube shadow maps: the classes are built here from the sun's base classes
   // (Light, LightShadow) and the PerspectiveCamera behind the renderer's VR camera.
@@ -1322,7 +1325,7 @@
     // a blast without a light burst of its own (meteors, cars): a short one, like a rocket's
     function addOwn(x, y, z, size, source) {
       const set = window.scLightBursts = window.scLightBursts || new Set();
-      for (const b of set) if (b && b.strength > 0.4 && Math.hypot(b.x - x, b.z - z) < Math.max(0.5, b.radius * 2)) return;   // already lit
+      for (const b of set) if (b && !b.lightOnly && b.strength > 0.4 && Math.hypot(b.x - x, b.z - z) < Math.max(0.5, b.radius * 2)) return;   // already lit
       const s = Math.max(0.5, Math.min(2.5, size));
       const b = { x, y: y || 0.08, z, radius: 0.12 * s, strength: 2.2, color: [1, 0.7, 0.4], source: source || 'blast', t: 0, s };
       set.add(b); own.push(b);
@@ -1352,7 +1355,8 @@
         const list = [];
         const set = window.scLightBursts;
         if (set) for (const b of set) if (b && b.strength > 0.02 && isFinite(b.x)) list.push(b);
-        list.sort((a, b) => b.strength * b.radius - a.strength * a.radius);
+        const reach = (b) => b.reach || Math.max(LIGHT_REACH_MIN, b.radius * LIGHT_REACH);
+        list.sort((a, b) => b.strength * reach(b) - a.strength * reach(a));
         for (let i = 0; i < pool.length; i++) {
           const L = pool[i], b = list[i];
           if (!b) {
@@ -1360,14 +1364,14 @@
             L.shadow.autoUpdate = false; L.shadow.needsUpdate = L.castShadow && !L.shadow.map;   // until the cube exists
             continue;
           }
-          const reach = Math.max(LIGHT_REACH_MIN, b.radius * LIGHT_REACH);
+          const R = reach(b);
           // lifted above the burst: a rocket in a wall or on the street lights more than the ground under it
-          L.position.set(b.x, b.y + Math.max(0.05, b.radius * LIGHT_LIFT), b.z);
-          L.distance = reach;
+          L.position.set(b.x, b.y + (b.lightOnly ? 0 : Math.max(0.05, b.radius * LIGHT_LIFT)), b.z);
+          L.distance = R;
           const c = b.color || [1, 0.75, 0.45];
           L.color.setRGB(c[0], c[1], c[2]);
           // illuminance ≈ LIGHT_STRENGTH × strength at a quarter of the reach (I / d²)
-          L.intensity = LIGHT_STRENGTH * Math.min(3, b.strength) * (reach * 0.25) ** 2;
+          L.intensity = LIGHT_STRENGTH * Math.min(3, b.strength) * (R * 0.25) ** 2;
           if (L.castShadow) {
             const cam = L.shadow.camera;
             const near = Math.max(LIGHT_NEAR, b.radius * 0.3);

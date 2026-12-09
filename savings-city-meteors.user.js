@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – meteor shower
 // @namespace    savings-city-tweaks
-// @version      1.2
+// @version      1.3
 // @description  ☄ in the disasters menu: a shower of 10–40 burning meteors falls on the city at one angle. They smash through whatever is in their way, leave burning craters, and badly damaged buildings collapse. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -84,6 +84,8 @@
   const CAP_FIRE = 5000, CAP_SMOKE = 2400, CAP_DEBRIS = 900, CAP_CRATERS = 360;
   const GRAVITY = 2.5;               // for flying rocks and dirt (tiles/s², a bit theatrical)
   const GROUND = 0.03;
+  const FLIGHT_LIGHT = 2.2;           // brightness of a falling meteor's light (graphics' explosion lights; 1 ≈ a rocket's glow)
+  const FLIGHT_REACH = [5, 12];      // how far it lights, smallest … biggest meteor (world units; 12 ≈ 240 m)
   const SOUND = true;
   const MAX_ROARS = 6;               // at most this many meteors roar at once
   // -------------------------------------------
@@ -385,12 +387,20 @@
       x: l.x - dir.x * START_DIST, y: GROUND - dir.y * START_DIST, z: l.z - dir.z * START_DIST,
       spin: [rnd(-6, 6), rnd(-6, 6), rnd(-6, 6)], hitIds: new Set(), fireAcc: 0, smokeAcc: 0, roar: null, flicker: 0,
     };
+    // the fireball lights up the city as it comes down (graphics' explosion lights, with shadows);
+    // the rock doesn't block its own light (an empty distance material for point-light shadows)
+    rock.customDistanceMaterial = noLightShadow || (noLightShadow = new K.Lambert({ colorWrite: false, depthWrite: false }));
+    const lights = window.scLightBursts = window.scLightBursts || new Set();
+    m.light = { x: m.x, y: m.y, z: m.z, radius: size, reach: lerp(FLIGHT_REACH[0], FLIGHT_REACH[1], clamp01(m.energy)), strength: FLIGHT_LIGHT, color: [1, 0.62, 0.3], source: 'meteor-flight', lightOnly: true };
+    lights.add(m.light);
     place(m);
     scene.add(root);
     flying.push(m);
     return m;
   }
+  let noLightShadow = null;
   function place(m) {
+    if (m.light) { m.light.x = m.x; m.light.y = m.y; m.light.z = m.z; m.light.strength = FLIGHT_LIGHT * (0.9 + Math.sin(m.flicker * 0.7) * 0.06 + rnd(-0.05, 0.05)); }
     const s = m.size * Math.sqrt(Math.max(0.3, m.energy / (m.size / SIZE[1])));
     m.root.position.set(m.x, m.y, m.z);
     m.root.lookAt(m.x - m.dir.x, m.y - m.dir.y, m.z - m.dir.z);         // +z points back along the trail
@@ -639,7 +649,7 @@
     for (let i = flying.length - 1; i >= 0; i--) {
       let alive = false;
       try { alive = stepMeteor(flying[i], dt, now); } catch (err) { console.warn('[meteors] meteor', err); }
-      if (!alive) flying.splice(i, 1);
+      if (!alive) { const m = flying[i]; if (m.light && window.scLightBursts) window.scLightBursts.delete(m.light); m.light = null; flying.splice(i, 1); }
     }
     for (let i = embers.length - 1; i >= 0; i--) {
       const em = embers[i]; em.t += dt;
