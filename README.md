@@ -195,8 +195,8 @@ them in (anonymised) is described in `AGENTS.md` → "Updating the app files".
 
 This repository is public. It must never contain the real app's address or anything that could
 identify a person or the organisation behind it (only public libraries and placeholder addresses
-such as `example.com`). A guard checks this on every push and pull request (GitHub Actions). Turn on
-the same check before every `git push` from your own clone (`npm install` does this too):
+such as `example.com`). A guard (`tools/check-privacy.js`) checks this; turn it on so it runs
+before every `git push` from your own clone (`npm install` does this too):
 
 ```bash
 git config core.hooksPath .githooks

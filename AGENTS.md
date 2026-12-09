@@ -32,13 +32,13 @@ request, issue and comment.
   `https://example.com/`, fresh UUIDs, figures scrambled.
 - **App files are anonymised before they're committed** (see "Updating the app files"). Never
   commit files from the real app as they are: a saved page contains the real host and real data.
-- **The guard:** `tools/check-privacy.js` runs on every push and pull request (GitHub Actions,
-  `.github/workflows/privacy.yml`) and before every `git push` from a clone with the hook enabled
-  (`git config core.hooksPath .githooks`; `npm install` does this). Enable the hook in your
+- **The guard:** `tools/check-privacy.js` runs before every `git push` from a clone with the hook
+  enabled (`git config core.hooksPath .githooks`; `npm install` does this). There is no CI run
+  for it, so the hook is the only automatic check. Enable the hook in your
   clone and run `node tools/check-privacy.js` before committing. If it fails, fix the content –
   don't silence, skip (`--no-verify`) or weaken the check.
 - Locally, put the real host, company and people's names in `.private-terms` (one per line;
-  git-ignored, never commit it) and the check looks for those too. CI doesn't have this file.
+  git-ignored, never commit it) and the check looks for those too.
 - If something private was given to you (in a prompt, an uploaded file, a log or screenshot), use
   it only to do the work; don't copy it into the repo, a commit message or a PR. If you find
   private data already committed, stop and tell the user (it has to be removed from history too).
