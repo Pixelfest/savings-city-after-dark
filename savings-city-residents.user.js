@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.7
+// @version      2.8
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1205,7 +1205,9 @@
       });
       const dropGeo = geo((pp, nn, cc) => box(pp, nn, cc, -0.5, -0.5, -0.5, 1, 1, 1, W));
       const bloodMat = new Material({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-      bloodMat.defines = { ...(bloodMat.defines || {}), SNOW_COVER: '-0.50' };   // no winter snow over the blood (the app's snow shader, 0.9 when not set)
+      // no winter snow over the blood (the app's snow shader, 0.9 when not set); SC_BLOOD: the graphics
+      // script makes it wet (glossy, mirroring, sun highlights, lamps gleaming in it at night)
+      bloodMat.defines = { ...(bloodMat.defines || {}), SNOW_COVER: '-0.50', SC_BLOOD: '' };
       pools = new InstancedMesh(poolGeo, bloodMat, n);
       dropMesh = new InstancedMesh(dropGeo, bloodMat, MAX_BLOOD_DROPS * 4);
       for (const b of [pools, dropMesh]) { b.frustumCulled = false; b.receiveShadow = true; b.count = 0; }

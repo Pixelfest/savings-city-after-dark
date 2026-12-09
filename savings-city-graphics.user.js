@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.11
+// @version      1.12
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -139,6 +139,12 @@
   const WET_NIGHT = 1.0;            // how strongly the night lights gleam on wet streets
   const GRAIN_TILT = 0.35;         // how far the grain turns the reflection (wet asphalt); puddles are smooth
   const WATER_RIPPLE = 5;          // ripple noise frequency per world unit
+  // wet blood (any material with the define SC_BLOOD: the residents' pools, drops and stains)
+  const BLOOD_MIRROR = [0.03, 0.18];// how much it mirrors looking straight down … at a grazing angle (Fresnel; blood is so dark that more turns it grey)
+  const BLOOD_DARKEN = 0.8;        // its own colour × this (a wet film looks deeper)
+  const BLOOD_SHEEN = [180, 0.6];  // a broad sun highlight: power, strength (the sharp glint comes on top)
+  const BLOOD_RIPPLE = 260;        // noise frequency per world unit of the slight unevenness (≈ 8 cm)
+  const BLOOD_NIGHT = 0.8;         // how strongly lamps and windows gleam in it at night
   // explosions as light sources (Licht van explosies): point lights at the light bursts
   const LIGHT_POOL = 3;            // lights for the strongest bursts at once (the first one casts shadows)
   const LIGHT_REACH = 10;          // × the burst's radius: how far the light reaches…
@@ -897,7 +903,27 @@
       {
         vec3 scWN = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
         vec3 scP = vNightPos;
-        #ifdef NO_SNOW
+        #if defined( SC_BLOOD )
+        {
+          // wet blood: a glossy film that mirrors the surroundings (stronger at grazing angles), a broad
+          // sun sheen plus the sharp glint, and lamp light gleaming in it at night. A slight unevenness
+          // tilts the mirror so a pool doesn't look like glass.
+          vec2 scQ = ( abs( scWN.y ) > 0.5 ? scP.xz : scP.xy + scP.zy ) * ${BLOOD_RIPPLE.toFixed(1)};
+          float fw = length( fwidth( scQ ) ), a = 1.0 - smoothstep( 0.3, 0.9, fw );   // none where it would shimmer
+          vec3 scN = normalize( scWN + 0.07 * a * vec3( scNoise( scQ ) - 0.5, 0.0, scNoise( scQ + 17.3 ) - 0.5 ) );
+          vec3 scV = scViewDir( scP ), scR = reflect( scV, scN );
+          float scF = ${BLOOD_MIRROR[0].toFixed(3)} + ${(BLOOD_MIRROR[1] - BLOOD_MIRROR[0]).toFixed(3)} * pow( 1.0 - clamp( dot( -scV, scN ), 0.0, 1.0 ), 5.0 );
+          float seen = scSunSeen( reflectedLight.directDiffuse, diffuseColor.rgb, scWN );
+          // the reflection comes on top of the red (half of it kept even at grazing angles), so it stays blood
+          outgoingLight = outgoingLight * ${BLOOD_DARKEN.toFixed(2)} * ( 1.0 - 0.5 * scF ) + scEnv( scR ) * scF
+                        + scGlintOf( scR, seen )
+                        + scSunCol * pow( max( dot( scR, scSunDir ), 0.0 ), ${BLOOD_SHEEN[0].toFixed(1)} ) * ${BLOOD_SHEEN[1].toFixed(2)} * seen;
+          if ( uNightStrength > 0.0 ) {
+            vec3 lit = reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 0.05 ) );
+            outgoingLight += lit * ${BLOOD_NIGHT.toFixed(2)} * ( 0.15 + 0.85 * scF ) * min( uNightStrength * 2.0, 1.0 );
+          }
+        }
+        #elif defined( NO_SNOW )
         if ( scWater > 0.0 && scWN.y > 0.5 ) {
           vec2 scQ = scP.xz * ${WATER_RIPPLE.toFixed(1)}, scT = vec2( scTime * 0.35, scTime * 0.27 );
           const float e = 0.15;
