@@ -55,9 +55,9 @@
 (function () {
   'use strict';
 
-  const AO_RADIUS = 0.45;          // world units (1 tile ≈ 20 m) – how far corners darken (was 0.25: hardly visible)
+  const AO_RADIUS = 6.0;          // world units (1 tile ≈ 20 m) – how far corners darken (was 0.25: hardly visible)
   const AO_INTENSITY = 2.0;        // how dark a corner gets (was 1.4)
-  const AO_STRENGTH = 0.85;        // 0…1, how much of it is applied
+  const AO_STRENGTH = 0.8;        // 0…1, how much of it is applied
   const EDGE_STRENGTH = 0.55;      // 0…1, how dark the outlines are
   const SHAFT_STEPS = 24;          // samples per pixel through the sun's shadow map (at half size)
   // the haze for sun shafts – defaults of the settings in the section "Nevel (zonnestralen)"
