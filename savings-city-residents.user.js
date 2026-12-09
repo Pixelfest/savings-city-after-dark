@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.9
+// @version      2.10
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -95,6 +95,8 @@
   const BLOOD_POOL_SIZE = 0.065;  // final radius of the pool (a person is 0.135 tall)
   const BLOOD_POOL_SECONDS = 10;  // how long the pool keeps growing
   const MAX_BLOOD_DROPS = 5000;   // drops + stains on the ground; the oldest stains disappear after this (× the blood setting, up to 4×)
+  const STICK = true;             // blood drops stick to walls, roofs, cars and tree trunks they fly into
+  const MAX_CAR_STAINS = 800;     // stains on cars (they move with the car); the oldest disappear after this many
   const WOUNDS = true;            // shot (walk mode): a red spot where the bullet went in, spreading through the clothes
   const WOUND_SIZE = 0.008;       // its final radius (tiles; the torso is 0.032 wide, 0.055 high)
   const WOUND_SECONDS = 6;        // how long it keeps spreading (fast at first)
@@ -943,12 +945,16 @@
     // flying drops move every frame; a stain is written once, when it lands (or its slot is reused)
     const sv = stepBlood.v || (stepBlood.v = new V());
     let lo = Infinity, hi = -1;
+    const sticky = STICK && stickReady(drops.length);
     for (let i = 0; i < drops.length; i++) {
       const d = drops[i];
       if (d.written === i) continue;                              // a stain, already in place
       if (!d.landed) {
+        const px = d.x, py = d.y, pz = d.z;
         d.vy -= GRAVITY * dt;
         d.x += d.vx * dt; d.y += d.vy * dt; d.z += d.vz * dt;
+        // into a wall, a car or a tree on the way down: it sticks there (the matrix is written)
+        if (sticky && stickDrop(d, i, px, py, pz, m, sv)) { if (i < lo) lo = i; if (i > hi) hi = i; continue; }
         const gy = groundAt(d.x, d.z);
         if (d.y <= gy + 0.0006) { d.landed = true; d.y = gy + 0.0006 + (i % 7) * 0.00005; }   // tiny offsets: no flicker between stains
       }
@@ -965,6 +971,202 @@
     }
     dropMesh.count = drops.length;
     if (hi >= 0) { if (dropMesh.instanceMatrix.addUpdateRange) dropMesh.instanceMatrix.addUpdateRange(lo * 16, (hi - lo + 1) * 16); dropMesh.instanceMatrix.needsUpdate = true; }
+  }
+
+  // ---------- blood sticking to walls, cars and trees ----------
+  // A flying drop that runs into a building's wall or roof, a car or a tree trunk becomes a stain
+  // there instead of on the ground: on a wall a short streak running down, on a car a stain that
+  // drives along with it. Tested against boxes, never triangles: buildings' masses (scBuildings),
+  // the app's car model (body + cabin, or the whole van) in the car's own frame, trees' trunks
+  // (walk mode's props; a crown takes the drop in without a stain – crowns on open land sway).
+  // Stains on a building that breaks (hit, cut into chunks, down) or a tree that falls are removed;
+  // stains on a car disappear with it (its proxy hidden or gone).
+  const stick = { at: -1e9, checkAt: -1e9, frame: 0, cells: new Map(), cars: new Map(), carsAt: -1, proxies: new Map(), batchGeo: new Map(), boxes: new Map(), stained: new Map(), inv: new Map(),
+    n: { walls: 0, trees: 0, cars: 0 } };   // n: stains made so far (tests)
+  const NONE = [];
+  const STICK_CELL = 0.5;
+  const cellOf = (x, z) => (Math.floor(x / STICK_CELL) + 5000) * 10000 + Math.floor(z / STICK_CELL) + 5000;
+  function intoCells(map, x0, z0, x1, z1, e) {
+    for (let a = Math.floor(x0 / STICK_CELL); a <= Math.floor(x1 / STICK_CELL); a++) for (let b = Math.floor(z0 / STICK_CELL); b <= Math.floor(z1 / STICK_CELL); b++) {
+      const k = (a + 5000) * 10000 + b + 5000; let l = map.get(k); if (!l) map.set(k, (l = [])); l.push(e);
+    }
+  }
+  const SEDAN = [[-0.11, 0.022, -0.0525, 0.11, 0.067, 0.0525], [-0.055, 0.067, -0.0445, 0.045, 0.115, 0.0445]];   // the app's car: body, cabin + roof
+  // a building that is broken or about to be (shown as chunks, hit, down): its walls aren't boxes any more
+  function buildingBroken(B, id) {
+    if (B.alive && !B.alive(id)) return true;
+    if (!B.isSolid || !B.isSolid(id)) return false;
+    if (B.covers && B.covers(id)) return true;
+    const st = B.state && B.state(id);
+    return !!(st && (st.claimed || st.down || st.hits > 0));
+  }
+  // the world around the drops: buildings and trees in a grid, the car proxies (once a second while drops fly)
+  function stickReady(nDrops) {
+    if (!nDrops) return false;
+    stick.frame++;
+    const t = performance.now();
+    if (t - stick.checkAt > 500) { stick.checkAt = t; unstickBroken(); }
+    if (t - stick.at > 1000) {
+      stick.at = t; stick.cells = new Map();
+      const B = window.scBuildings;
+      if (B && B.list) for (const bd of B.list()) {
+        if (buildingBroken(B, bd.id)) continue;
+        for (const b of bd.boxes || []) intoCells(stick.cells, b.x0, b.z0, b.x1, b.z1, { kind: 'b', id: bd.id, b });
+      }
+      const W = window.scWalk;
+      if (W && W.propsNear) for (const pr of W.propsNear(0, 0, 1e9)) {
+        if ((pr.kind !== 'tree' && pr.kind !== 'itree') || !pr.parts) continue;
+        intoCells(stick.cells, pr.x - 0.13, pr.z - 0.13, pr.x + 0.13, pr.z + 0.13, { kind: 't', pr });
+      }
+      stick.proxies.clear(); stick.batchGeo.clear();
+      scene.traverse((o) => {
+        const c = o.userData && o.userData.car;
+        if (c && typeof c.index === 'number') stick.proxies.set(c.index, o);
+        if (o.isInstancedMesh && Array.isArray(o.userData.cars)) for (const k of o.userData.cars) stick.batchGeo.set(k, o.geometry);
+      });
+    }
+    return true;
+  }
+  // the cars near drops this frame: by cell, with the inverse of their frame (made when first needed)
+  function carsAround(key) {
+    const f = stick.frame;
+    if (stick.carsAt !== f) {
+      stick.carsAt = f; stick.cars.clear(); stick.inv.clear();
+      for (const [i, o] of stick.proxies) {
+        if (!o.parent) continue;
+        const e = o.matrixWorld.elements;
+        if (Math.abs(e[0]) + Math.abs(e[5]) + Math.abs(e[10]) < 1e-3) continue;   // hidden (taken, frozen, swallowed)
+        intoCells(stick.cars, e[12] - 0.2, e[14] - 0.2, e[12] + 0.2, e[14] + 0.2, i);
+      }
+    }
+    return stick.cars.get(key);
+  }
+  function carBoxes(i) {
+    const g = stick.batchGeo.get(i);
+    if (!g) return SEDAN;
+    let bx = stick.boxes.get(g);
+    if (!bx) {
+      if (!g.boundingBox) g.computeBoundingBox();
+      const bb = g.boundingBox;
+      bx = bb && bb.max.x - bb.min.x > 0.26 ? [[bb.min.x, bb.min.y + 0.02, bb.min.z, bb.max.x, bb.max.y, bb.max.z]] : SEDAN;   // the van: its whole box
+      stick.boxes.set(g, bx);
+    }
+    return bx;
+  }
+  // which face of box b (x0, y0, z0, x1, y1, z1) a drop coming from p went in through: its normal
+  function faceOf(b, px, py, pz, x, y, z) {
+    if (py >= b[4]) return [0, 1, 0];
+    if (px <= b[0]) return [-1, 0, 0]; if (px >= b[3]) return [1, 0, 0];
+    if (pz <= b[2]) return [0, 0, -1]; if (pz >= b[5]) return [0, 0, 1];
+    // already inside (it started in it): the nearest face
+    const ds = [[x - b[0], -1, 0, 0], [b[3] - x, 1, 0, 0], [z - b[2], 0, 0, -1], [b[5] - z, 0, 0, 1], [b[4] - y, 0, 1, 0]];
+    ds.sort((a, c) => a[0] - c[0]);
+    return ds[0].slice(1);
+  }
+  // a stain's matrix on a face with normal n (unit, horizontal or up) at (x, y, z): flat on it,
+  // on a wall stretched downwards (it runs)
+  function stainMatrix(m, sv, d, n, x, y, z) {
+    if (n[1] > 0.5) return m.makeRotationY(d.rot).scale(sv.set(d.size * 1.8, 0.0004, d.size * rnd(1.8, 3.2))).setPosition(x, y + 0.0006, z);
+    const ax = stainMatrix.ax || (stainMatrix.ax = new V()), ay = stainMatrix.ay || (stainMatrix.ay = new V()), an = stainMatrix.an || (stainMatrix.an = new V());
+    an.set(n[0], 0, n[2]); ay.set(0, 1, 0); ax.set(n[2], 0, -n[0]);   // x = up × n, y = up, z = n (right-handed)
+    const run = rnd(1.6, 3.4);
+    return m.makeBasis(ax, ay, an).scale(sv.set(d.size * rnd(1.2, 1.8), d.size * run, 0.0004))
+      .setPosition(x + n[0] * 0.0006, y - d.size * run * 0.3, z + n[2] * 0.0006);
+  }
+  function remember(key, entry, i, d) {
+    let s = stick.stained.get(key);
+    if (!s) stick.stained.set(key, (s = { ...entry, list: [] }));
+    s.list.push([i, d]);
+  }
+  function stickDrop(d, i, px, py, pz, m, sv) {
+    const k = cellOf(d.x, d.z);
+    // buildings and trees (they stand still)
+    for (const e of stick.cells.get(k) || NONE) {
+      if (e.kind === 'b') {
+        const b = e.b;
+        if (d.x < b.x0 || d.x > b.x1 || d.z < b.z0 || d.z > b.z1 || d.y < b.y0 || d.y > b.y1) continue;
+        const n = faceOf([b.x0, b.y0, b.z0, b.x1, b.y1, b.z1], px, py, pz, d.x, d.y, d.z);
+        const x = n[0] ? (n[0] > 0 ? b.x1 : b.x0) : d.x, z = n[2] ? (n[2] > 0 ? b.z1 : b.z0) : d.z, y = n[1] ? b.y1 : d.y;
+        dropMesh.setMatrixAt(i, stainMatrix(m, sv, d, n, x, y, z));
+        d.landed = true; d.written = i; d.stuck = 'b';
+        remember('b:' + e.id, { kind: 'b', id: e.id }, i, d);
+        stick.n.walls++;
+        return true;
+      }
+      const pr = e.pr;
+      if (pr.state !== 'up') continue;
+      const trunk = pr.parts[0], dx = d.x - pr.x, dz = d.z - pr.z, r = Math.hypot(dx, dz);
+      if (trunk && trunk.cyl && r < trunk.r && d.y >= trunk.y0 && d.y <= trunk.y1) {
+        const nx = r > 1e-6 ? dx / r : 1, nz = r > 1e-6 ? dz / r : 0;
+        dropMesh.setMatrixAt(i, stainMatrix(m, sv, d, [nx, 0, nz], pr.x + nx * trunk.r, d.y, pr.z + nz * trunk.r));
+        d.landed = true; d.written = i; d.stuck = 't';
+        remember('t:' + pr.key, { kind: 't', pr }, i, d);
+        stick.n.trees++;
+        return true;
+      }
+      for (let q = 1; q < pr.parts.length; q++) {                   // into the crown: gone in the leaves
+        const s = pr.parts[q];
+        if (s.c && (d.x - s.c[0]) ** 2 + (d.y - s.c[1]) ** 2 + (d.z - s.c[2]) ** 2 < s.r * s.r) {
+          dropMesh.setMatrixAt(i, m.makeScale(0, 0, 0)); d.landed = true; d.written = i; d.stuck = 'leaves';
+          return true;
+        }
+      }
+    }
+    // cars (they move): in the car's own frame, against its boxes
+    const near = carStains && carsAround(k);
+    if (near) for (const ci of near) {
+      const o = stick.proxies.get(ci);
+      let inv = stick.inv.get(ci);
+      if (!inv) { inv = new M().copy(o.matrixWorld).invert(); stick.inv.set(ci, inv); }
+      const P = sv.set(d.x, d.y, d.z).applyMatrix4(inv), x = P.x, y = P.y, z = P.z;
+      for (const b of carBoxes(ci)) {
+        if (x < b[0] || x > b[3] || y < b[1] || y > b[4] || z < b[2] || z > b[5]) continue;
+        const Q = sv.set(px, py, pz).applyMatrix4(inv);
+        const n = faceOf(b, Q.x, Q.y, Q.z, x, y, z);
+        const fx = n[0] ? (n[0] > 0 ? b[3] : b[0]) : x, fz = n[2] ? (n[2] > 0 ? b[5] : b[2]) : z, fy = n[1] ? b[4] : y;
+        addCarStain(o, stainMatrix(new M(), new V(), d, n, fx, fy, fz));
+        dropMesh.setMatrixAt(i, m.makeScale(0, 0, 0)); d.landed = true; d.written = i; d.stuck = 'car';
+        stick.n.cars++;
+        return true;
+      }
+    }
+    return false;
+  }
+  // stains on cars: their own instanced mesh, a ring of MAX_CAR_STAINS, moved with the car right
+  // before every draw of the scene (onRender: the car has its place for this frame then)
+  let carStains = null, carHead = 0, carCount = 0;
+  const carList = [];
+  function addCarStain(o, L) {
+    const idx = carHead; carHead = (carHead + 1) % MAX_CAR_STAINS; carCount = Math.max(carCount, idx + 1);
+    carList[idx] = { o, L };
+  }
+  function moveCarStains() {
+    if (!carStains || !carCount) return;
+    const W = moveCarStains.w || (moveCarStains.w = new M()), hidden = moveCarStains.h || (moveCarStains.h = new M().makeScale(0, 0, 0));
+    for (let i = 0; i < carCount; i++) {
+      const s = carList[i];
+      if (!s || !s.o.parent) { if (s) carList[i] = null; carStains.setMatrixAt(i, hidden); continue; }
+      s.o.updateWorldMatrix(true, false);
+      carStains.setMatrixAt(i, W.multiplyMatrices(s.o.matrixWorld, s.L));
+    }
+    carStains.count = carCount; carStains.instanceMatrix.needsUpdate = true;
+  }
+  // stains on a building that broke or a tree that fell: hidden (if their slot wasn't reused since)
+  function unstickBroken() {
+    if (!stick.stained.size || !dropMesh) return;
+    const B = window.scBuildings, hidden = new M().makeScale(0, 0, 0);
+    let any = false;
+    for (const [key, s] of stick.stained) {
+      const gone = s.kind === 'b' ? !B || buildingBroken(B, s.id) : s.pr.state !== 'up';
+      if (!gone) { s.list = s.list.filter(([i, d]) => drops[i] === d); if (!s.list.length) stick.stained.delete(key); continue; }
+      for (const [i, d] of s.list) if (drops[i] === d) {
+        dropMesh.setMatrixAt(i, hidden);
+        if (dropMesh.instanceMatrix.addUpdateRange) dropMesh.instanceMatrix.addUpdateRange(i * 16, 16);
+        any = true;
+      }
+      stick.stained.delete(key);
+    }
+    if (any) dropMesh.instanceMatrix.needsUpdate = true;
   }
 
   // ---------- bullet wounds ----------
@@ -1288,6 +1490,15 @@
         woundMesh.frustumCulled = false; woundMesh.receiveShadow = true; woundMesh.count = 0;
         for (let i = 0; i < MAX_WOUNDS; i++) woundMesh.setColorAt(i, c.set(['#7d0a0a', '#8f0d0d', '#6a0808'][i % 3]));
         group.add(woundMesh);
+      }
+      if (STICK) {
+        // stains on cars: they drive along (moved right before every draw of the scene, when the car has its place)
+        carStains = new InstancedMesh(dropGeo, bloodMat, MAX_CAR_STAINS);
+        carStains.frustumCulled = false; carStains.receiveShadow = true; carStains.count = 0;
+        for (let i = 0; i < MAX_CAR_STAINS; i++) carStains.setColorAt(i, c.set(['#8a0d0d', '#6d0909', '#a31414', '#5a0606'][i % 4]));
+        group.add(carStains);
+        const core = window.scCore;
+        if (core && core.onRender) core.onRender((s) => { if (s === scene) moveCarStains(); return false; });
       }
     }
     // flames on burning people: unlit blocks (no light or shade: they glow), yellow, orange, red
@@ -1742,6 +1953,8 @@
     },
     get deaths() { return deaths; },
     get wounds() { return woundSlots.filter(Boolean).length; },  // bullet wounds drawn now (tests)
+    // blood stuck to walls, trees, cars so far; places: buildings and trees that have stains now (tests)
+    get stains() { return { ...stick.n, onCars: carList.filter(Boolean).length, places: stick.stained.size }; },
     get people() { return everyone(); },                        // read-only use (tests, other scripts): the app's and ours
     // someone jumps out of a car at (x, z) and runs away from (fromX, fromZ), screaming; returns their id
     addRunner(x, z, fromX, fromZ, seconds = 15) {

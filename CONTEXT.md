@@ -296,6 +296,35 @@ grouped by colour and by triangle centre above/below y 0.1, which cut the van's 
 high cargo box along its wall diagonals into loose triangles. Part speed falls off with size
 (`PART_LIGHT`, `PART_HEAVY`); a part only comes to rest once its x/z rotation has snapped flat.
 
+## Blood: wet, wounds, stains on things (graphics 1.12, residents 2.8–2.10, walk mode 1.47)
+
+- **Wet blood:** the residents' blood material (pools, drops, stains, wounds) has the define
+  `SC_BLOOD`. Graphics' world code (`W_OUT`) has a branch for it before the water/wet-street ones: a
+  little Fresnel mirror of the probe (`BLOOD_MIRROR`, kept low – the blood is so dark that more turns
+  it grey), added on top of the darkened red, a broad sun sheen plus the sharp glint, a slight noise
+  tilt (faded by `fwidth`), and the night map gleaming in it. Without graphics it is plain red.
+- **Wounds:** `knockDown(id, d, cause, at)` – a shot (cause missing or `'shot'`) on someone still
+  standing adds a wound; walk mode passes the bullet's end point as `at` (without it: chest high on
+  the side the shot came from). The point goes into the figure's own frame (inverse of rotation
+  `h` at its feet, ÷ the child scale), onto the face of the legs or torso box the shot came through,
+  size capped to that face. One InstancedMesh (`woundMesh`, the pools' disc) in a ring of
+  `MAX_WOUNDS`; every frame a wound is the person's body matrix (`p.bodyM`, copied in `frame()`) ×
+  its own, so it falls with the body. Hidden when the person is gone, inside or their slot reused.
+  `scResidents.wounds` counts them.
+- **Stains on walls, cars, trees:** flying drops are tested against boxes (never triangles):
+  buildings' masses from `scBuildings.list()` (skipped once a building is shown as chunks, hit or
+  down), tree trunks from walk mode's props (`propsNear`, kinds `tree`/`itree`; a crown takes the drop
+  in without a stain, because open-land crowns sway in the shader), and cars in their proxy's own
+  frame against the app's car model boxes (body `−0.11…0.11 × 0.022…0.067 × ±0.0525`, cabin + roof
+  `−0.055…0.045 × 0.067…0.115 × ±0.0445`; a batch geometry longer than 0.26 – the van – uses its
+  bounding box). Buildings and trees sit in a 0.5-tile grid rebuilt once a second while drops fly;
+  cars are gridded per frame. The face hit is the one the drop's previous position was outside of.
+  Wall stains are written once into the drops' ring; every 0.5 s stains of a building that broke or a
+  tree that fell are hidden (`unstickBroken`, only if their slot wasn't reused). Car stains have their
+  own InstancedMesh (`MAX_CAR_STAINS`) moved in a core `onRender` hook (the proxy has this frame's
+  place then): proxy `matrixWorld` × the stain's local matrix; a hidden proxy (scale 0) hides them.
+  `scResidents.stains` = `{ walls, trees, cars, onCars, places }`.
+
 ## Scale
 
 - 1 tile = 1 unit ≈ 20 m. Floor height `hf = 0.22`. Building base at y = 0.03.
