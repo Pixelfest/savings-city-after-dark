@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.9
+// @version      1.10
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -68,7 +68,7 @@
 (function () {
   'use strict';
 
-  const AO_RADIUS = 6.0;          // world units (1 tile ≈ 20 m) – how far corners darken (was 0.25: hardly visible)
+  const AO_RADIUS = 1.5;          // world units (1 tile ≈ 20 m) – how far corners darken (0.45 before 1.67; 6 gave dark bands under buildings)
   const AO_RADIUS_WALK = 0.12;     // in walk mode (≈ 2.5 m): corners where walls meet the street, not whole blocks
   const AO_SCREEN_MAX = 0.12;      // the largest radius on screen (fraction of the view): steady when turning
   const AO_INTENSITY = 2.0;        // how dark a corner gets (was 1.4)
@@ -325,11 +325,15 @@
         if ( show > 1.5 ) { gl_FragColor = vec4( n * 0.5 + 0.5, 1.0 ); return; }
         // the radius on screen (in uv), measured by projecting it
         vec4 c0 = proj * vec4( p, 1.0 ), c1 = proj * vec4( p + vec3( radius, 0.0, 0.0 ), 1.0 );
-        float ruv = min( length( c1.xy / c1.w - c0.xy / c0.w ) * 0.5, ${AO_SCREEN_MAX.toFixed(3)} );
+        float ruv0 = length( c1.xy / c1.w - c0.xy / c0.w ) * 0.5, ruv = min( ruv0, ${AO_SCREEN_MAX.toFixed(3)} );
+        // the radius the samples really cover: with the screen cap, neighbours further away than the
+        // disc reaches must not count, or a tall wall far behind darkens the ground under it on screen
+        // (dark bands hanging straight down from buildings)
+        float rEff = radius * min( 1.0, ruv / max( ruv0, 1e-6 ) );
         // a random turn per pixel, 4×4 pattern (the last pass blurs it away)
         vec2 cell = mod( floor( gl_FragCoord.xy ), 4.0 );
         float turn = ( cell.x * 4.0 + cell.y ) * 0.3926991 + 0.2;
-        float r2 = radius * radius, sum = 0.0, used = 0.0;
+        float r2 = rEff * rEff, sum = 0.0, used = 0.0;
         float aspect = size.x / size.y;
         for ( int i = 0; i < 16; i++ ) {
           float f = ( float( i ) + 0.5 ) / 16.0;

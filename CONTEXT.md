@@ -251,6 +251,13 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 - `scCore.darkFacade(mat)` – a cached clone of the facade material whose `uNight` is its own 0
   (same shader program). Chunks of a building that is down, and the nuke's chunk set, use it.
 
+## Ambient occlusion range (graphics 1.10)
+
+The AO samples a disc on screen of `radius` world units, capped at `AO_SCREEN_MAX` of the view. The
+distance falloff uses the radius that disc really covers (`rEff = radius × capped / uncapped`): with
+`AO_RADIUS` 6 and the falloff on the full radius, walls far behind a patch of ground still counted and
+drew dark bands straight down from every building (screen-shaped). `AO_RADIUS` is 1.5 now.
+
 ## Explosion lights (graphics 1.8, nuke 4.3)
 
 Explosions are real point lights (setting "Licht van explosies": Uit / Licht / Licht en schaduw).
