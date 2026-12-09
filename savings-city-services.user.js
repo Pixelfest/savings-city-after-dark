@@ -2,7 +2,7 @@
 // @name         Savings City – services
 // @namespace    savings-city-tweaks
 // @version      1.0
-// @description  Life around the public buildings: cars come and go at the petrol stations and car parks, people walk in and out. Ambulances, fire engines, a police patrol and a refuse lorry drive round the city; shoot someone and an ambulance comes with its siren on and takes them away.
+// @description  Life around the public buildings: cars come and go at the petrol stations and car parks, people walk in and out. Ambulances, fire engines, a police patrol and a refuse lorry drive round the city; wound someone and an ambulance comes with its siren on and takes them away; now and then a hearse fetches the dead.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -14,15 +14,18 @@
  *   stop: pumps, free parking bays, the station bays) and scLandmarks.vehicle(kind) (the app's car
  *   and van models, box for box). Without it: no visitors, and service vehicles start out of sight
  *   on the road instead of at their station.
- * - residents (2.12): casualties() / collect(id) for the ambulance, visit() / visitNear() /
+ * - residents (2.12): casualties() / collect(id) for the ambulance (the wounded) and the hearse (the dead), visit() / visitNear() /
  *   visiting() for people walking in and out and drivers getting out of their car.
  * - walk mode: the vehicles are shootable (addTarget: CAR_HITS bullets and it stops for good, a
- *   quarter can explode), sirens are loud close to you; explosions (sc:blast) wreck them.
+ *   quarter can explode), sirens are loud close to you; explosions (sc:blast) wreck them right next
+ *   to them and count as CAR_BLAST_HITS bullets a bit further (dead by then: on fire, then it
+ *   explodes); the flamethrower sets them on fire (ignite).
  *
  * Vehicles are our own meshes (one per vehicle, the boxes merged, vertex colours, the app's Lambert),
  * driving our own copy of the road network (the city's roads from the core) on the right-hand lane
- * (LANE). They brake for the app's traffic and each other, but after BLOCKED_GIVE_UP s behind
- * something that doesn't move they drive on regardless. A vehicle runs a list of tasks
+ * (LANE). They brake for the app's traffic, each other and you, and never drive through anything:
+ * behind something parked they pull out and pass it when the other lane is free (PASS_AFTER), else wait;
+ * a queue they wait in. The app's cars wait behind ours (holdTraffic). A vehicle runs a list of tasks
  * (drive / wait / until / call), so every errand – a visit, a call-out, a patrol – is a short script.
  *
  * window.scServices = { vehicles, sites, call(x, z), fire(x, z), stats } (tests).
@@ -38,15 +41,22 @@
   const SPEED_LOT = 0.35;         // on a lot, in and out of a bay
   const ACCEL = 1.0, BRAKE = 2.5; // tiles/s²
   const KEEP_GAP = 0.32;          // brakes for a car this far ahead in its lane (car length 0.22)
-  const BLOCKED_GIVE_UP = 3;      // seconds behind something that doesn't move: drives on through it
+  const PASS_AFTER = 1.5;         // seconds behind something that stands still before pulling out to pass it
+  const PASS_STALL = 8;           // …or behind a car that's only waiting but doesn't move for this long
+  const PASS_LOOK = 1.4;          // the other lane must be free this far ahead to pass
+  const PASS_SIDE = 0.35;         // tiles per second sideways when pulling out or back in
   const TURN = 9;                 // how fast the heading follows the road (1/s)
   // the ambulance
   const AMBULANCES = 3;           // at most this many out at once
-  const CALL_DELAY = [3, 6];      // seconds between someone getting hurt or killed and the ambulance setting off
+  const CALL_DELAY = [3, 6];      // seconds between someone getting hurt and the ambulance setting off (the dead: no ambulance)
   const GROUP = 1.2;              // casualties this close (tiles) are fetched in one go
   const REACH = 1.6;              // casualties further than this from a road are left lying
   const LOAD_TIME = [1.2, 2];     // seconds per casualty to get them in
   // the fire brigade
+  const HEARSES = 1;              // at most this many out at once
+  const HEARSE_DELAY = [25, 70];  // seconds a body lies before a hearse comes for it (with the others lying near)
+  const HEARSE_SPEED = 0.8;       // tiles per second: no hurry
+
   const FIRE_ENGINES = 2;
   const FIRE_STAY = [14, 22];     // seconds at a fire, spraying water
   // patrols (no siren) from their station, and the refuse lorry that's always out
@@ -65,6 +75,9 @@
   const CAR_HITS = 5;             // bullets before it's dead: it stops for good, whoever's inside runs
   const CAR_EXPLOSIVE = 0.25;     // this share can explode…
   const CAR_EXPLODE_CHANCE = 0.2; // …with this chance per bullet from then on
+  const CAR_BLAST_HITS = 2;       // a blast close by (a car going up next to it) counts as this many bullets; dead by then: it catches fire
+  const CAR_BLAST_NEAR = 0.3;     // …within this much beyond the reach that blows it up at once
+  const CAR_FIRE_FUSE = [4, 7];   // seconds a vehicle on fire burns before it explodes (as the app's cars)
   const SIREN = true;
   const SIREN_VOICES = 3;         // sirens heard at once (the nearest)
 
@@ -231,7 +244,7 @@
     return lightG;
   }
   // the vehicle's size (half length, height, half width) for hit tests and braking
-  const sizeOf = (kind) => (kind === 'ambulance' || kind === 'firetruck' || kind === 'garbage' || kind === 'van' || kind === 'tanker' ? [0.19, 0.22, 0.06] : [0.115, 0.13, 0.055]);
+  const sizeOf = (kind) => kind === 'hearse' ? [0.155, 0.13, 0.055] : (kind === 'ambulance' || kind === 'firetruck' || kind === 'garbage' || kind === 'van' || kind === 'tanker' ? [0.19, 0.22, 0.06] : [0.115, 0.13, 0.055]);
 
   // ---------- vehicles ----------
   // { id, kind, role ('visitor' | 'ambulance' | 'fire' | 'police' | 'garbage'), mesh, x, z, h, speed,
@@ -242,7 +255,7 @@
   function addVehicle(kind, role, x, z, h, color) {
     const c = C();
     if (!K || !c || !c.scene) return null;
-    const v = { id: ++idCounter, kind, role, x, z, h, speed: 0, tasks: [], siren: false, flash: false, hits: 0, blocked: 0, ignoreUntil: 0, born: nowS() };
+    const v = { id: ++idCounter, kind, role, x, z, h, speed: 0, tasks: [], siren: false, flash: false, hits: 0, blocked: 0, born: nowS() };
     v.mesh = makeMesh(kind, color);
     c.scene.add(v.mesh);
     place(v);
@@ -267,6 +280,7 @@
     // lights
     const lights = v.mesh.userData.lights;
     if (lights) { const on = v.flash && Math.floor(t * 5) % 2; lights[0].visible = v.flash && !!on; lights[1].visible = v.flash && !on; }
+    if (v.burnUntil) stepBurn(v, dt, t);
     if (v.dead) return;
     let task = v.tasks[0];
     while (task) {
@@ -281,36 +295,69 @@
   function drive(v, task, dt, t) {
     const lg = task.legs[0];
     if (!lg) return true;
+    if (v.px === undefined) { v.px = v.x; v.pz = v.z; v.off = 0; v.offWant = 0; }
     if (lg.i >= lg.pts.length) { task.legs.shift(); if (lg.stop) v.speed = 0; return !task.legs.length; }
     // the distance left on this leg (to brake for its end)
-    let left = 0, px = v.x, pz = v.z;
+    let left = 0, px = v.px, pz = v.pz;
     for (let i = lg.i; i < lg.pts.length; i++) { left += Math.hypot(lg.pts[i][0] - px, lg.pts[i][1] - pz); [px, pz] = lg.pts[i]; }
     let want = Math.min(lg.max, lg.stop ? Math.sqrt(2 * BRAKE * left) + 0.05 : lg.max);
-    // something in front (the app's traffic, other vehicles of ours): brake, unless stuck too long
-    if (!lg.rev && t > v.ignoreUntil) {
+    // Traffic: brake for whatever is in front in the lane we're in (the app's cars, ours, you). Never
+    // through it: behind something that stands still we wait, and after PASS_AFTER s pull out into
+    // the other lane to go round it when nothing comes the other way (as the app's cars pass parked
+    // ones), and back in once past it.
+    if (!lg.rev) {
       const fx = Math.cos(v.h), fz = Math.sin(v.h), mine = sizeOf(v.kind)[0];
-      let gap = Infinity;
-      const look = (ox, oz) => { const dx = ox - v.x, dz = oz - v.z, ahead = dx * fx + dz * fz, side = Math.abs(-dx * fz + dz * fx); if (ahead > 0.02 && ahead < KEEP_GAP + mine + 0.15 && side < 0.07) gap = Math.min(gap, ahead - mine - 0.11); };
-      for (const c of trafficList()) look(c.x, c.z);
-      for (const o of vehicles) if (o !== v && !o.gone) look(o.x, o.z);
-      const W0 = W(); if (W0 && W0.walking && W0.player && !(window.scDrive && window.scDrive.driving)) look(W0.player.x, W0.player.z);   // you, walking in the road
+      const others = [];
+      // parked for good or a while (a wreck, a car left standing, one of ours loading): pass it soon;
+      // a car that's only waiting (a queue, a junction): only when it hasn't moved for PASS_STALL s
+      for (const c of trafficList()) if (c && Number.isFinite(c.x)) others.push({ x: c.x, z: c.z, h: c.heading, still: c.parked === Infinity || c.parked > 1, len: 0.11 });
+      for (const o of vehicles) if (o !== v && !o.gone) others.push({ x: o.x, z: o.z, h: o.h, ours: o.id, still: !!o.dead || (o.speed < 0.05 && !!o.tasks[0] && o.tasks[0].type !== 'drive'), len: sizeOf(o.kind)[0] });
+      const W0 = W(); if (W0 && W0.walking && W0.player && !(window.scDrive && window.scDrive.driving)) others.push({ x: W0.player.x, z: W0.player.z, still: true, len: 0.03, you: true });
+      // lateral: + to the right of our heading; our own lane is lateral −v.off from where we are
+      let gap = Infinity, block = null, laneBusy = false, oncoming = false;
+      for (const o of others) {
+        const dx = o.x - v.x, dz = o.z - v.z, ahead = dx * fx + dz * fz, side = -dx * fz + dz * fx;
+        if (ahead > 0.02 && ahead < KEEP_GAP + mine + o.len + 0.1 && Math.abs(side) < 0.07) {
+          const g = ahead - mine - o.len;
+          if (g < gap) { gap = g; block = o; }
+        }
+        // crossing in front of us (a junction): wait for it (two of ours: the younger one waits)
+        else if (Number.isFinite(o.h) && !o.still && !(o.ours > v.id) && ahead > 0.02 && ahead < mine + 0.25 && Math.abs(side) < 0.2 && Math.abs(Math.cos(o.h) * fx + Math.sin(o.h) * fz) < 0.5) gap = Math.min(gap, Math.max(0, ahead - mine - 0.06));
+        // our own lane, beside and just ahead (while passing: may we pull back in?)
+        const sideLane = side - v.off;
+        if (Math.abs(sideLane) < 0.07 && ahead > -(mine + o.len + 0.08) && ahead < mine + o.len + 0.25) laneBusy = true;
+        // the other lane ahead: something coming towards us?
+        const sideOther = side + 2 * LANE - v.off;
+        const towards = Number.isFinite(o.h) ? Math.cos(o.h) * fx + Math.sin(o.h) * fz < 0 : true;
+        if (Math.abs(sideOther) < 0.09 && ahead > -(mine + o.len) && ahead < PASS_LOOK && (towards || ahead < mine + o.len + 0.2)) oncoming = true;
+      }
       if (gap < KEEP_GAP) {
         want = Math.min(want, Math.max(0, (gap - 0.04) * 3));
-        if (want < 0.05) { v.blocked += dt; if (v.blocked > BLOCKED_GIVE_UP) { v.ignoreUntil = t + 2.5; v.blocked = 0; } }
+        if (block && v.speed < 0.1) v.blocked += dt; else v.blocked = 0;
+        if (v.offWant === 0 && v.blocked > (block && block.still ? PASS_AFTER : PASS_STALL) && !oncoming && left > 0.6) { v.offWant = 2 * LANE; v.blocked = 0; }
       } else v.blocked = 0;
-    }
+      if (v.offWant > 0) {
+        if (oncoming && v.off < LANE) v.offWant = 0;               // something's coming after all: stay in
+        else if (!laneBusy && v.off > LANE * 1.5 && gap === Infinity) v.offWant = 0;   // past it: back in
+        if (v.offWant > 0 && oncoming) want = Math.min(want, 0.1); // half out, something coming: hold
+      }
+    } else v.offWant = 0;
     if (v.speed < want) v.speed = Math.min(want, v.speed + ACCEL * dt); else v.speed = Math.max(want, v.speed - BRAKE * 1.6 * dt);
     let step = v.speed * dt;
     while (step > 0 && lg.i < lg.pts.length) {
-      const [tx, tz] = lg.pts[lg.i], dx = tx - v.x, dz = tz - v.z, l = Math.hypot(dx, dz);
+      const [tx, tz] = lg.pts[lg.i], dx = tx - v.px, dz = tz - v.pz, l = Math.hypot(dx, dz);
       if (l > 1e-5) {
         let want = Math.atan2(dz, dx); if (lg.rev) want += Math.PI;
         let dh = want - v.h; dh = Math.atan2(Math.sin(dh), Math.cos(dh));
         v.h += l < 0.02 ? 0 : dh * Math.min(1, TURN * dt * Math.max(0.6, v.speed));
       }
-      if (l <= step) { v.x = tx; v.z = tz; step -= l; lg.i++; continue; }
-      v.x += (dx / l) * step; v.z += (dz / l) * step; step = 0;
+      if (l <= step) { v.px = tx; v.pz = tz; step -= l; lg.i++; continue; }
+      v.px += (dx / l) * step; v.pz += (dz / l) * step; step = 0;
     }
+    // sideways towards the lane it wants (pulling out to pass, back in), at walking pace
+    const sd = Math.min(Math.abs(v.offWant - v.off), PASS_SIDE * dt * Math.max(0.3, Math.min(1, v.speed)));
+    v.off += Math.sign(v.offWant - v.off) * sd;
+    v.x = v.px + Math.sin(v.h) * v.off; v.z = v.pz - Math.cos(v.h) * v.off;   // (left of the heading)
     place(v);
     return false;
   }
@@ -323,7 +370,8 @@
       for (const v of vehicles) {
         if (v.gone || v.dead) continue;                       // (not behind a wreck: they would wait for good)
         const dx = v.x - c.x, dz = v.z - c.z, ahead = dx * fx + dz * fz;
-        if (ahead <= 0 || ahead > sizeOf(v.kind)[0] + 0.3 || Math.abs(-dx * fz + dz * fx) > 0.07) continue;
+        // in its lane ahead, or close by in its way while it turns in at a junction
+        if (ahead <= 0 || ahead > sizeOf(v.kind)[0] + 0.3 || Math.abs(-dx * fz + dz * fx) > (ahead < sizeOf(v.kind)[0] + 0.15 ? 0.12 : 0.07)) continue;
         c.parked = Math.max(c.parked || 0, 0.3);
         break;
       }
@@ -542,15 +590,14 @@
   function goHome(home) {
     const v = home.v;
     v.tasks.push({ type: 'call', fn: () => {
-      const legs = v.at ? legsIn(v.at, home.site, home.spot, SPEED) : null;
-      v.siren = false; v.flash = false;
+      const legs = v.at ? legsIn(v.at, home.site, home.spot, v.siren ? SPEED_SIREN : SPEED) : null;
       if (!legs) { removeVehicle(v); const i = services.indexOf(home); if (i >= 0) services.splice(i, 1); return; }
       takeSpot(v, home.site, home.spot);
-      v.tasks.unshift({ type: 'drive', legs }, { type: 'call', fn: () => { home.busy = false; v.speed = 0; home.nextPatrol = nowS() + rnd(...PATROL_GAP); } });
+      v.tasks.unshift({ type: 'drive', legs }, { type: 'call', fn: () => { v.siren = false; v.flash = false; home.busy = false; v.speed = 0; home.nextPatrol = nowS() + rnd(...PATROL_GAP); } });
     } });
   }
   // a vehicle from out of sight (no station free): drives the errand, then off and gone
-  function fromAfar(kind, role, x, z, run) {
+  function fromAfar(kind, role, x, z, run, speed) {
     const n = nodeNear(x, z);
     if (!n) return false;
     const st = startNear(n);
@@ -558,7 +605,12 @@
     const [lx, lz] = laneStart(st);
     const v = addVehicle(kind, role, lx, lz, st.h);
     if (!v) return false;
-    const ok = run(v, st, () => v.tasks.push({ type: 'call', fn: () => { v.siren = false; v.flash = false; const away = v.at && legsAway(v.at); if (!away) { removeVehicle(v); return; } v.tasks.unshift({ type: 'drive', legs: away }, { type: 'call', fn: () => removeVehicle(v) }); } }));
+    const ok = run(v, st, () => v.tasks.push({ type: 'call', fn: () => {
+      if (role !== 'ambulance') { v.siren = false; v.flash = false; }
+      const away = v.at && legsAway(v.at); if (!away) { removeVehicle(v); return; }
+      if (speed || v.siren) for (const lg of away) lg.max = v.siren ? SPEED_SIREN : speed;
+      v.tasks.unshift({ type: 'drive', legs: away }, { type: 'call', fn: () => removeVehicle(v) });
+    } }));
     if (!ok) { removeVehicle(v); return false; }
     return true;
   }
@@ -566,25 +618,27 @@
   function offCall(v) {
     if (v.onCall === 'ambulance') ambulancesOut = Math.max(0, ambulancesOut - 1);
     if (v.onCall === 'fire') enginesOut = Math.max(0, enginesOut - 1);
+    if (v.onCall === 'hearse') hearsesOut = Math.max(0, hearsesOut - 1);
     v.onCall = null;
   }
-  // the ambulance: siren on to the casualties, they're taken in one by one, then back
+  // The ambulance comes for the wounded (siren on there and back), the hearse now and then for the
+  // dead (no hurry, no siren). Both stop in the lane next to them and take them in one by one: only
+  // who's still there, next to it (someone hurt may have run on: a later run fetches them).
   const assigned = new Set(), firstSeen = new Map();
-  let ambulancesOut = 0;
-  function ambulanceRun(group) {
+  let ambulancesOut = 0, hearsesOut = 0;
+  function collectRun(group, hearse) {
     const cx = group.reduce((a, c) => a + c.x, 0) / group.length, cz = group.reduce((a, c) => a + c.z, 0) / group.length;
     const run = (v, from, back) => {
-      const to = legsTo(from, cx, cz, SPEED_SIREN);
+      const to = legsTo(from, cx, cz, hearse ? HEARSE_SPEED : SPEED_SIREN);
       if (!to) return false;
-      ambulancesOut++; v.onCall = 'ambulance';
-      v.role = 'ambulance'; v.siren = true; v.flash = true;
+      if (hearse) { hearsesOut++; v.onCall = 'hearse'; }
+      else { ambulancesOut++; v.onCall = 'ambulance'; v.role = 'ambulance'; v.siren = true; v.flash = true; }
       for (const c of group) assigned.add(c.id);
       v.tasks.push({ type: 'drive', legs: to.legs });
       v.tasks.push({ type: 'call', fn: () => { v.at = to.at; v.siren = false; } });
-      v.tasks.push({ type: 'wait', t: 1 });
+      v.tasks.push({ type: 'wait', t: hearse ? 2 : 1 });
       for (const c of group) {
-        v.tasks.push({ type: 'wait', t: rnd(...LOAD_TIME) });
-        // only who's still there, next to the van (someone hurt may have run on): else a later run fetches them
+        v.tasks.push({ type: 'wait', t: rnd(...LOAD_TIME) * (hearse ? 1.5 : 1) });
         v.tasks.push({ type: 'call', fn: () => {
           const res = R(); if (!res || !res.collect) return;
           const now = res.casualties().find((q) => q.id === c.id);
@@ -593,24 +647,30 @@
         } });
       }
       v.tasks.push({ type: 'wait', t: 0.8 });
-      // alive: off to hospital with the siren on; only the dead: no hurry
-      v.tasks.push({ type: 'call', fn: () => { const alive = group.some((c) => !c.dead); v.siren = alive; v.flash = alive; offCall(v); } });
+      v.tasks.push({ type: 'call', fn: () => { if (!hearse) { v.siren = true; v.flash = true; } offCall(v); } });
       back();
       return true;
     };
+    if (hearse) return fromAfar('hearse', 'hearse', cx, cz, run, HEARSE_SPEED);
     return dispatch('ambulance', 'ambulance', run) || fromAfar('ambulance', 'ambulance', cx, cz, run);
   }
   function checkCasualties() {
     const res = R();
     if (!res || typeof res.casualties !== 'function') return;
     const t = nowS(), list = res.casualties().filter((c) => !assigned.has(c.id));
-    for (const c of list) if (!firstSeen.has(c.id)) firstSeen.set(c.id, t + rnd(...CALL_DELAY));
+    for (const c of list) if (!firstSeen.has(c.id)) firstSeen.set(c.id, t + (c.dead ? rnd(...HEARSE_DELAY) : rnd(...CALL_DELAY)));
     for (const id of [...firstSeen.keys()]) if (assigned.has(id)) firstSeen.delete(id);
-    const ready = list.filter((c) => firstSeen.get(c.id) <= t);
-    while (ready.length && ambulancesOut < AMBULANCES) {
-      const a = ready.shift(), group = [a];
-      for (let i = ready.length - 1; i >= 0; i--) if (Math.hypot(ready[i].x - a.x, ready[i].z - a.z) <= GROUP) group.push(...ready.splice(i, 1));
-      if (!ambulanceRun(group)) for (const c of group) { assigned.add(c.id); }   // nowhere near a road: left lying
+    for (const dead of [false, true]) {
+      // the wounded once their delay is up; the dead when the first one's is (the others near go along)
+      const due = list.filter((c) => !!c.dead === dead);
+      const ready = due.filter((c) => firstSeen.get(c.id) <= t);
+      while (ready.length && (dead ? hearsesOut < HEARSES : ambulancesOut < AMBULANCES)) {
+        const a = ready.shift(), group = [a];
+        const pool = dead ? due : ready;
+        for (let i = pool.length - 1; i >= 0; i--) if (pool[i] !== a && Math.hypot(pool[i].x - a.x, pool[i].z - a.z) <= GROUP && !group.includes(pool[i])) group.push(pool[i]);
+        for (const c of group) { const i = ready.indexOf(c); if (i >= 0) ready.splice(i, 1); }
+        if (!collectRun(group, dead)) for (const c of group) assigned.add(c.id);   // nowhere near a road: left lying
+      }
     }
   }
 
@@ -736,9 +796,42 @@
   function shootVehicle(v, d) {
     const w = W();
     if (w && w.impact) { try { w.impact('car', { x: v.x, y: 0.08, z: v.z }, d, null); } catch (e) { /* fine */ } }
-    v.hits++;
-    if (v.hits === CAR_HITS) kill(v, d);
+    damage(v, 1, d);
+  }
+  // as the app's cars (walk mode): CAR_HITS and it's dead, one in four can explode from then on
+  function damage(v, n, d) {
+    if (v.wreck || v.gone) return;
+    const before = v.hits;
+    v.hits += n;
+    if (v.hits >= CAR_HITS && before < CAR_HITS) kill(v, d);
     if (v.hits >= CAR_HITS && v.boom && Math.random() < CAR_EXPLODE_CHANCE) explode(v);
+  }
+  // on fire (the flamethrower, dead in a blast): it stops, the crew runs off burning, flames and black
+  // smoke, and after CAR_FIRE_FUSE seconds it explodes
+  function ignite(v) {
+    if (v.wreck || v.gone || v.burnUntil) return false;
+    const crew = v.crew !== false && !v.dead;
+    kill(v, null);
+    v.crew = false;
+    v.burnUntil = nowS() + rnd(...CAR_FIRE_FUSE); v.fireAt = 0;
+    const res = R();
+    if (crew && res && res.addRunner) {
+      const sx = -Math.sin(v.h), sz = Math.cos(v.h);
+      setTimeout(() => { const i = res.addRunner(v.x + sx * 0.08, v.z + sz * 0.08, v.x, v.z); if (i >= 0 && res.ignite) res.ignite(i, v.x, v.z); }, 300);
+    }
+    return true;
+  }
+  function stepBurn(v, dt, t) {
+    if (v.wreck) { v.burnUntil = 0; return; }
+    if (t >= v.burnUntil) { v.burnUntil = 0; explode(v); return; }
+    const w = W(), c = C(), [hl] = sizeOf(v.kind);
+    v.fireAt = (v.fireAt || 0) - dt;
+    while (v.fireAt <= 0) {
+      v.fireAt += 0.05;
+      const a = rnd(-hl, hl) * 0.8, x = v.x + Math.cos(v.h) * a, z = v.z + Math.sin(v.h) * a;
+      if (w && w.spawn) w.spawn('fire', x, 0.1, z, { vx: rnd(-0.1, 0.1), vy: rnd(0.3, 0.7), vz: rnd(-0.1, 0.1), g: -0.2, size: rnd(0.03, 0.06), life: rnd(0.3, 0.6) });
+      if (c && c.smoke && Math.random() < 0.3) c.smoke('blacksmoke', x, 0.16, z, { vy: rnd(0.3, 0.5), rise: rnd(0.3, 0.5), size: rnd(0.05, 0.08), life: rnd(3, 5), grow: 5 });
+    }
   }
   // dead: stops for good, whoever's inside runs off; one in four can still explode
   function kill(v, d) {
@@ -781,7 +874,10 @@
     if (!Number.isFinite(b.x) || !Number.isFinite(b.z) || b.source === 'yuletide') return;
     for (const v of [...vehicles]) {
       if (v.wreck || v.gone) continue;
-      if (Math.hypot(v.x - b.x, v.z - b.z) <= Math.max(0.35, (b.knock || 0) * 0.4)) setTimeout(() => explode(v), 200 + Math.random() * 400);
+      // right next to it: blown up (as a rocket wrecks the app's cars); a bit further: hits, and dead by then it catches fire
+      const l = Math.hypot(v.x - b.x, v.z - b.z), r = Math.max(0.35, (b.knock || 0) * 0.4);
+      if (l <= r) setTimeout(() => explode(v), 200 + Math.random() * 400);
+      else if (l <= r + CAR_BLAST_NEAR) setTimeout(() => { damage(v, CAR_BLAST_HITS, { x: v.x - b.x, y: 0, z: v.z - b.z }); if (v.dead && !v.wreck) ignite(v); }, 300 + Math.random() * 400);
     }
   });
   // fires: the fire brigade comes (a burning wreck, a petrol station going up)
@@ -841,11 +937,15 @@
     get vehicles() { return vehicles.map((v) => ({ id: v.id, kind: v.kind, role: v.role, x: v.x, z: v.z, h: v.h, speed: v.speed, siren: v.siren, tasks: v.tasks.length, hits: v.hits, dead: !!v.dead, wreck: !!v.wreck })); },
     sites: () => sites(),
     // tests: an ambulance to (x, z) for whoever lies there; the fire brigade to (x, z); shoot a vehicle
-    call: (x, z) => ambulanceRun([{ id: -1, x, z, dead: true }]),
+    call: (x, z) => collectRun([{ id: -1, x, z, dead: false }], false),
+    hearse: (x, z) => collectRun([{ id: -1, x, z, dead: true }], true),
+    // the flamethrower: a vehicle in the stream catches fire
+    ignite: (id) => { const v = vehicles.find((q) => q.id === id); return v ? ignite(v) : false; },
+    burning: (id) => { const v = vehicles.find((q) => q.id === id); return !!(v && (v.burnUntil || v.wreck)); },
     fire: (x, z) => fireRun(x, z),
     visitor: () => spawnVisitor(),
     walker: () => spawnWalker(),
     shoot: (id, n = 1) => { const v = vehicles.find((q) => q.id === id); if (!v) return null; for (let i = 0; i < n; i++) shootVehicle(v, { x: 1, y: 0, z: 0 }); return { hits: v.hits, dead: !!v.dead, wreck: !!v.wreck }; },
-    stats: () => ({ vehicles: vehicles.length, visitors: visitorCount(), walkers: walkers.length, ambulancesOut, enginesOut, services: services.length, roads: nodes.length }),
+    stats: () => ({ vehicles: vehicles.length, visitors: visitorCount(), walkers: walkers.length, ambulancesOut, hearsesOut, enginesOut, services: services.length, roads: nodes.length }),
   };
 })();

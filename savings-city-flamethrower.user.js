@@ -208,7 +208,22 @@
       heat.set(car, h);
       if (h >= CAR_HEAT) w.igniteCar(car);
     }
+    // the services' vehicles (ambulance, hearse, visitors …) the same way
+    const sv = window.scServices;
+    if (sv && sv.ignite) for (const v of sv.vehicles) {
+      if (v.wreck || sv.burning(v.id)) continue;
+      const vx = v.x - s.x, vy = 0.07 - s.y, vz = v.z - s.z;
+      const t = vx * d.x + vy * d.y + vz * d.z;
+      if (t < 0 || t > reach + 0.15) continue;
+      const r = CONE[0] + (CONE[1] - CONE[0]) * Math.min(1, t / RANGE) + 0.1;
+      const px = vx - d.x * t, py = vy - d.y * t, pz = vz - d.z * t;
+      if (px * px + pz * pz > r * r || Math.abs(py) > 0.1 + r) continue;
+      const key = 'sv' + v.id, h = (svHeat.get(key) || 0) + INTERVAL;
+      svHeat.set(key, h);
+      if (h >= CAR_HEAT) sv.ignite(v.id);
+    }
   }
+  const svHeat = new Map();
 
   // Trees whose crown is in the stream catch fire after TREE_HEAT seconds (the crown burns, blackens and shrinks).
   function heatTrees(s, d, reach) {

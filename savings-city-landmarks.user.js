@@ -721,8 +721,18 @@
   const appTanker = (band = '#e63946') => appVan({ box: null, cab: band, extra: [
     [-0.18, 0.05, -0.0575, 0.215, 0.11, 0.115, '#dfe2e6'], [-0.18, 0.035, -0.045, 0.215, 0.14, 0.09, '#dfe2e6'], [-0.178, 0.095, -0.0585, 0.211, 0.025, 0.117, band]] });
   // a vehicle's boxes by kind (scLandmarks.vehicle): [x, y, z, w, h, d, colour], front at +x
+  // a hearse: the app's car stretched, black, a long dark rear compartment with a chrome strip
+  function appHearse() {
+    const B = '#16161a', r = [[-0.15, 0.022, -0.0525, 0.3, 0.045, 0.105, B], [0.01, 0.067, -0.0445, 0.07, 0.04, 0.089, CAR_GLASS],
+      [-0.145, 0.067, -0.0475, 0.155, 0.048, 0.095, B], [-0.12, 0.075, -0.0485, 0.12, 0.026, 0.097, '#3a3a44'], [-0.145, 0.115, -0.0445, 0.225, 0.008, 0.089, B],
+      [-0.15, 0.062, -0.0535, 0.3, 0.004, 0.107, '#c9ccd2'],
+      [0.146, 0.035, -0.0405, 0.006, 0.014, 0.02, HEAD], [0.146, 0.035, 0.0205, 0.006, 0.014, 0.02, HEAD], [-0.152, 0.035, -0.0405, 0.006, 0.014, 0.02, TAIL], [-0.152, 0.035, 0.0205, 0.006, 0.014, 0.02, TAIL]];
+    for (const e of [-0.095, 0.095]) for (const t of [-0.054, 0.038]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
+    return r;
+  }
   function vehicleBoxes(kind, color) {
     if (kind === 'ambulance') return appAmbulance();
+    if (kind === 'hearse') return appHearse();
     if (kind === 'firetruck') return appFiretruck();
     if (kind === 'garbage') return appGarbage();
     if (kind === 'tanker') return appTanker(color);

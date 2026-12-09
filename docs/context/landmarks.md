@@ -133,8 +133,8 @@ script needed no change: a public building looks like a project to everything th
   their baked vehicle – only when `window.scServices` exists at build time (the services script sets it
   at load), so without that script they look as before.
 - `scLandmarks.vehicle(kind, colour)` – the boxes of the app's models: sedan, sport, taxi, police
-  (`appCar`), van, ambulance, firetruck, garbage, tanker (`appVan` + extras; `appFiretruck`,
-  `appAmbulance`, `appGarbage`, `appTanker`).
+  (`appCar`), hearse (`appHearse`, a stretched black car), van, ambulance, firetruck, garbage, tanker
+  (`appVan` + extras; `appFiretruck`, `appAmbulance`, `appGarbage`, `appTanker`).
 
 ## The services script (savings-city-services 1.0)
 
@@ -144,8 +144,12 @@ script needed no change: a public building looks like a project to everything th
   front edge with the lot on the right of the way in.
 - Vehicles: one Mesh each (boxes merged, vertex colours, the core's Lambert), flashing roof lights for
   ambulance / fire engine / police. A vehicle runs `tasks` (`drive` legs, `wait`, `until`, `call`); a
-  leg is points, forwards or reversing (`rev`), braking for its end. Brakes for the app's traffic, our
-  vehicles and you (walking) in its lane; after `BLOCKED_GIVE_UP` s it drives through.
+  leg is points, forwards or reversing (`rev`), braking for its end. Never drives through anything:
+  brakes for the app's traffic, our vehicles and you (walking) in its lane, and for cars crossing in
+  front at a junction (two of ours: the younger waits). Behind something parked (`PASS_AFTER` s) or a
+  car that hasn't moved for `PASS_STALL` s it pulls out (`v.off`, the path point is `v.px/pz`) when the
+  other lane is free for `PASS_LOOK`, and back in once past. `holdTraffic` makes the app's cars wait
+  (`parked` 0.3 s) behind ours, also one turning in close by.
 - Visitors: a car from `SPAWN_ROADS` road tiles away (out of sight when walking) to a free `pump` or
   `bay` (`taken` by spot key), the driver walks in (`visit`), comes back after `PUMP_STAY` /
   `SHOP_STAY`, the car backs out of a bay (or drives on past the pumps) and drives away. A driver who
@@ -153,18 +157,21 @@ script needed no change: a public building looks like a project to everything th
   in (`visitNear`) or someone comes out (`visit … 'walk'`), `WALKERS` at once.
 - Stations: a vehicle per `ambulance` / `firetruck` / `police` spot (`syncStations`; police only with
   the `cops` setting on), out on a patrol every `PATROL_GAP` s. `dispatch` sends the one at home, else
-  `fromAfar` makes one out of sight that's gone after. Ambulance: `casualties()` polled each second,
-  `CALL_DELAY` s after first seen, grouped within `GROUP`, at most `AMBULANCES` out; it stops in the
-  lane next to them (`legsTo`, `nearestEdge`), `collect`s them one by one, goes back (siren on if
-  anyone was alive). Fire: `sc:car-exploded` / `sc:pump-exploded` → after 4–8 s a fire engine,
+  `fromAfar` makes one out of sight that's gone after. `collectRun(group, hearse)`: `casualties()` polled each second. The wounded: an
+  ambulance `CALL_DELAY` s after first seen, grouped within `GROUP`, at most `AMBULANCES` out, siren on
+  there and back. The dead: no ambulance; a hearse (always from afar, `HEARSE_SPEED`, no siren, at
+  most `HEARSES`) `HEARSE_DELAY` s after the first body, taking the others lying within `GROUP`. Both
+  stop in the lane next to them (`legsTo`, `nearestEdge`) and `collect` whoever is still within 0.6. Fire: `sc:car-exploded` / `sc:pump-exploded` → after 4–8 s a fire engine,
   `FIRE_ENGINES` at most, sprays water (core bits) for `FIRE_STAY` s. One refuse lorry (`GARBAGE`)
   drives 2–5 road tiles at a time and stops.
 - Sirens: two tones per voice (oscillator → lowpass → `scCore.out`), the nearest `SIREN_VOICES`.
-- Shootable (`scWalk.addTarget`, a box per vehicle: `sizeOf`): `CAR_HITS` → dead (tasks cleared, crew
-  runs: `addRunner`), `CAR_EXPLOSIVE` / `CAR_EXPLODE_CHANCE` as walk mode; `explode` uses
+- Shootable (`scWalk.addTarget`, a box per vehicle: `sizeOf`), `damage(v, n)` as walk mode's cars:
+  `CAR_HITS` → dead (tasks cleared, crew runs: `addRunner`), `CAR_EXPLOSIVE` / `CAR_EXPLODE_CHANCE`.
+  `ignite(v)` (the flamethrower through `scServices.ignite(id)`, or dead in a blast): stops, crew runs
+  burning, flames and smoke (`stepBurn`), explodes after `CAR_FIRE_FUSE` s; `explode` uses
   `scRockets.bang` when there, residents' `gibAround` / `blast`, `sc:blast` / `sc:car-exploded` /
-  `sc:kill` (crew inside), a dark material and black smoke. An `sc:blast` within max(0.35, knock × 0.4)
-  blows them up.
-- `window.scServices` = `{ vehicles, sites, call, fire, visitor, walker, shoot(id, n), stats }`.
+  `sc:kill` (crew inside), a dark material and black smoke. An `sc:blast` within r = max(0.35, knock × 0.4)
+  blows them up; within r + `CAR_BLAST_NEAR` it's `CAR_BLAST_HITS` bullets (dead by then: `ignite`).
+- `window.scServices` = `{ vehicles, sites, call, hearse, fire, ignite, burning, visitor, walker, shoot(id, n), stats }`.
 - Test city: `scLandmarks.only(['petrol', 'firestation'])` fits (two petrol stations and a fire
   station); the hospital doesn't, so ambulances come from afar there.

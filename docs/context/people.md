@@ -64,7 +64,7 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
   `p.hurt` (and `keep`) makes them stand still (`step`) for up to `HURT_WAIT` s. Hurt people never
   dive into a door. Event `sc:hurt { x, z, id }`.
 - **For the ambulance:** `casualties()` → `[{ id, x, z, dead, since }]` (hurt and standing still – not
-  while they still run –, or down and not taken; the ambulance only takes who is within 0.6 of it); `collect(id)` takes them away (`p.collected`, state `gone`; the pool and stains stay).
+  while they still run –, or down and not taken; the ambulance (wounded) or hearse (dead) only takes who is within 0.6 of it); `collect(id)` takes them away (`p.collected`, state `gone`; the pool and stains stay).
 - **Visitors (residents 2.12, services 1.0).** `visit(pts, then, wait)` → id: a new figure of ours
   walks the world points; `then` `'gone'` (into a building or car: gone at the last point) or
   `'walk'` (placed on the road network, `keep` for `VISIT_WALK` s via `p.walkOn`, then a calm runner:
