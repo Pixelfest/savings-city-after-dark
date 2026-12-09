@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.7
-// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
+// @version      1.8
+// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -46,6 +46,9 @@
  *          and wind (drifting patches – shafts show best with movement), live, kept in localStorage;
  *     explosions: any script can add a light source to window.scLightBursts (the nuke does): rays
  *          fan out from it (radial blur), day and night. Costs nothing when nothing explodes.
+ * - Light from explosions (Licht van explosies: off / light / light and shadow): every light burst
+ *   (rockets, aliens, petrol pumps, the nuke) and every blast without one (meteors, cars) is a real
+ *   point light; with shadow, the strongest one casts shadows. See "explosions light up the city".
  * - Lens (Lenseffect: off / at explosions / always): chromatic aberration and a slight barrel
  *   distortion; every sc:blast and every light burst kicks it up for a moment.
  * - Reflections in windows (Reflecties in ramen: off / low / high): a reflection probe – the scene
@@ -136,6 +139,14 @@
   const WET_NIGHT = 1.0;            // how strongly the night lights gleam on wet streets
   const GRAIN_TILT = 0.35;         // how far the grain turns the reflection (wet asphalt); puddles are smooth
   const WATER_RIPPLE = 5;          // ripple noise frequency per world unit
+  // explosions as light sources (Licht van explosies): point lights at the light bursts
+  const LIGHT_POOL = 3;            // lights for the strongest bursts at once (the first one casts shadows)
+  const LIGHT_REACH = 10;          // × the burst's radius: how far the light reaches…
+  const LIGHT_REACH_MIN = 2.5;     // …at least (world units, ≈ 50 m)
+  const LIGHT_STRENGTH = 4;        // illuminance at a quarter of the reach at strength 1 (the sun is 2.5)
+  const LIGHT_LIFT = 0.6;          // × radius: the light sits this far above the burst's centre
+  const LIGHT_NEAR = 0.05;         // shadow camera near plane (world units)
+  const LIGHT_SHADOW_MAP = 512;    // pixels per cube face
   // sharper shadows: a bigger shadow map, and in walk mode one fitted around you
   const SHARP_MAP = 4096, SHARP_RADIUS = 9;   // pixels; world units around the walker
   // The scene has no sky (the canvas is transparent): what the probe doesn't hit gets a gradient.
@@ -1240,6 +1251,135 @@
     };
   })();
 
+  // ---------- explosions light up the city ----------
+  // Every light burst in window.scLightBursts (rockets, alien hits, petrol pumps, the nuke) and every
+  // sc:blast / sc:car-exploded without one (meteors, exploding cars) becomes a real point light: the
+  // fireball lights walls, streets and people around it, and (Licht en schaduw) casts shadows.
+  // The app's three.js build has no PointLight class (tree-shaken), but its renderer still handles
+  // point lights and their cube shadow maps: the classes are built here from the sun's base classes
+  // (Light, LightShadow) and the PerspectiveCamera behind the renderer's VR camera.
+  // A fixed pool of lights stays in the scene at intensity 0 when idle: adding, removing or hiding
+  // a light (or switching castShadow) makes three.js recompile every shader. The shadow cube is only
+  // drawn while its light is busy (shadow.autoUpdate off, needsUpdate once per frame, so the
+  // reflection probe's extra render doesn't draw it again).
+  const blastLight = (() => {
+    let pool = [], scene = null, mode = -1, Classes = null, failed = false;
+    const own = [];                                               // bursts made here for blasts that had none
+    const busy = new Set();
+
+    function classes(core) {
+      if (Classes) return Classes;
+      const r = core.renderer, s = core.scene;
+      let sun = null;
+      if (s) s.traverse((o) => { if (!sun && o.isDirectionalLight && o.shadow) sun = o; });
+      const arrayCam = r && r.xr && r.xr.getCamera && r.xr.getCamera();
+      const Perspective = arrayCam && Object.getPrototypeOf(arrayCam.constructor.prototype).constructor;
+      if (!sun || !Perspective) return null;
+      const Light = Object.getPrototypeOf(sun.constructor.prototype).constructor;
+      const LightShadow = Object.getPrototypeOf(sun.shadow.constructor.prototype).constructor;
+      class PointShadow extends LightShadow {
+        constructor() { super(new Perspective(90, 1, LIGHT_NEAR, 50)); this.isPointLightShadow = true; }
+      }
+      class PointLight extends Light {
+        constructor() {
+          super(0xffffff, 0);
+          this.isPointLight = true; this.type = 'PointLight';
+          this.distance = 1; this.decay = 2;
+          this.shadow = new PointShadow();
+        }
+      }
+      return (Classes = { PointLight });
+    }
+
+    function build(core, S) {
+      const want = S.get('blastLight');
+      if (want === mode && scene === core.scene) return true;
+      for (const L of pool) { L.removeFromParent(); if (L.shadow && L.shadow.map) L.shadow.map.dispose(); }
+      pool = []; mode = want; scene = core.scene;
+      if (!want || !scene) return true;
+      const K = classes(core);
+      if (!K) { mode = -1; return false; }                       // no sun yet: try again next frame
+      for (let i = 0; i < LIGHT_POOL; i++) {
+        const L = new K.PointLight();
+        L.userData.scBurstLight = true;                          // the nuke's light boost leaves these alone
+        L.castShadow = want === 2 && i === 0;                    // only the strongest burst casts shadows
+        L.shadow.mapSize.set(LIGHT_SHADOW_MAP, LIGHT_SHADOW_MAP);
+        L.shadow.bias = -0.002; L.shadow.normalBias = 0.01; L.shadow.radius = 2;
+        L.shadow.autoUpdate = false; L.shadow.needsUpdate = false;
+        L.position.set(0, -100, 0);
+        scene.add(L);
+        pool.push(L);
+      }
+      return true;
+    }
+
+    // a blast without a light burst of its own (meteors, cars): a short one, like a rocket's
+    function addOwn(x, y, z, size, source) {
+      const set = window.scLightBursts = window.scLightBursts || new Set();
+      for (const b of set) if (b && b.strength > 0.4 && Math.hypot(b.x - x, b.z - z) < Math.max(0.5, b.radius * 2)) return;   // already lit
+      const s = Math.max(0.5, Math.min(2.5, size));
+      const b = { x, y: y || 0.08, z, radius: 0.12 * s, strength: 2.2, color: [1, 0.7, 0.4], source: source || 'blast', t: 0, s };
+      set.add(b); own.push(b);
+    }
+    window.addEventListener('sc:blast', (e) => {
+      const d = e && e.detail; if (!d || d.x === undefined || d.source === 'yuletide') return;
+      addOwn(d.x, d.y, d.z, Math.max(d.gib || 0, d.knock || 0, 0.3) / 0.35, d.source);
+    });
+    window.addEventListener('sc:car-exploded', (e) => {
+      const d = e && e.detail; if (d && d.x !== undefined) addOwn(d.x, 0.08, d.z, 0.8, 'car');
+    });
+
+    function frame(core, S, dt) {
+      // our own bursts fade like a rocket's
+      for (let i = own.length - 1; i >= 0; i--) {
+        const b = own[i]; b.t += dt;
+        b.strength = 2.2 * Math.exp(-b.t / 0.18) + 0.9 * Math.max(0, 1 - b.t / 1.2);
+        b.radius = (0.12 + 0.25 * Math.min(1, b.t / 0.4)) * b.s;
+        b.y += dt * 0.15;
+        if (b.t > 1.2) { window.scLightBursts && window.scLightBursts.delete(b); own.splice(i, 1); }
+      }
+      if (failed) return;
+      try {
+        if (!core.scene || !build(core, S) || !pool.length) return;
+        // the strongest bursts get a light (strength × size, so a big far fireball beats a spark)
+        busy.clear();
+        const list = [];
+        const set = window.scLightBursts;
+        if (set) for (const b of set) if (b && b.strength > 0.02 && isFinite(b.x)) list.push(b);
+        list.sort((a, b) => b.strength * b.radius - a.strength * a.radius);
+        for (let i = 0; i < pool.length; i++) {
+          const L = pool[i], b = list[i];
+          if (!b) {
+            if (L.intensity !== 0) { L.intensity = 0; L.position.set(0, -100, 0); }
+            L.shadow.autoUpdate = false; L.shadow.needsUpdate = false;
+            continue;
+          }
+          const reach = Math.max(LIGHT_REACH_MIN, b.radius * LIGHT_REACH);
+          // lifted above the burst: a rocket in a wall or on the street lights more than the ground under it
+          L.position.set(b.x, b.y + Math.max(0.05, b.radius * LIGHT_LIFT), b.z);
+          L.distance = reach;
+          const c = b.color || [1, 0.75, 0.45];
+          L.color.setRGB(c[0], c[1], c[2]);
+          // illuminance ≈ LIGHT_STRENGTH × strength at a quarter of the reach (I / d²)
+          L.intensity = LIGHT_STRENGTH * Math.min(3, b.strength) * (reach * 0.25) ** 2;
+          if (L.castShadow) {
+            const cam = L.shadow.camera;
+            const near = Math.max(LIGHT_NEAR, b.radius * 0.3);
+            if (cam.near !== near) { cam.near = near; cam.updateProjectionMatrix(); }
+            L.shadow.needsUpdate = true;                         // once per frame (three.js clears it after drawing)
+          }
+        }
+      } catch (err) {
+        failed = true;
+        console.warn('[graphics] explosion light off:', err);
+        for (const L of pool) L.removeFromParent();
+        pool = [];
+      }
+    }
+    return { frame, state: () => ({ mode, lights: pool.length, failed, active: pool.filter((L) => L.intensity > 0).length,
+      shadow: !!(pool[0] && pool[0].castShadow), map: !!(pool[0] && pool[0].shadow.map), own: own.length }), get pool() { return pool; } };
+  })();
+
   whenCore((core) => {
     const S = core.settings;
     S.define({ id: 'winter', label: 'Winter (sneeuw en kerst)', options: ['Volgens datum', 'Aan', 'Uit'], value: 0, reload: true,
@@ -1279,6 +1419,8 @@
       help: 'Donkere lijnen langs randen en hoeken, als een tekening of een maquette.' });
     S.define({ id: 'shafts', label: 'Lichtstralen', options: ['Uit', 'Alleen explosies', 'Zon en explosies'], value: 1,
       help: 'Stralen van licht uit de atoombom. Zon: zonnestralen door de nevel tussen de gebouwen (overdag, met schaduwen aan; zwaarder voor de computer).' });
+    S.define({ id: 'blastLight', label: 'Licht van explosies', options: ['Uit', 'Licht', 'Licht en schaduw'], value: 2, tab: 'Graphics', group: 'Licht',
+      help: 'Raketten, meteorieten, ontploffende auto\'s en pompen en de atoombom verlichten de straten en gevels om zich heen, het mooist \'s nachts. Met schaduw werpen gebouwen, mensen en auto\'s schaduwen van de vuurbal (iets zwaarder, alleen tijdens een explosie).' });
     S.define({ id: 'lens', label: 'Lenseffect', options: ['Uit', 'Alleen bij explosies', 'Altijd'], value: 1,
       help: 'Kleurranden en een licht bolle lens, als door een camera. Bij explosies even veel sterker.' });
     S.define({ id: 'pixel', label: 'Pixelgrootte', options: ['Normaal', '2×', '3×', '4×'], value: 0,
@@ -1289,10 +1431,12 @@
     core.onRenderer((r) => setupRenderer(core, r, S));
     core.onRender((s) => reflect.find(core, s));
     core.onFrame(() => reflect.tick());
+    core.onFrame((dt) => blastLight.frame(core, S, dt || 0));
     core.onDraw((s, c, draw) => reflect.capture(core, s, c, draw, S));      // uniforms, shadows, probe – before the post chain (it ends the draw)
     core.onDraw((s, c, draw) => post.draw(core, s, c, draw, S));
     // for testing: scGraphics.post.U.show.value = 1 AO buffer, 2 normals, 3 outlines, 4 shafts;
     // scGraphics.reflect.state(), scGraphics.reflect.U.scReflShow.value = 1 shows only the reflections
-    window.scGraphics = { post, ao: post, haze, reflect, settings: S };
+    // scGraphics.blastLight.state(): the explosion lights (pool, how many are lit, shadow map made)
+    window.scGraphics = { post, ao: post, haze, reflect, blastLight, settings: S };
   });
 })();

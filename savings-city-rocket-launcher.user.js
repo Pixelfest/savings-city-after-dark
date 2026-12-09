@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.12
+// @version      1.13
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -50,6 +50,7 @@
   const PROP_RADIUS = 0.45;        // trees and lamps this close fall over
   const HOLE_RADIUS = 0.16;        // chunks within this distance of the impact are blown out (chunk size, hits to collapse: buildings script)
   const PART_SPEED = 2.2;          // how hard car parts fly
+  const PART_LIGHT = 0.035, PART_HEAVY = 0.3;   // a part bigger than PART_LIGHT (half size) flies slower, at least PART_HEAVY × as fast
   const PRECUT_EVERY = 0.25;       // seconds: while the launcher is in your hands, the building under the crosshair is cut this often…
   const PRECUT_REST = 2;           // …and, finer, the spot you aim at once the crosshair has rested on it this many checks
   const PRECUT_SAME = 0.12;        // tiles: the aim point moving less than this counts as resting
@@ -282,22 +283,36 @@
     });
     if (parts.length && !partsOn) { partsOn = true; partsLast = 0; requestAnimationFrame(stepParts); }
   }
-  // split the car model into its parts by colour and place (wheels and lights each on their own)
+  // split the car model into its parts: the app builds every model from boxes (body, cabin, the
+  // van's cargo box and cab, wheels, lights), merged into one geometry. Triangles that share an edge
+  // belong to the same box, so each box flies off whole. (Up to 1.12 parts were grouped by colour
+  // and by height above/below 0.1: the van's 0.17 high cargo box was cut along the diagonals of its
+  // walls into loose triangles.)
   function splitCar(geo, material, mw, x, y, z, near) {
     const pos = geo.attributes.position, nor = geo.attributes.normal, col = geo.attributes.color;
     if (!pos || !col) return;
-    const groups = new Map(), e = mw.elements;
-    for (let i = 0; i + 2 < pos.count; i += 3) {
-      const cx = (pos.getX(i) + pos.getX(i + 1) + pos.getX(i + 2)) / 3, cy = (pos.getY(i) + pos.getY(i + 1) + pos.getY(i + 2)) / 3, cz = (pos.getZ(i) + pos.getZ(i + 1) + pos.getZ(i + 2)) / 3;
-      const r = col.getX(i), g = col.getY(i), b = col.getZ(i), dark = r + g + b < 0.12;
-      const key = [Math.round(r * 40), Math.round(g * 40), Math.round(b * 40)].join() + (cy > 0.1 ? 'top' : '') + (dark && cy < 0.045 ? ':' + Math.sign(cx) + Math.sign(cz) : '') + (r > 0.8 && g > 0.8 && b < 0.6 ? ':' + Math.sign(cz) : '');
-      (groups.get(key) || groups.set(key, []).get(key)).push(i);
+    const idx = geo.index, nTri = Math.floor((idx ? idx.count : pos.count) / 3);
+    const vi = (t, k) => (idx ? idx.getX(t * 3 + k) : t * 3 + k);
+    const up = new Int32Array(nTri).map((_, i) => i);
+    const root = (a) => { while (up[a] !== a) a = up[a] = up[up[a]]; return a; };
+    const q = (v) => `${Math.round(pos.getX(v) * 1e4)},${Math.round(pos.getY(v) * 1e4)},${Math.round(pos.getZ(v) * 1e4)}`;
+    const edges = new Map();
+    for (let t = 0; t < nTri; t++) {
+      const k = [q(vi(t, 0)), q(vi(t, 1)), q(vi(t, 2))];
+      for (let j = 0; j < 3; j++) {
+        const a = k[j], b = k[(j + 1) % 3], key = a < b ? a + '|' + b : b + '|' + a;
+        const o = edges.get(key);
+        if (o === undefined) edges.set(key, t); else up[root(o)] = root(t);
+      }
     }
+    const groups = new Map(), e = mw.elements;
+    for (let t = 0; t < nTri; t++) { const r = root(t); (groups.get(r) || groups.set(r, []).get(r)).push(t); }
     for (const tris of groups.values()) {
       // world positions, centred on the part
       const P = [], N = [], C = [];
       let mx = 0, my = 0, mz = 0;
-      for (const i of tris) for (let v = i; v < i + 3; v++) {
+      for (const t of tris) for (let k = 0; k < 3; k++) {
+        const v = vi(t, k);
         const lx = pos.getX(v), ly = pos.getY(v), lz = pos.getZ(v);
         const wx = e[0] * lx + e[4] * ly + e[8] * lz + e[12], wy = e[1] * lx + e[5] * ly + e[9] * lz + e[13], wz = e[2] * lx + e[6] * ly + e[10] * lz + e[14];
         P.push(wx, wy, wz); mx += wx; my += wy; mz += wz;
@@ -316,7 +331,7 @@
       const m = new K.Mesh(g, material);
       m.position.set(mx, my, mz); m.castShadow = m.receiveShadow = true; m.frustumCulled = false;
       W().scene.add(m);
-      const dx = mx - x, dz = mz - z, l = Math.hypot(dx, dz) || 1, power = PART_SPEED * (0.5 + near);
+      const dx = mx - x, dz = mz - z, l = Math.hypot(dx, dz) || 1, power = PART_SPEED * (0.5 + near) * Math.min(1, Math.max(PART_HEAVY, PART_LIGHT / Math.max(hx, hy, hz, 1e-3)));   // big pieces (a van's cargo box) fly less far
       parts.push({ m, v: [dx / l * power * rnd(0.4, 1.2) + rnd(-0.3, 0.3), power * rnd(0.5, 1.2), dz / l * power * rnd(0.4, 1.2) + rnd(-0.3, 0.3)],
         w: [rnd(-12, 12), rnd(-12, 12), rnd(-12, 12)], half: [hx, hy, hz], rest: false, smoke: Math.random() < 0.4 ? rnd(2, 6) : 0 });
     }
@@ -341,7 +356,8 @@
           p.v[1] = 0; const f = Math.exp(-12 * dt); p.v[0] *= f; p.v[2] *= f; p.w = p.w.map((v) => v * f);
           const snap = (a) => { const q = Math.round(a / (Math.PI / 2)) * (Math.PI / 2); return a + (q - a) * Math.min(1, dt * 6); };
           p.m.rotation.x = snap(p.m.rotation.x); p.m.rotation.z = snap(p.m.rotation.z);
-          if (Math.hypot(p.v[0], p.v[2]) < 0.01 && Math.abs(p.w[0]) + Math.abs(p.w[2]) < 0.3) p.rest = true;
+          const flat = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)) < 0.01;   // lying on a side, not leaning
+          if (Math.hypot(p.v[0], p.v[2]) < 0.01 && Math.abs(p.w[0]) + Math.abs(p.w[2]) < 0.3 && flat(p.m.rotation.x) && flat(p.m.rotation.z)) p.rest = true;
         }
       }
     }

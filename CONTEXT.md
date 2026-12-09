@@ -251,6 +251,37 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 - `scCore.darkFacade(mat)` – a cached clone of the facade material whose `uNight` is its own 0
   (same shader program). Chunks of a building that is down, and the nuke's chunk set, use it.
 
+## Explosion lights (graphics 1.8, nuke 4.3)
+
+Explosions are real point lights (setting "Licht van explosies": Uit / Licht / Licht en schaduw).
+- Source: every entry of `window.scLightBursts` (rockets' `scRockets.bang` – also aliens and petrol
+  pumps – and the nuke's fireball) plus, for blasts without one, a short burst graphics makes itself on
+  `sc:blast` (not `source: 'yuletide'`) and `sc:car-exploded` (meteors, exploding cars). It's skipped
+  when a strong burst is already within reach.
+- The app's three.js build has no `PointLight` (tree-shaken) but the renderer still handles point lights
+  and cube shadow maps. Graphics builds the classes: `Light` and `LightShadow` are the parents of the
+  sun's `DirectionalLight` / its shadow, `PerspectiveCamera` the parent of `renderer.xr.getCamera()`'s
+  class; the light sets `isPointLight`, `distance`, `decay`, the shadow `isPointLightShadow`.
+- A pool of `LIGHT_POOL` lights stays in the scene (intensity 0 when idle; `userData.scBurstLight`):
+  adding/removing/hiding lights or switching `castShadow` recompiles every shader. Only the first casts
+  shadows; its `shadow.autoUpdate` is off and `needsUpdate` is set once per frame while it's busy, so the
+  cube (6 renders) is drawn once per frame and not at all when nothing explodes.
+- Something that should not block explosion light (the nuke's mushroom cloud, which the fireball sits in)
+  gets a `customDistanceMaterial` that writes nothing: the point-light shadow pass uses that material,
+  the sun's pass doesn't.
+- The nuke's light boost (`setLightBoost`) skips `userData.scBurstLight` lights.
+- `scGraphics.blastLight.state()` / `.pool` for testing.
+
+## Cars burst into parts (rocket launcher 1.13)
+
+`splitCar` (rocket launcher) breaks a traffic car hit by a rocket into its parts. The app builds every
+car model from boxes (`$(x, y, z, w, h, d, colour)` = a BoxGeometry with a colour attribute, merged); the
+parts are the connected components of the merged geometry: triangles that share an edge (positions
+rounded to 1e-4) are one box. Indexed and non-indexed geometry both work. Up to 1.12 parts were
+grouped by colour and by triangle centre above/below y 0.1, which cut the van's ("truck", `Vg`) 0.17
+high cargo box along its wall diagonals into loose triangles. Part speed falls off with size
+(`PART_LIGHT`, `PART_HEAVY`); a part only comes to rest once its x/z rotation has snapped flat.
+
 ## Scale
 
 - 1 tile = 1 unit ≈ 20 m. Floor height `hf = 0.22`. Building base at y = 0.03.

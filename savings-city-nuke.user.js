@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – nuke
 // @namespace    savings-city-tweaks
-// @version      4.2
+// @version      4.3
 // @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -212,7 +212,7 @@
   let lightBase = null;
   function setLightBoost(key, boost) {
     if (boost > 1.002) lightBoosts.set(key, boost); else lightBoosts.delete(key);
-    if (lightBoosts.size && !lightBase) { lightBase = []; scene.traverse((o) => { if (o.isLight && !mine(o)) lightBase.push({ o, i: o.intensity }); }); }
+    if (lightBoosts.size && !lightBase) { lightBase = []; scene.traverse((o) => { if (o.isLight && !mine(o) && !o.userData.scBurstLight) lightBase.push({ o, i: o.intensity }); }); }
     if (!lightBase) return;
     let total = 1; for (const b of lightBoosts.values()) total += b - 1;
     for (const L of lightBase) L.o.intensity = L.i * total;
@@ -1006,6 +1006,9 @@
       cloudMat = lam({ color: '#ffffff', emissive: '#ff7a2a', emissiveIntensity: 1.4 });
       cloud = new K.Instanced(icosa(), cloudMat, CLOUD_PUFFS);
       cloud.frustumCulled = false; cloud.castShadow = true;
+      // the cloud shadows the sun, but not the fireball's own light (graphics' explosion lights are
+      // point lights; their shadow pass uses customDistanceMaterial – this one writes nothing)
+      cloud.customDistanceMaterial = new K.Lambert({ colorWrite: false, depthWrite: false });
       for (let i = 0; i < CLOUD_PUFFS; i++) cloud.setColorAt(i, new K.Color('#ffffff'));
       fireball = new K.Mesh(icosa(), lam({ color: '#000000', emissive: '#fff1b8', emissiveIntensity: 1.6 }));
       shell = new K.Mesh(dome(), lam({ color: '#ffffff', emissive: '#fff4e0', emissiveIntensity: 0.6, transparent: true, opacity: 0.3, depthWrite: false, side: 2 }));
