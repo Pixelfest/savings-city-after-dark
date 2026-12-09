@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.45
+// @version      1.46
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1329,8 +1329,23 @@
     mesh.position.set(start.x, start.y, start.z);
     mesh.lookAt(end.x, end.y, end.z);
     mesh.frustumCulled = false;
+    const b = { mesh, start, dir: { x: (end.x - start.x) / len, y: (end.y - start.y) / len, z: (end.z - start.z) / len }, len, t: 0, onArrive };
+    placeBullet(b);                  // before its first frame: weapons fire after stepBullets, so it is drawn once before it moves
     appScene.add(mesh);
-    bullets.push({ mesh, start, dir: { x: (end.x - start.x) / len, y: (end.y - start.y) / len, z: (end.z - start.z) / len }, len, t: 0, onArrive });
+    bullets.push(b);
+  }
+
+  // Puts a bullet at its point along the flight, with the same thin look at any distance: the box is
+  // 0.14 m wide, so flying straight away from you it was a big grey square for the first tens of
+  // metres. It is scaled with its distance so it always looks BULLET_APPARENT wide (about 2 px), and
+  // only drawn once it is BULLET_MIN_DIST away.
+  function placeBullet(b) {
+    const p = b.mesh.position;
+    p.set(b.start.x + b.dir.x * b.t, b.start.y + b.dir.y * b.t, b.start.z + b.dir.z * b.t);
+    const dist = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z);
+    const k = Math.max(dist, 1e-3) * BULLET_APPARENT / BULLET_SIZE;
+    b.mesh.scale.set(k, k, 1);
+    b.mesh.visible = dist >= BULLET_MIN_DIST;
   }
 
   function stepBullets(dt) {
@@ -1338,15 +1353,7 @@
       const b = bullets[i];
       if (!b) continue;                                            // (an arrival before this one cleared the list)
       b.t = Math.min(b.len, b.t + BULLET_SPEED * dt);
-      b.mesh.position.set(b.start.x + b.dir.x * b.t, b.start.y + b.dir.y * b.t, b.start.z + b.dir.z * b.t);
-      // Same thin look at any distance: the box is 0.14 m wide, so flying straight away from you it
-      // was a big grey square for the first tens of metres. Now it is scaled with its distance so it
-      // always looks BULLET_APPARENT wide (about 2 px). Only drawn once it is BULLET_MIN_DIST away.
-      const p = b.mesh.position;
-      const dist = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z);
-      const k = dist * BULLET_APPARENT / BULLET_SIZE;
-      b.mesh.scale.set(k, k, 1);
-      b.mesh.visible = dist >= BULLET_MIN_DIST;
+      placeBullet(b);
       if (b.t >= b.len) { b.mesh.removeFromParent(); bullets.splice(i, 1); b.onArrive(); }
     }
   }
