@@ -858,6 +858,7 @@
       if (wallAt(o.x + d.x * t, o.z + d.z * t) && o.y + d.y * t < 3) { tEnd = t; gridWall = true; break; }
     }
     const ground = !wall && !gridWall && d.y < -1e-6 && tEnd < SHOOT_RANGE;
+    if (ground) tEnd = Math.min(tEnd, Math.max(0, (o.y - 0.04) / -d.y));   // the street, not y = 0 (the effect showed up past the crosshair)
     // a tree or lamp before that? (a little slack: trees on lots also exist as hidden building parts)
     const propHit = DESTRUCTIBLE_PROPS ? hitProp(o, d, tEnd + 0.03) : null;
     if (propHit) tEnd = propHit.t;
@@ -1112,11 +1113,14 @@
       if ((p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'down' || p.state === 'gone') continue;
       const dx = p.x - x, dz = p.z - z, l = Math.hypot(dx, dz);
       if (l > R) continue;
-      const near = 1 - l / R, ux = dx / (l || 1), uz = dz / (l || 1), crowns = (p.parts || []).filter((q) => q.c);
+      const crowns = (p.parts || []).filter((q) => q.c);
       if (!crowns.length) continue;
+      const cy = crowns[0].c[1], l3 = Math.hypot(l, Math.max(0, Math.abs(y - cy) - crowns[0].r));   // a blast high up a tower leaves the trees below alone
+      if (l3 > R) continue;
+      const near = 1 - l3 / R, ux = dx / (l || 1), uz = dz / (l || 1);
       for (let k = 0, m = Math.round(8 + LEAF_MAX * near * near); k < m; k++) {
-        const q = pick(crowns), ca = Math.random() * Math.PI * 2, cr = q.r * Math.cbrt(Math.random()), cy = rnd(-0.6, 0.8);
-        const px = q.c[0] + Math.cos(ca) * cr, py = q.c[1] + cy * q.r, pz = q.c[2] + Math.sin(ca) * cr;
+        const q = pick(crowns), ca = Math.random() * Math.PI * 2, cr = q.r * Math.cbrt(Math.random()), h = rnd(-0.6, 0.8);
+        const px = q.c[0] + Math.cos(ca) * cr, py = q.c[1] + h * q.r, pz = q.c[2] + Math.sin(ca) * cr;
         const sp = (0.3 + 2.4 * near) * rnd(0.4, 1);
         const twig = k % 9 === 0;
         core.bits(px, py, pz, { color: pick(twig ? PALETTE.wood : PALETTE.leaf), vx: ux * sp + rnd(-0.25, 0.25), vy: rnd(0.1, 0.8) * (0.4 + near), vz: uz * sp + rnd(-0.25, 0.25),
