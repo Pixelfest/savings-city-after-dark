@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – auto layout (main street, tall in the centre)
 // @namespace    savings-city-tweaks
-// @version      3.0
-// @description  Shows the city rearranged like a real town: a main boulevard from the welcome sign with the tallest buildings along it, city blocks around it, smaller buildings outward, every street part of a loop (no dead ends), no water. View only – nothing is saved to the server.
+// @version      3.1
+// @description  Shows the city rearranged like a real town: a main boulevard from the welcome sign with the tallest buildings along it and a city park in the middle of it, city blocks around it, smaller buildings outward, every street part of a loop (no dead ends), no water. View only – nothing is saved to the server.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -43,6 +43,11 @@
  *      other used blocks (and the rest of the city stays in one piece), so the edge stays compact.
  *   4. Roads = the four sides of every block that has a building (plus the boulevard). Every road
  *      is part of a block's loop, so there are no dead ends and everything is connected.
+ *   City park: a city of PARK_FROM buildings or more gets a park as big as PARK_SCALE of its biggest
+ *      buildings – a lot with no door, placed before every building (so it gets the middle of the
+ *      boulevard) and kept out of the consolidation – and one empty block beside the city keeps its
+ *      roads, for the public buildings that would have stood there. scAutoLayout.park says where it
+ *      is; the landmarks script lays it out.
  *   5. The whole plan is moved next to the welcome sign, on the side where the city stood before,
  *      with the boulevard pointing at the sign; the boulevard runs up to it (ENTRANCE).
  *
@@ -66,6 +71,9 @@
   const SIGN_MARGIN = 5;      // tiles to keep free around the welcome sign (app rule)
   const SIGN_GAP = 4;         // empty tiles between the sign's free zone and the city
   const ENTRANCE = true;      // run the boulevard on up to the welcome sign's free zone
+  const PARK_FROM = 20;       // a city of this many buildings or more gets a park in the centre (on the boulevard) …
+  const PARK_SCALE = 2;       // … as big as this many of its biggest buildings …
+  const PARK_MIN = [5, 4];    // … but at least this size (tiles; along and across its street), and never bigger than a block
   // ---------------------------------------------------------------------------------------
 
   const KEY = 'sc-tweaks:layout';
@@ -82,9 +90,9 @@
 
   // ---------- layout ----------
   // Facing = side of the front door: 0=N 1=E 2=S 3=W.
-  const DEFAULTS = { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE };
+  const DEFAULTS = { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE, PARK_FROM, PARK_SCALE };
   function layout(m, projects, o = DEFAULTS) {
-    const { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE } = { ...DEFAULTS, ...o };
+    const { GAP, DENSE_FLOORS, BLOCK_W, BLOCK_D, SHIFT, STRETCH, ORGANIC, MAIN_BONUS, SNUG, CONSOLIDATE, SIGN_GAP, ENTRANCE, PARK_FROM, PARK_SCALE } = { ...DEFAULTS, ...o };
     const placed = m.v(projects);                       // only projects that are on the map
     if (!placed.length || !placed[0].fp || typeof placed[0].fp.w !== 'number') throw new Error('unexpected footprint data');
     const byId = new Map(projects.map((p) => [p.id, p]));
@@ -114,6 +122,25 @@
 
     const mean = (a) => a.reduce((s, v) => s + v, 0) / a.length;
     const ox = mean(items.map((i) => i.oldX)), oy = mean(items.map((i) => i.oldY));   // where the city stood
+
+    // The central park: a lot with no door and no building, placed first (so it gets the best spot on
+    // the boulevard, in the middle), as big as PARK_SCALE of the biggest buildings. The landmarks
+    // script lays it out (scAutoLayout.park).
+    let park = null;
+    if (items.length >= PARK_FROM) {
+      const biggest = Math.max(...items.map((it) => it.rots[0].cells.length));
+      const maxW = Math.min(...BLOCK_W), maxD = BLOCK_D[0];
+      const area = Math.max(PARK_MIN[0] * PARK_MIN[1], PARK_SCALE * biggest);
+      const pd = Math.min(maxD, Math.max(PARK_MIN[1], Math.round(Math.sqrt(area / 1.4))));
+      const pw = Math.min(maxW, Math.max(PARK_MIN[0], Math.ceil(area / pd)));
+      const rots = [0, 1, 2, 3].map((f) => {
+        const w = f % 2 ? pd : pw, d = f % 2 ? pw : pd, cells = [];
+        for (let x = 0; x < w; x++) for (let y = 0; y < d; y++) cells.push([x, y]);
+        return { f, w, d, cells, doors: [] };
+      });
+      park = { id: 'sc-park', park: true, rots, floors: 0, hours: 0 };
+      items.unshift(park);
+    }
 
     // Welcome sign: its free zone, and which way the boulevard runs (towards where the city stood).
     const sign = Array.isArray(m.n) ? m.n : [];
@@ -251,7 +278,7 @@
     placeAll(hi);
 
     // which blocks get roads: used ones, plus the boulevard next to them
-    const isUsed = (b) => b.items.length > 0;
+    const isUsed = (b) => b.items.length > 0 || b.spare;
     const roadBlocks = () => blocks.filter((b) => isUsed(b) || (b.median && blocks.some((n) => isUsed(n) && touch(b, n)
       && Math.min(b.x1, n.x1) - Math.max(b.x0, n.x0) + Math.min(b.y1, n.y1) - Math.max(b.y0, n.y0) > 0)));   // along a side
     // the road blocks form one piece (blocks touching at a side or a corner share road)
@@ -265,7 +292,7 @@
     // ---- 3. consolidation: empty thinly used blocks whose buildings fit in the other used blocks
     for (let changed = true, guard = 0; changed && guard < 40; guard++) {
       changed = false;
-      const thin = blocks.filter((b) => isUsed(b) && b.used / b.area < CONSOLIDATE).sort((a, b) => a.used / a.area - b.used / b.area);
+      const thin = blocks.filter((b) => isUsed(b) && b.used / b.area < CONSOLIDATE && !b.items.some((it) => it.park)).sort((a, b) => a.used / a.area - b.used / b.area);
       for (const b of thin) {
         const moving = [...b.items];
         const was = moving.map((it) => ({ b, r: it.rot, gx: it.gx, gy: it.gy }));
@@ -281,6 +308,14 @@
         for (const it of moved) take(it);
         moving.forEach((it, n) => put(it, was[n]));
       }
+    }
+
+    // the park takes the room the public buildings (landmarks) would have had: the nearest empty
+    // block beside the city (sharing a side) is kept empty, with its roads
+    if (park) {
+      const side = (a, b) => Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0) + Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0) > 0;
+      const spare = nearest.find((b) => !isUsed(b) && blocks.some((n) => n.items.length && touch(b, n) && side(b, n)));
+      if (spare) spare.spare = true;
     }
 
     // ---- 4. roads: the sides of every block in use
@@ -327,7 +362,9 @@
       const it = pos.get(String(p.id));
       return it ? { ...p, gx: it.gx, gy: it.gy, facing: it.facing } : p;
     });
-    return { projects: newProjects, roads: [...out] };
+    // the park's lot (world tiles) and the side its front is on (0=N 1=E 2=S 3=W)
+    const parkLot = park && park.block ? { x0: park.gx, y0: park.gy, x1: park.gx + park.rot.w, y1: park.gy + park.rot.d, facing: park.facing } : null;
+    return { projects: newProjects, roads: [...out], park: parkLot };
   }
 
   // ---------- fetch interception ----------
@@ -335,6 +372,7 @@
   // For checking by hand: scAutoLayout.preview({ STRETCH: 0.8, … }) → the layout
   // for the server's city with other settings (also when the layout is off).
   window.scAutoLayout = {
+    park: null,     // the central park's lot ({ x0, y0, x1, y1, facing }, world tiles) while the layout is on
     async preview(settings) { const data = await (await realFetch('/api/city')).json(); return layout(await app(), data.projects, settings); },
   };
   const apiPath = (input) => {
@@ -368,6 +406,7 @@
       const data = await res.clone().json();
       if (!Array.isArray(data.projects) || !Array.isArray(data.roads)) return res;
       const out = layout(await app(), data.projects);
+      window.scAutoLayout.park = out.park;
       const body = JSON.stringify({ ...data, projects: out.projects, roads: out.roads, water: [] });
       return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
     } catch (e) {

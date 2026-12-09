@@ -19,7 +19,7 @@
 | monster | `scBuildings.list()` / `alive()` / `collapse(bd, { at, push, force, spread })`; dust from `scCore.puff` |
 | meteors | `scBuildings.list()` / `near()` / `prepare()` / `crater()` / `collapse()`, `scResidents.gibAround` / `blast` / `avoid` / `alarm`, `scWalk.wreck` / `igniteCar` / `propsNear` / `knockProp`, `scCore.lampsOut` / `smoke`; sends `sc:blast` and `damage({ kind: 'meteor' })`; `window.scMeteors` test hooks |
 | aliens | `scBuildings.list()` / `prepare()` / `alive()` / `covers()` / `ray()` / `crater()` (never `collapse`), `scResidents.people` / `skin(p, 'ufo')` / `alarm`, `scCops.officers()` / `skin(i, 'ufo')`, `scCore.smoke` / `audio`; Rampen entry `aliens`; `window.scAliens` test hooks |
-| landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`; `window.scLandmarks` = `{ list, plan, refresh }` |
+| landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`, `scAutoLayout.park` (the city park's lot); `window.scLandmarks` = `{ list, plan, refresh, only, pumps, boom, burning, walks }` (`walks()`: the parks' paths for strollers, see people.md) |
 | snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
@@ -37,6 +37,7 @@ More events (CustomEvent on `window`, data in `detail`) – scripts announce, ot
 | `sc:crush` | buildings (a building coming down), heli-crane (a crane falling), drive (running officers over) | `{ x0, z0, x1, z1, margin }` something coming down |
 | `sc:kill` | residents, cops, walk mode (car occupants), nuke (car occupants), heli-crane (pilot) | `{ x, z, cause, who }` every death (bodycount) |
 | `sc:car-exploded` | walk mode (also via `wreck()`), nuke, cops, black hole | `{ x, z }` (cops) |
+| `sc:prop-broken` | walk mode (a bench, fountain, bush or bridge breaking apart) | `{ kind, x, z, radius }` (landmarks drops the walks over a broken bridge) |
 | `sc:damage` | core (every `scCore.damage(ev)`) | the damage event: `{ kind: 'blast' \| 'impact' \| 'push' \| 'crush' \| 'meteor', x, y, z, radius, power, dir, n, source }` (buildings ignore `meteor`: the meteor script breaks buildings itself) |
 
 Walk mode 1.20 also gives `scWalk.player` (x, y = eye, z, yaw, pitch), `leave()`, `blocked(x, z)`,

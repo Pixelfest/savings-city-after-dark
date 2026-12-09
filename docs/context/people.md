@@ -49,6 +49,14 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
   ring, a zone, a collapse's panic ring) passes `evict = false` (`ownOf(p, false)`) and leaves them
   to the app when there's no free slot, so runners never make bodies disappear.
 
+- **Strollers (residents 2.11).** Every 2 s `syncStrolls()` reads `scLandmarks.walks()` and keeps
+  each walk's `n` people on it: figures of ours (`newOwnAt`, `keep = true`, `p.stroll = { id, route,
+  s, dir, pause, y }`) walked by `strollStep` at `STROLL_PACE` × their speed, a loop or there and back,
+  standing still now and then. They skip `ensurePlaced` (no road network) and are drawn at
+  `p.stroll.y` on a bridge. A panic, `away`, fire or zone calls `leaveStroll(p, 3)`: from then on a
+  runner (gone when calm). Lost strollers come back after `STROLL_REFILL` s (not while a zone lasts for
+  good); a walk that's gone sends its people off running. `p.dir` is set (`steer` needs it).
+
 Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness (`local/harness.js`).
 
 ## Blood: wet, wounds, stains on things (graphics 1.12, residents 2.8–2.10, walk mode 1.47)

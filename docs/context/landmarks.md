@@ -53,6 +53,30 @@ script needed no change: a public building looks like a project to everything th
   `only(kinds | null)` (plan only those kinds – the test city has room for little else), `pumps()`,
   `boom(i)`, `burning()`.
 
+### Parks (landmarks 1.5, walk mode 1.49, residents 2.11, auto layout 3.1)
+
+- **Counts:** `park` (2 × 2, pond + bandstand, now with bushes) and `garden` (*Parkje*, 2 × 1: a gravel
+  path, bushes, three trees, a bench, a lamp) each `max(1, round(n / 20))` – a park per ten buildings –
+  besides the 1 × 1 `square`s (n / 10). Local city (93 projects): 5 + 5 parks, 9 squares placed.
+- **City park** (`citypark`, *Stadspark*, `CITY_PARK`, not in `DEFS`): only with the auto layout, on
+  `scAutoLayout.park` exactly (planned first; its tiles are `taken`, no GAP ring – the others may stand
+  beside it; the id has the size). `cityPark(b)`: a hedge of bushes on the lot's edge (open at the
+  paths), a loop path 0.3 inside it, a cross path and a front-to-back path, the fountain on a round
+  square at 30 % of the width, a wobbly oval pond (`POND` / `BANK`, not the fountain's colours) at 70 %
+  that the cross path crosses on an arched bridge (`b.bridge`), benches and lamps along the paths,
+  trees (`b.trees`, 0.7 per tile², ≥ 0.38 apart) and bushes (1.2 per tile²) where `clear()` allows.
+  Local city: 6 × 5 tiles, 17 trees, 115 bushes, 13 benches, 9 lamps, 1 fountain, 1 bridge.
+- **Nothing in a park is a mass.** Everything that should break is drawn in the shape and colours
+  walk mode's `scanProps` recognises: trees (`b.tree`), benches (`b.bench`), lamps (`b.lamp`, the
+  app's square lamp), the fountain (stone `#cfc6b6` + water `#69c3e6`, < 1 across) and, new in walk
+  mode 1.49, bushes (`BUSHES` `#4e8a3e` / `#5f9a45`, `b.bush`: two squashed balls) and the bridge
+  (`DECK` `#b0814f`, `RAIL` `#7a5634`). Bushes and bridges are grouped by touching triangles
+  (`clusterTouch`), so keep bushes apart (`b.bush` refuses one within 0.2 of a tree – it would count
+  as crown – or touching another bush). The small park's pond is found as a fountain (always was).
+- **Walks:** `b.walk(pts, n, loop)` (lot coordinates; `[x, z, y]` points for the bridge's deck) →
+  `scLandmarks.walks()` = `{ id: <landmark id>#i, pts (world), loop, n }`. A walk with a point on a
+  bridge that broke (`sc:prop-broken` kind `bridge`) is left out.
+
 ### Chains and exploding pumps (landmarks 1.3, rocket launcher 1.12)
 
 - New kinds, placed right after the stadium so they get a spot first: `furniture` (4×3, edge: a

@@ -24,7 +24,13 @@ things by their shape/strings.
   of one-way roads, see `a_()`-shaped one-way detection; runs of such a pair longer than 12 tiles without a
   crossing would become a highway – plus blocks), then lots flush against block sides; roads are the sides of
   the used blocks only. `scAutoLayout.preview({ …settings })` returns a layout for the server city without
-  reloading (for tuning).
+  reloading (for tuning). Auto layout 3.1: a city of `PARK_FROM` (20) buildings or more gets a park lot
+  (an item with no door and no cells of a building, placed first, so it takes the middle of the boulevard;
+  never consolidated), as big as `PARK_SCALE` (2) × the biggest footprint, at least 5 × 4, at most a block;
+  `scAutoLayout.park` = `{ x0, y0, x1, y1, facing }` (world tiles; null with the layout off). It also keeps
+  the nearest empty block that shares a side with the city as a "spare" block with its roads: without it
+  the park took the free tiles the public buildings had used (local city: library, cinema, fire station
+  and police station lost their spot).
   `facing` 0 = N, 1 = E, 2 = S, 3 = W (front door side).
 - The 3D code is in a lazily loaded chunk (`assets/CityCanvas-*.js`); it is not in a "Save page as"
   download – fetch it separately (DevTools → Network) when you need to read it.

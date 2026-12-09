@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.48
+// @version      1.49
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1899,6 +1899,9 @@
   // First hit: the prop shakes. PROP_HITS hits: it snaps at the foot and falls over, away from you,
   // and stays down. Merged props are cut out of their mesh into a mesh of their own to fall.
   // Benches and fountains don't fall: they break apart (splinters; stone chunks and a burst of water).
+  // - bushes (#4e8a3e / #5f9a45) and wooden footbridges (deck #b0814f, rails #7a5634) – the parks of
+  //   the landmarks script – break apart too (leaves and twigs; planks and a splash).
+  // A prop that breaks sends sc:prop-broken { kind, x, z, radius }.
   const props = new Map();          // key → prop
   const fallen = new Map();         // key → { axis, angle } of props that went down (to redo after a rebuild)
   let propSig = '', propsAt = 0;
@@ -1911,7 +1914,8 @@
     const meshes = [], inst = [];
     const lin = (hex) => { const c = new C(hex); return [c.r, c.g, c.b]; };
     const POLE = lin('#4b5058'), LAMP = lin('#f3e3a6'), TRUNK = lin('#8a5a3b'), WOOD = lin('#a0703c'), STONE = lin('#cfc6b6'), WATER = lin('#69c3e6');
-    const PROP_COLOURS = [POLE, LAMP, TRUNK, WOOD, STONE, WATER];
+    const BUSH = [lin('#4e8a3e'), lin('#5f9a45')], DECK = lin('#b0814f'), RAIL = lin('#7a5634');
+    const PROP_COLOURS = [POLE, LAMP, TRUNK, WOOD, STONE, WATER, ...BUSH, DECK, RAIL];
     const sameColour = (col, i, c) => Math.abs(col.getX(i) - c[0]) < 0.003 && Math.abs(col.getY(i) - c[1]) < 0.003 && Math.abs(col.getZ(i) - c[2]) < 0.003;
     // does an indexed mesh hold any prop's colour? (the highways' lamps are merged that way)
     const holdsProps = (g) => {
@@ -1947,13 +1951,24 @@
       const e = mesh.matrixWorld.elements;
       const W = (i) => [e[0] * pos.getX(i) + e[4] * pos.getY(i) + e[8] * pos.getZ(i) + e[12], e[1] * pos.getX(i) + e[5] * pos.getY(i) + e[9] * pos.getZ(i) + e[13], e[2] * pos.getX(i) + e[6] * pos.getY(i) + e[10] * pos.getZ(i) + e[14]];
       const same = (i, c) => Math.abs(col.getX(i) - c[0]) < 0.003 && Math.abs(col.getY(i) - c[1]) < 0.003 && Math.abs(col.getZ(i) - c[2]) < 0.003;
-      const poles = [], trunks = [], heads = [], woods = [], basins = [], lowPoles = [];
+      const poles = [], trunks = [], heads = [], woods = [], basins = [], lowPoles = [], bushes = [], bridges = [];
       const cluster = (list, k, near = 0.06) => {
         const i = k * 3, a = W(i), b = W(i + 1), c = W(i + 2), cx = (a[0] + b[0] + c[0]) / 3, cz = (a[2] + b[2] + c[2]) / 3;
         let cl = list.find((q) => Math.abs(q.cx - cx) < near && Math.abs(q.cz - cz) < near);   // props stand ≥ 0.3 apart
         if (!cl) list.push(cl = { cx, cz, tris: [], lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] });
         cl.tris.push(k);
         for (const v of [a, b, c]) for (let j = 0; j < 3; j++) { cl.lo[j] = Math.min(cl.lo[j], v[j]); cl.hi[j] = Math.max(cl.hi[j], v[j]); }
+      };
+      // grouped by touching: a triangle joins the cluster whose box (+ slack) it overlaps (a bush's
+      // two balls, a bridge's planks and rails are drawn one after the other)
+      const clusterTouch = (list, k, slack) => {
+        const i = k * 3, a = W(i), b = W(i + 1), c = W(i + 2);
+        const lo = [0, 1, 2].map((j) => Math.min(a[j], b[j], c[j])), hi = [0, 1, 2].map((j) => Math.max(a[j], b[j], c[j]));
+        let cl = null;
+        for (let q = list.length - 1; q >= 0 && !cl; q--) { const o = list[q]; if ([0, 1, 2].every((j) => lo[j] <= o.hi[j] + slack && hi[j] >= o.lo[j] - slack)) cl = o; }
+        if (!cl) list.push(cl = { tris: [], lo: [Infinity, Infinity, Infinity], hi: [-Infinity, -Infinity, -Infinity] });
+        cl.tris.push(k);
+        for (let j = 0; j < 3; j++) { cl.lo[j] = Math.min(cl.lo[j], lo[j]); cl.hi[j] = Math.max(cl.hi[j], hi[j]); }
       };
       for (let k = 0; k < n; k++) {
         const i = k * 3;
@@ -1962,8 +1977,10 @@
         else if (same(i, LAMP) && same(i + 2, LAMP)) heads.push(k);
         else if (same(i, WOOD) && same(i + 2, WOOD)) cluster(woods, k, 0.13);
         else if ((same(i, STONE) && same(i + 2, STONE)) || (same(i, WATER) && same(i + 2, WATER))) cluster(basins, k, 0.5);
+        else if (BUSH.some((c) => same(i, c) && same(i + 2, c))) clusterTouch(bushes, k, 0.004);
+        else if ((same(i, DECK) && same(i + 2, DECK)) || (same(i, RAIL) && same(i + 2, RAIL))) clusterTouch(bridges, k, 0.01);
       }
-      if (!poles.length && !trunks.length && !woods.length && !basins.length) continue;
+      if (!poles.length && !trunks.length && !woods.length && !basins.length && !bushes.length && !bridges.length) continue;
       let shown = true; for (let q = mesh; q; q = q.parent) if (!q.visible) shown = false;
       const centroid = (k) => { const a = W(k * 3), b = W(k * 3 + 1), c = W(k * 3 + 2); return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3]; };
       for (const p of poles) {
@@ -1992,6 +2009,26 @@
         const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, R = w / 2;
         const prop = add(propKey('fountain', x, z), () => ({ kind: 'fountain', key: propKey('fountain', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
           parts: [{ cyl: true, r: R, y0: 0.03, y1: b.hi[1] }], hc: b.hi[1] - 0.03, rc: R, radius: R, reach: R + 0.1, top: b.hi[1], colors: ['#cfc6b6', '#bdb3a2', '#ddd6c9'] }));
+        prop.sources.push({ mesh, tris: b.tris, shown });
+      }
+      for (const b of bushes) {
+        // a bush (landmarks' parks): two squashed green balls, up to 0.3 across
+        const w = Math.max(b.hi[0] - b.lo[0], b.hi[2] - b.lo[2]);
+        if (w < 0.04 || w > 0.3 || b.hi[1] > 0.2 || b.tris.length < 12) continue;
+        const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, R = w / 2, top = b.hi[1];
+        const prop = add(propKey('bush', x, z), () => ({ kind: 'bush', key: propKey('bush', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts: [{ c: [x, (0.03 + top) / 2, z], r: R }], hc: top - 0.03, rc: R, radius: R * 0.8, top, colors: ['#4e8a3e', '#5f9a45', '#6fae5a', '#7a5a3a'] }));
+        prop.sources.push({ mesh, tris: b.tris, shown });
+      }
+      for (const b of bridges) {
+        // a wooden footbridge (landmarks' city park): long and low; hit along its whole length
+        const lx = b.hi[0] - b.lo[0], lz = b.hi[2] - b.lo[2], len = Math.max(lx, lz), wd = Math.min(lx, lz);
+        if (len < 0.4 || len > 4 || wd > 0.4 || b.hi[1] > 0.3 || b.tris.length < 24) continue;
+        const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, along = lx >= lz, top = b.hi[1];
+        const n = Math.max(2, Math.ceil(len / wd)), parts = [];
+        for (let i = 0; i < n; i++) { const t = (i + 0.5) / n - 0.5; parts.push({ c: [x + (along ? t * len : 0), (0.03 + top) / 2, z + (along ? 0 : t * len)], r: wd * 0.6 }); }
+        const prop = add(propKey('bridge', x, z), () => ({ kind: 'bridge', key: propKey('bridge', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts, hc: top - 0.03, rc: wd / 2, radius: len / 2, reach: len / 2 + 0.1, top, along, len, colors: ['#b0814f', '#7a5634', '#9a6d42'] }));
         prop.sources.push({ mesh, tris: b.tris, shown });
       }
       if (trunks.length) {
@@ -2136,17 +2173,33 @@
     const col = () => p.colors[Math.floor(Math.random() * p.colors.length)];
     for (let k = 0; k < 6; k++) spawn('debris', at.x, at.y, at.z, { color: col(), vx: rnd(-0.4, 0.4) - d.x * 0.3, vy: rnd(0.1, 0.6), vz: rnd(-0.4, 0.4) - d.z * 0.3, g: 3, size: rnd(0.004, 0.009), life: rnd(1, 2), land: true, spin: true });
     if (p.kind === 'fountain') for (let k = 0; k < 8; k++) spawn('debris', at.x, at.y, at.z, { color: '#69c3e6', vx: rnd(-0.3, 0.3), vy: rnd(0.3, 0.8), vz: rnd(-0.3, 0.3), g: 3, size: rnd(0.004, 0.008), life: rnd(0.5, 1) });
+    if (p.kind === 'bush') for (let k = 0; k < 10; k++) spawn('leaf', at.x, at.y, at.z, { vx: rnd(-0.3, 0.3) - d.x * 0.3, vy: rnd(0, 0.4), vz: rnd(-0.3, 0.3) - d.z * 0.3, g: 1.5, size: rnd(0.005, 0.009), life: rnd(0.8, 1.6), land: true, spin: true });
     startEffects();
-    if (p.hits < PROP_HITS) { sound(p.kind === 'bench' ? 'thud' : 'glass'); return; }
+    if (p.hits < PROP_HITS) { sound(p.kind === 'bench' || p.kind === 'bridge' || p.kind === 'bush' ? 'thud' : 'glass'); return; }
     p.state = 'down';
     fallen.set(p.key, { broken: true });
     for (const s of p.sources) collapse(s);
     sound('crack');
-    const R = p.radius || 0.08, n = p.kind === 'fountain' ? 34 : 14;
+    try { window.dispatchEvent(new CustomEvent('sc:prop-broken', { detail: { kind: p.kind, x: p.x, z: p.z, radius: p.radius || 0.08 } })); } catch (e) { /* no listeners */ }
+    const R = p.radius || 0.08, n = p.kind === 'fountain' ? 34 : p.kind === 'bridge' ? 40 : 14;
+    if (p.kind === 'bush') {               // a burst of leaves and a few twigs, settling around it
+      for (let k = 0; k < 40; k++) {
+        const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
+        spawn(k % 6 ? 'leaf' : 'wood', p.x + Math.cos(a) * r, rnd(0.04, p.top || 0.1), p.z + Math.sin(a) * r, { vx: Math.cos(a) * rnd(0.2, 0.8) + d.x * 0.4, vy: rnd(0.3, 1), vz: Math.sin(a) * rnd(0.2, 0.8) + d.z * 0.4,
+          g: 1.5, size: rnd(0.005, 0.01), life: rnd(10, 20), land: true, spin: true });
+      }
+      startEffects();
+      return;
+    }
     for (let k = 0; k < n; k++) {
       const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
-      spawn('debris', p.x + Math.cos(a) * r, rnd(0.04, (p.top || 0.1)), p.z + Math.sin(a) * r, { color: col(), vx: Math.cos(a) * rnd(0.2, 0.9) + d.x * 0.4, vy: rnd(0.3, 1.1), vz: Math.sin(a) * rnd(0.2, 0.9) + d.z * 0.4,
-        g: 3, size: p.kind === 'fountain' ? rnd(0.015, 0.045) : rnd(0.008, 0.02), life: rnd(15, 25), land: true, spin: true });
+      // a bridge's planks come from along its length
+      const t = p.kind === 'bridge' ? (Math.random() - 0.5) * p.len : 0, ox = p.kind === 'bridge' ? (p.along ? t : 0) + Math.cos(a) * p.rc : Math.cos(a) * r, oz = p.kind === 'bridge' ? (p.along ? 0 : t) + Math.sin(a) * p.rc : Math.sin(a) * r;
+      spawn('debris', p.x + ox, rnd(0.04, (p.top || 0.1)), p.z + oz, { color: col(), vx: Math.cos(a) * rnd(0.2, 0.9) + d.x * 0.4, vy: rnd(0.3, 1.1), vz: Math.sin(a) * rnd(0.2, 0.9) + d.z * 0.4,
+        g: 3, size: p.kind === 'fountain' ? rnd(0.015, 0.045) : p.kind === 'bridge' ? rnd(0.012, 0.03) : rnd(0.008, 0.02), life: rnd(15, 25), land: true, spin: true });
+    }
+    if (p.kind === 'bridge') {             // a splash where it falls into the pond
+      for (let k = 0; k < 40; k++) { const t = (Math.random() - 0.5) * p.len * 0.6; spawn('debris', p.x + (p.along ? t : 0), 0.05, p.z + (p.along ? 0 : t), { color: k % 3 ? '#5aa9d0' : '#d6eef8', vx: rnd(-0.4, 0.4), vy: rnd(0.5, 1.4), vz: rnd(-0.4, 0.4), g: 3, size: rnd(0.005, 0.012), life: rnd(0.6, 1.2) }); }
     }
     if (p.kind === 'fountain') {
       sound('glass');

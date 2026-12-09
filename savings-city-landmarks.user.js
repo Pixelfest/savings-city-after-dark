@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.4
-// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks, playgrounds and kiosks in the gaps between the buildings. All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
+// @version      1.5
+// @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks (one for every ten buildings), playgrounds and kiosks in the gaps between the buildings, and with the auto layout a big city park in the centre (a fountain, a pond with a bridge, paths, bushes and trees, people strolling). All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -50,6 +50,13 @@
  *     its footprint – exactly what it does to the app's city blocks;
  *   - extras that aren't in the facade material (the name signs, the windmill's sails) are in a
  *     group of their own and disappear when the building is in chunks (the sails fall off).
+ * Parks have no masses: their trees, bushes, benches, lamps, fountain and bridge are drawn in the
+ * shapes and colours walk mode finds (its props, savings-city-walk-mode): shot or blown up they fall
+ * over or break apart like the app's. Their paths are walks (scLandmarks.walks()) that the
+ * residents script fills with people strolling.
+ * The city park: with the auto layout on, savings-city-auto-layout keeps a lot free in the centre
+ * on the boulevard (scAutoLayout.park, as big as two of the biggest buildings); it's laid out here
+ * first, before everything else.
  * The model is drawn in the lot's own coordinates (x across, z deep, the front at z = 0, y up from
  * the ground; one tile = 1, a storey 0.22) and turned to the side its front faces.
  */
@@ -91,6 +98,9 @@
   // =============================================================================================
   const STONE = '#e8dcc6', SLATE = '#5d626d', BRONZE = '#5e8c78', BRONZE2 = '#4c7764', PEDESTAL = '#d6cfc1';
   const PAVING = '#d8d2c4', LAWN = '#9cc77a', DOOR = '#5a3d2e', GOLD = '#e0b54a', WHITE = '#f6f4ee';
+  // parks: walk mode knows these colours (bushes, the bridge); the big pond is not a fountain's water and stone
+  const BUSHES = ['#4e8a3e', '#5f9a45'], DECK = '#b0814f', RAIL = '#7a5634', POND = '#5aa9d0', BANK = '#b3a58c', GRAVEL = '#e0d3b4';
+  const FOUNTAIN_STONE = '#cfc6b6', FOUNTAIN_WATER = '#69c3e6';
 
   // pref: where in the city (center / any / edge). small: may stand right next to others.
   // count(n): how many for a city of n projects (default 1). fill: likes to stand between
@@ -124,13 +134,17 @@
     { kind: 'pool', name: 'Zwembad', w: 2, d: 2, pref: 'edge', build: pool },
     { kind: 'watertower', name: 'Watertoren', w: 1, d: 1, pref: 'edge', small: true, build: watertower },
     // the small things between the buildings
-    { kind: 'park', name: 'Park', w: 2, d: 2, pref: 'any', count: (n) => Math.round(n / 30), small: true, fill: true, front: false, spread: 6, build: park },
+    { kind: 'park', name: 'Park', w: 2, d: 2, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, front: false, spread: 5, build: park },
+    { kind: 'garden', name: 'Parkje', w: 2, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, front: false, spread: 4, build: garden },
     { kind: 'shop', name: 'Winkel', w: 1, d: 1, pref: 'center', count: (n) => Math.max(2, Math.round(n / 6)), small: true, fill: true, likes: ['shop', 'market'], build: shop },
     { kind: 'cafe', name: 'Café', w: 1, d: 1, pref: 'center', count: (n) => Math.max(1, Math.round(n / 12)), small: true, fill: true, likes: ['shop', 'cinema', 'market'], spread: 2, build: cafe },
     { kind: 'square', name: 'Plantsoen', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 10)), small: true, fill: true, front: false, spread: 3, build: park },
     { kind: 'playground', name: 'Speeltuin', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, likes: ['park', 'square', 'school'], spread: 4, build: playground },
     { kind: 'kiosk', name: 'Kiosk', w: 1, d: 1, pref: 'any', count: (n) => Math.max(1, Math.round(n / 20)), small: true, fill: true, likes: ['park', 'square', 'stadium', 'pool'], spread: 4, build: kiosk },
   ];
+
+  // the city park: not in DEFS – it goes on the lot the auto layout kept for it (scAutoLayout.park)
+  const CITY_PARK = { kind: 'citypark', name: 'Stadspark', pref: 'center', small: true, front: false, build: cityPark };
 
   function townhall(b) {
     b.plate(0, 0, 3, 2, PAVING);
@@ -550,13 +564,103 @@
       b.spireMass(w / 2, d / 2, 0.2, 0.22, 0.34, '#2f7d6d', 2);
       for (const [x, z] of [[0.35, 0.35], [w - 0.35, 0.35], [w - 0.35, d - 0.35], [w - 0.7, d - 0.3], [0.3, d / 2 - 0.35]]) b.tree(x, z, 0.85 + b.rng() * 0.3);
       for (const [x, z, a] of [[w / 2 + 0.25, 0.3, 'z'], [w / 2 - 0.25, d - 0.3, 'z'], [0.3, d / 2 + 0.2, 'x']]) b.bench(x, z, a);
+      // bushes on the lawn, clear of the paths, the pond and the bandstand
+      const lawn = (x, z) => Math.abs(x - w / 2) > 0.14 && Math.abs(z - d / 2) > 0.14 && Math.hypot(x - 0.55, z - (d - 0.55)) > 0.42 && Math.hypot(x - w / 2, z - d / 2) > 0.34;
+      b.bushes(8, 0.1, 0.1, w - 0.1, d - 0.1, lawn);
+      b.walk([[w / 2, 0.05], [w / 2, d - 0.05]], 1, false);
+      b.walk([[0.05, d / 2], [w - 0.05, d / 2]], 1, false);
     } else {
       for (const [x, z] of [[0.25, 0.25], [0.75, 0.75], [0.22, 0.75]]) b.tree(x, z, 0.75 + b.rng() * 0.3);
+      b.bushes(2, 0.1, 0.1, 0.9, 0.9, (x, z) => !(x > 0.55 && z > 0.25 && z < 0.72));
       b.bench(0.7, 0.36, 'x');
       const fl = pick(b, ['#e63946', '#f4a261', '#ffd166', '#c77dff']);
       b.plate(0.6, 0.58, 0.86, 0.66, '#7a5a3a', 0.0337); for (let i = 0; i < 5; i++) b.ball(0.63 + i * 0.05, B0 + 0.015, 0.62, 0.014, fl);
     }
   }
+  // a strip of park between the buildings: a gravel path along it, bushes, trees, a bench, a lamp
+  function garden(b) {
+    const w = b.w, d = b.d, zp = d / 2;
+    b.plate(0, 0, w, d, LAWN);
+    b.plate(0, zp - 0.05, w, zp + 0.05, GRAVEL, 0.0335);
+    b.tree(0.3, 0.24, 0.8 + b.rng() * 0.3); b.tree(w - 0.35, d - 0.24, 0.8 + b.rng() * 0.3); b.tree(w * 0.55, 0.22, 0.75 + b.rng() * 0.3);
+    b.bench(w * 0.3, zp + 0.13, 'x');
+    b.lamp(w * 0.75, zp - 0.12);
+    b.bushes(7, 0.08, 0.08, w - 0.08, d - 0.08, (x, z) => Math.abs(z - zp) > 0.13 && !(Math.abs(x - w * 0.3) < 0.14 && z > zp) && Math.hypot(x - w * 0.75, z - (zp - 0.12)) > 0.12);
+    b.walk([[0.05, zp], [w - 0.05, zp]], 1, false);
+  }
+
+  // The city park (with the auto layout: in the centre, on the boulevard; at least 5 × 4 tiles): a
+  // path all round, a fountain on a round square, a pond with a wooden bridge, trees, bushes along
+  // the edges and on the lawns, benches and lamps along the paths. People stroll along the paths.
+  function cityPark(b) {
+    const w = b.w, d = b.d, m = b.m, rng = b.rng;
+    const L = m.l + 0.1, R = w - m.r - 0.1, T = 0.4, Bk = d - m.b - 0.1;   // the lawn inside the sidewalks
+    const loop = { x0: L + 0.3, x1: R - 0.3, z0: T + 0.3, z1: Bk - 0.3 }, PW = 0.07, PY = 0.0335;
+    const zc = (loop.z0 + loop.z1) / 2;
+    const fx = loop.x0 + (loop.x1 - loop.x0) * 0.3, fr = 0.42;                // the fountain's square
+    // the pond: a wobbly oval in the other part, the cross path runs over it on a bridge
+    const px = loop.x0 + (loop.x1 - loop.x0) * 0.7;
+    const prx = Math.min(1.1, (loop.x1 - px) - 0.3, px - (fx + fr) - 0.35), prz = Math.min(1.2, (loop.z1 - loop.z0) / 2 - 0.3);
+    const ph = rng() * 6.3, wob = (a) => 1 + 0.12 * Math.sin(3 * a + ph) + 0.06 * Math.sin(5 * a + 2 * ph);
+    const inPond = (x, z, pad = 0) => { const dx = x - px, dz = z - zc, a = Math.atan2(dz / prz, dx / prx), k = wob(a); return Math.hypot(dx / (prx * k + pad), dz / (prz * k + pad)) < 1; };
+    b.plate(0, 0, w, d, LAWN);
+    // the pond (water, a bank of stones round it)
+    const N = 28, edge = (a, s) => [px + Math.cos(a) * prx * wob(a) * s, zc + Math.sin(a) * prz * wob(a) * s];
+    for (let i = 0; i < N; i++) {
+      const a0 = (i / N) * 2 * Math.PI, a1 = ((i + 1) / N) * 2 * Math.PI, p0 = edge(a0, 1), p1 = edge(a1, 1), q0 = edge(a0, 1.08), q1 = edge(a1, 1.08);
+      b.tri([px, 0.0337, zc], [p0[0], 0.0337, p0[1]], [p1[0], 0.0337, p1[1]], POND, [0, 1, 0]);
+      b.quad([p0[0], 0.0338, p0[1]], [q0[0], 0.0338, q0[1]], [q1[0], 0.0338, q1[1]], [p1[0], 0.0338, p1[1]], BANK, [0, 1, 0]);
+    }
+    const ba = edge(Math.PI, 1.08)[0] - 0.12, bb = edge(0, 1.08)[0] + 0.12;      // the bridge's ends
+    // paths: all round, the cross path (broken by the pond), from the front to the back
+    b.plate(loop.x0 - PW, loop.z0 - PW, loop.x1 + PW, loop.z0 + PW, PAVING, PY);
+    b.plate(loop.x0 - PW, loop.z1 - PW, loop.x1 + PW, loop.z1 + PW, PAVING, PY);
+    b.plate(loop.x0 - PW, loop.z0 - PW, loop.x0 + PW, loop.z1 + PW, PAVING, PY);
+    b.plate(loop.x1 - PW, loop.z0 - PW, loop.x1 + PW, loop.z1 + PW, PAVING, PY);
+    b.plate(L - 0.1, zc - PW, ba + 0.02, zc + PW, PAVING, PY);
+    b.plate(bb - 0.02, zc - PW, R + 0.1, zc + PW, PAVING, PY);
+    b.plate(fx - PW, 0, fx + PW, Bk + 0.1, PAVING, PY);
+    b.disc(fx, zc, fr, 0.0336, 20, PAVING);
+    // the fountain: a round stone basin with water, a column with a bowl, a jet
+    b.cyl(fx, zc, 0.26, 0.26, B0, B0 + 0.045, 16, FOUNTAIN_STONE, { cap: false });
+    b.ring(fx, zc, 0.225, 0.26, B0 + 0.045, 16, FOUNTAIN_STONE);
+    b.disc(fx, zc, 0.225, B0 + 0.035, 16, FOUNTAIN_WATER);
+    b.cyl(fx, zc, 0.035, 0.03, B0 + 0.035, B0 + 0.14, 8, FOUNTAIN_STONE);
+    b.cyl(fx, zc, 0.03, 0.1, B0 + 0.14, B0 + 0.165, 12, FOUNTAIN_STONE, { cap: false });
+    b.disc(fx, zc, 0.095, B0 + 0.16, 12, FOUNTAIN_WATER);
+    b.cyl(fx, zc, 0.012, 0.004, B0 + 0.16, B0 + 0.26, 6, FOUNTAIN_WATER);
+    // the bridge: an arched wooden deck with railings
+    const deckY = b.bridge(ba, bb, zc, 0.17, 0.045);
+    // benches round the fountain and along the paths, lamps at the corners and the crossings
+    for (const [dx, dz, a] of [[0, -1, 'x'], [0, 1, 'x'], [-1, 0, 'z']]) b.bench(fx + dx * (fr + 0.07), zc + dz * (fr + 0.07), a);
+    const benches = [];
+    for (let x = loop.x0 + 0.6; x < loop.x1 - 0.4; x += 1.3) if (Math.abs(x - fx) > 0.3) { benches.push([x, loop.z0 + 0.14]); b.bench(x, loop.z0 + 0.14, 'x'); }
+    for (let x = loop.x0 + 1.2; x < loop.x1 - 0.4; x += 1.3) if (Math.abs(x - fx) > 0.3) { benches.push([x, loop.z1 - 0.14]); b.bench(x, loop.z1 - 0.14, 'x'); }
+    const lamps = [[loop.x0 + 0.12, loop.z0 + 0.12], [loop.x1 - 0.12, loop.z0 + 0.12], [loop.x0 + 0.12, loop.z1 - 0.12], [loop.x1 - 0.12, loop.z1 - 0.12],
+      [fx + 0.14, loop.z0 - 0.14], [ba - 0.08, zc + 0.14], [bb + 0.08, zc - 0.14]];
+    for (const [x, z] of lamps) b.lamp(x, z);
+    // what has to stay clear of trees and bushes
+    const onPath = (x, z, pad) => (Math.abs(z - loop.z0) < PW + pad || Math.abs(z - loop.z1) < PW + pad) && x > loop.x0 - PW - pad && x < loop.x1 + PW + pad
+      || (Math.abs(x - loop.x0) < PW + pad || Math.abs(x - loop.x1) < PW + pad) && z > loop.z0 - PW - pad && z < loop.z1 + PW + pad
+      || Math.abs(z - zc) < PW + pad || Math.abs(x - fx) < PW + pad;
+    const clear = (x, z, pad) => !onPath(x, z, pad) && Math.hypot(x - fx, z - zc) > fr + pad && !inPond(x, z, pad + 0.06)
+      && !lamps.some(([lx, lz]) => Math.hypot(x - lx, z - lz) < pad + 0.08) && !benches.some(([bx, bz]) => Math.hypot(x - bx, z - bz) < pad + 0.1);
+    // trees: scattered over the lawns, some along the edge
+    b.trees(Math.round((R - L) * (Bk - T) * 0.7), L + 0.05, T + 0.05, R - 0.05, Bk - 0.05, (x, z) => clear(x, z, 0.16), 0.38);
+    // bushes: a hedge along the edges (open where the paths come in), clumps on the lawns and by the pond
+    const hedge = [];
+    for (let x = L + 0.08; x <= R - 0.08; x += 0.17) hedge.push([x, T - 0.02], [x, Bk + 0.02]);
+    for (let z = T + 0.15; z <= Bk - 0.15; z += 0.17) hedge.push([L - 0.02, z], [R + 0.02, z]);
+    for (const [x, z] of hedge) if (Math.abs(x - fx) > 0.18 && Math.abs(z - zc) > 0.18) b.bush(x, z);
+    b.bushes(Math.round((R - L) * (Bk - T) * 1.2), L + 0.12, T + 0.12, R - 0.12, Bk - 0.12, (x, z) => clear(x, z, 0.07));
+    // the walks: round the park, and across it over the bridge
+    b.walk([[loop.x0, loop.z0], [loop.x1, loop.z0], [loop.x1, loop.z1], [loop.x0, loop.z1]], Math.max(4, Math.round((loop.x1 - loop.x0 + loop.z1 - loop.z0) * 1.6)), true);
+    const arc = (s) => [[fx - fr, zc], [fx - fr * 0.7, zc + s * fr * 0.7], [fx, zc + s * fr], [fx + fr * 0.7, zc + s * fr * 0.7], [fx + fr, zc]];
+    b.walk([[L - 0.05, zc], ...arc(1), ...deckY.map(([x, y]) => [x, zc, y]), [R + 0.05, zc]], 2, false);
+    b.walk([[fx, 0.1], [fx, zc - fr], [fx - fr * 0.7, zc - fr * 0.7], [fx - fr, zc], [fx - fr * 0.7, zc + fr * 0.7], [fx, zc + fr], [fx, Bk + 0.05]], 2, false);
+
+  }
+
   function playground(b) {
     b.plate(0, 0, 1, 1, LAWN);
     b.plate(0.25, 0.28, 0.75, 0.75, '#d9744a', 0.0335);
@@ -887,6 +991,7 @@
     const signs = [];                 // { text, opts, quad: [4 world points], n }
     const pieces = [];                // separate meshes: { kind, at (world pivot), t (triangles), opts }
     let sails = null, tgt = vis;
+    const greens = { trees: [], bushes: [] }, walks = [];
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -1073,7 +1178,56 @@
         b.box(x - 0.022 * s, B0, z - 0.022 * s, x + 0.022 * s, B0 + 0.12 * s, z + 0.022 * s, '#8a5a3b');
         b.sphere(x, B0 + 0.17 * s, z, 0.1 * s, 6, 3, '#6fae5a');
         b.sphere(x + 0.02 * s, B0 + 0.25 * s, z - 0.01 * s, 0.07 * s, 6, 3, '#7dbb63');
+        greens.trees.push([x, z]);
       },
+      // a bush: a squashed ball and a smaller one beside it (walk mode finds them by colour); not
+      // within 0.2 of a tree (it would count as part of the crown) or touching another bush
+      bush(x, z, r = 0.045 + b.rng() * 0.02) {
+        if (greens.trees.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < 0.2)) return false;
+        if (greens.bushes.some(([bx, bz, br]) => Math.hypot(bx - x, bz - z) < r + br + 0.03)) return false;
+        const hex = BUSHES[Math.floor(b.rng() * BUSHES.length)], a = b.rng() * 6.3, h = r * 0.75;
+        b.sphere(x, B0 + h * 0.55, z, r, 7, 3, hex, h);
+        b.sphere(x + Math.cos(a) * r * 0.55, B0 + h * 0.4, z + Math.sin(a) * r * 0.55, r * 0.7, 6, 3, hex, h * 0.7);
+        greens.bushes.push([x, z, r * 1.25]);
+        return true;
+      },
+      // n bushes / trees at random spots in the rectangle where ok(x, z) (lot coordinates)
+      bushes(n, x0, z0, x1, z1, ok) {
+        for (let tries = 0, c = 0; c < n && tries < n * 40; tries++) {
+          const x = x0 + (x1 - x0) * b.rng(), z = z0 + (z1 - z0) * b.rng();
+          if (ok(x, z) && b.bush(x, z)) c++;
+        }
+      },
+      trees(n, x0, z0, x1, z1, ok, apart = 0.35) {
+        for (let tries = 0, c = 0; c < n && tries < n * 40; tries++) {
+          const x = x0 + (x1 - x0) * b.rng(), z = z0 + (z1 - z0) * b.rng();
+          if (!ok(x, z) || greens.trees.some(([tx, tz]) => Math.hypot(tx - x, tz - z) < apart) || greens.bushes.some(([bx, bz]) => Math.hypot(bx - x, bz - z) < 0.2)) continue;
+          b.tree(x, z, 0.85 + b.rng() * 0.4); c++;
+        }
+      },
+      // a street lamp like the app's on its squares (post #4b5058 0.024 × 0.32, head #f3e3a6): walk mode knocks it over
+      lamp(x, z) {
+        b.box(x - 0.012, B0, z - 0.012, x + 0.012, B0 + 0.32, z + 0.012, '#4b5058');
+        b.box(x - 0.03, B0 + 0.32, z - 0.03, x + 0.03, B0 + 0.35, z + 0.03, '#f3e3a6');
+      },
+      // an arched wooden footbridge along x from xa to xb (at z, `wd` wide, rising `rise`), with
+      // railings; returns the top of the deck along it: [[x, y] …] (for the walk over it)
+      bridge(xa, xb, z, wd, rise) {
+        const n = Math.max(6, Math.round((xb - xa) / 0.12)), th = 0.014, yOf = (t) => B0 + 0.006 + rise * Math.sin(Math.PI * t), top = [];
+        for (let i = 0; i <= n; i++) {
+          const t = i / n, x = xa + (xb - xa) * t, y = yOf(t);
+          top.push([x, y + th / 2]);
+          if (i % 2 === 0) for (const sd of [-1, 1]) { const zz = z + sd * (wd / 2 - 0.006); b.box(x - 0.006, Math.max(B0, y - th), zz - 0.006, x + 0.006, y + 0.06, zz + 0.006, RAIL); }
+          if (i === n) break;
+          const x1 = xa + (xb - xa) * (i + 1) / n, y1 = yOf((i + 1) / n), len = Math.hypot(x1 - x, y1 - y), ang = Math.atan2(y1 - y, x1 - x);
+          rbox((x + x1) / 2, (y + y1) / 2, z, len + 0.004, th, wd, 0, 0, ang, DECK);
+          for (const sd of [-1, 1]) rbox((x + x1) / 2, (y + y1) / 2 + 0.055, z + sd * (wd / 2 - 0.006), len + 0.004, 0.008, 0.008, 0, 0, ang, RAIL);
+        }
+        return top;
+      },
+      // a walk for people strolling in the park: points [x, z] or [x, z, y] (lot coordinates), a
+      // loop or there and back, for n people
+      walk(pts, n, loop) { walks.push({ pts: pts.map((p) => { const q = P([p[0], p[2] || 0, p[1]]); return p[2] === undefined ? [q[0], q[2]] : [q[0], q[2], p[2]]; }), n, loop: !!loop }); },
       bench(x, z, along) {
         const [hx, hz] = along === 'x' ? [0.06, 0.018] : [0.018, 0.06];
         b.box(x - hx, B0 + 0.018, z - hz, x + hx, B0 + 0.026, z + hz, '#a0703c');
@@ -1135,7 +1289,7 @@
     }
     // the dome: a half sphere on y0, h high
     b.dome = (cx, cz, r, y0, h, n, rings, hex) => b.sphere(cx, y0, cz, r, n, rings, hex, h, 0);
-    return { b, vis, mass, signs, pieces, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
+    return { b, vis, mass, signs, pieces, walks, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
   }
 
   // little pictures for the cinema's posters
@@ -1294,6 +1448,21 @@
     const top = tallest(v);
     const taken = new Set(), near = new Set(), out = [], spots = [];
     const list = [];
+    // the city park the auto layout kept free in the centre: first, on exactly that lot
+    const cp = window.scAutoLayout && window.scAutoLayout.park;
+    if (cp && (!onlyKinds || onlyKinds.has(CITY_PARK.kind))) {
+      const gx = cp.x0, gy = cp.y0, W = cp.x1 - cp.x0, D = cp.y1 - cp.y0, f = cp.facing | 0;
+      let free = W > 0 && D > 0;
+      for (let x = 0; x < W && free; x++) for (let y = 0; y < D; y++) if (proj.has(k(gx + x, gy + y))) { free = false; break; }
+      if (free) {
+        const s = sides(gx, gy, W, D), room = (side) => (s[side] ? 0.3 : 0.08);
+        const lot = { gx, gy, w: f % 2 ? D : W, d: f % 2 ? W : D, f, W, D, m: { l: room((f + 3) % 4), r: room((f + 1) % 4), b: room((f + 2) % 4) } };
+        for (let x = 0; x < W; x++) for (let y = 0; y < D; y++) taken.add(k(gx + x, gy + y));   // (others may stand right beside it)
+        spots.push({ kind: CITY_PARK.kind, x: gx + W / 2, y: gy + D / 2 });
+        lot.id = TAG + CITY_PARK.kind + ':' + gx + ',' + gy + ',' + f + ':' + W + 'x' + D;
+        out.push({ def: CITY_PARK, lot, id: lot.id });
+      }
+    }
     for (const def of DEFS) { if (onlyKinds && !onlyKinds.has(def.kind)) continue; const c = def.count ? def.count(placed.length) : 1; for (let i = 0; i < c; i++) list.push(def); }
     for (const def of list) {
       let best = null;
@@ -1410,7 +1579,7 @@
       parts.push({ kind: pc.kind, mesh: m, x: pc.at[0], y: pc.at[1], z: pc.at[2], bb: m.geometry.boundingBox, state: 'ok', hits: 0, t: 0, id });
     }
     root.add(grp); root.add(vis); root.add(extras);
-    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, parts, rect: bl.rect, gone: false, fall: 0 };
+    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, parts, rect: bl.rect, gone: false, fall: 0, walks: bl.walks.map((wk, i) => ({ id: id + '#' + i, ...wk })) };
     built.set(id, e);
     for (const q of parts) if (q.kind === 'pump' || q.kind === 'tanker') pumps.push(q);
     return e;
@@ -1444,7 +1613,7 @@
     const c = C();
     enabled = !c.settings || c.settings.get('landmarks') !== false;
     const roads = v.roads ? v.roads.size || v.roads.length : 0;
-    const s = enabled + '|' + (v.placed || []).map((p) => p.id + '@' + p.gx + ',' + p.gy + ',' + p.facing).join(';') + '|' + roads + '|' + (v.water ? v.water.size : 0) + '|' + ((v.context && v.context.paving) || []).length;
+    const s = enabled + '|' + (v.placed || []).map((p) => p.id + '@' + p.gx + ',' + p.gy + ',' + p.facing).join(';') + '|' + roads + '|' + (v.water ? v.water.size : 0) + '|' + ((v.context && v.context.paving) || []).length + '|' + JSON.stringify((window.scAutoLayout && window.scAutoLayout.park) || null);
     if (s !== sig) {
       busy = true;
       try {
@@ -1676,6 +1845,11 @@
   function blastNear(x, z, r) {
     for (const p of pumps) if (p.state === 'ok' && Math.hypot(p.x - x, p.z - z) < r) fuse(p, rnd(0.03, 0.15));
   }
+  // a bridge walk mode broke (sc:prop-broken): nobody strolls over it any more
+  const brokenBridges = [];
+  window.addEventListener('sc:prop-broken', (ev) => {
+    const d = ev.detail; if (d && d.kind === 'bridge') brokenBridges.push({ x: d.x, z: d.z, r: (d.radius || 0.5) + 0.05 });
+  });
   window.addEventListener('sc:blast', (ev) => {
     const d = ev.detail; if (!d || d.source === 'petrol' || d.x === undefined) return;
     blastNear(d.x, d.z, Math.max(d.knock || 0, d.gib || 0, 0.2));
@@ -1706,5 +1880,12 @@
     pumps: () => pumps.map((p, i) => ({ i, kind: p.kind, x: p.x, z: p.z, state: p.state, hits: p.hits, station: p.id })),
     boom: (i) => { const p = pumps[i]; if (p) boom(p); return !!p; },
     burning: () => burns.length,
+    // the parks' walks (world coordinates): { id, pts: [[x, z] or [x, z, y] …], loop, n } – the
+    // residents script lets n people stroll along each; a walk over a bridge that broke is left out
+    walks: () => {
+      const out = [];
+      for (const e of built.values()) if (enabled && !e.gone) for (const wk of e.walks) if (!wk.pts.some((q) => brokenBridges.some((b) => q[2] !== undefined && Math.hypot(q[0] - b.x, q[1] - b.z) < b.r))) out.push(wk);
+      return out;
+    },
   };
 })();

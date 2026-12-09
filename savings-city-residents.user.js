@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.10
-// @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
+// @version      2.11
+// @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -61,6 +61,11 @@
   const CHILD_WIDTH = 0.78;
   const CHILD_GAP = 0.03;         // how far beside the parent (on the building side)
   const SIDEWALK_HEIGHT = 0.036;  // the app's sidewalks are blocks this high: residents stand on top
+  // people strolling in the parks (the landmarks script's walks: scLandmarks.walks())
+  const STROLL_PACE = 0.6;        // × walking speed
+  const STROLL_PAUSE = [1.5, 6];  // now and then they stand still a moment (seconds) …
+  const STROLL_PAUSE_CHANCE = 0.04;   // … this often per second
+  const STROLL_REFILL = 30;       // seconds before someone new comes to stroll where a stroller was lost
   const ASPHALT = 0.16;           // the asphalt reaches this far from the road line
   const LOOK_BEFORE_CROSSING = true;   // calm residents wait at the kerb when a car is coming
   const CROSSING_MARGIN = 0.5;    // seconds of extra room they keep from cars
@@ -520,6 +525,70 @@
     }
   }
 
+  // ---------- strolling in the parks ----------
+  // The landmarks script's parks have walks (a loop round the park, paths there and back, over a
+  // bridge: points [x, z] or [x, z, y]). Each gets its n people: figures of ours (newOwnAt) that walk
+  // it at an easy pace and stand still now and then. Anything that would make someone run (a panic,
+  // a fire, a place to stay away from) takes them off the walk: they run on the road network and are
+  // gone when calm, like any runner. Lost strollers are replaced after STROLL_REFILL s (not after a
+  // nuke). A walk that's gone (the park moved, its bridge broke) sends its people away.
+  const strolls = new Map();       // walk id → { route, people: [], lost }
+  let strollCheckAt = 0;
+  function routeOf(wk) {
+    const pts = wk.pts.slice();
+    if (wk.loop) pts.push(pts[0]);
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    return { pts, cum, len: cum[cum.length - 1], loop: wk.loop };
+  }
+  function syncStrolls() {
+    const L = window.scLandmarks, walks = L && typeof L.walks === 'function' ? L.walks() : [];
+    const seen = new Set(), t = now(), forGood = zones.some((z) => z.until === Infinity);
+    for (const wk of walks) {
+      seen.add(wk.id);
+      let st = strolls.get(wk.id);
+      if (!st) strolls.set(wk.id, st = { route: routeOf(wk), people: [], lost: -Infinity });
+      if (!(st.route.len > 0.05)) continue;
+      const before = st.people.length;
+      st.people = st.people.filter((p) => p.stroll && p.stroll.id === wk.id && p.state === 'walk');
+      if (st.people.length < before) st.lost = t;
+      if (forGood || (st.lost > -Infinity && t - st.lost < STROLL_REFILL)) continue;
+      while (st.people.length < wk.n) {
+        const p = newOwnAt(st.route.pts[0][0], st.route.pts[0][1]);
+        if (!p) break;
+        p.keep = true;                                            // not a runner: stays while strolling
+        p.stroll = { id: wk.id, route: st.route, s: Math.random() * st.route.len, dir: Math.random() < 0.5 ? 1 : -1, pause: 0 };
+        strollStep(p, 0);
+        st.people.push(p);
+      }
+    }
+    // a walk that's gone (its bridge broke, the park moved): its people run off
+    for (const [id, st] of strolls) if (!seen.has(id)) { for (const p of st.people) if (p.stroll && p.stroll.id === id) leaveStroll(p, 3); strolls.delete(id); }
+  }
+  // off the walk: from now on a runner (they run while panicking and are gone when calm)
+  function leaveStroll(p, panic) {
+    p.stroll = null; p.keep = false; p.a = undefined;
+    if (panic) p.panic = Math.max(p.panic || 0, panic);
+  }
+  function strollStep(p, dt) {
+    const w = p.stroll, r = w.route;
+    if (w.pause > 0) w.pause -= dt;
+    else {
+      w.s += p.speed * STROLL_PACE * w.dir * dt;
+      if (r.loop) w.s = ((w.s % r.len) + r.len) % r.len;
+      else if (w.s > r.len || w.s < 0) { w.s = Math.max(0, Math.min(r.len, w.s)); w.dir = -w.dir; w.pause = rnd(...STROLL_PAUSE); }
+      if (dt > 0 && Math.random() < STROLL_PAUSE_CHANCE * dt) w.pause = rnd(...STROLL_PAUSE);
+    }
+    let i = 1; while (i < r.cum.length - 1 && r.cum[i] < w.s) i++;
+    const a = r.pts[i - 1], b = r.pts[i], seg = r.cum[i] - r.cum[i - 1] || 1, f = Math.max(0, Math.min(1, (w.s - r.cum[i - 1]) / seg));
+    p.x = a[0] + (b[0] - a[0]) * f; p.z = a[1] + (b[1] - a[1]) * f;
+    w.y = a[2] !== undefined || b[2] !== undefined ? (a[2] ?? SIDEWALK_HEIGHT) + ((b[2] ?? SIDEWALK_HEIGHT) - (a[2] ?? SIDEWALK_HEIGHT)) * f : undefined;
+    const dx = (b[0] - a[0]) * w.dir, dz = (b[1] - a[1]) * w.dir, l = Math.hypot(dx, dz) || 1;
+    p.dir = [dx / l, dz / l];
+    p.h = Math.atan2(p.dir[0], p.dir[1]);
+    p.ox = p.oz = 0;
+  }
+
   // Walk into the building of door edge k (building is on the −n side).
   function startEnter(p, k) {
     const n = net.doors.get(k);
@@ -606,6 +675,11 @@
         else { p.state = 'walk'; placeOnEdge(p, p.next[0], p.next[1], p.nextS ?? 0.5); p.nextS = undefined; }
       }
       return;
+    }
+    // strolling in a park, until something makes them run
+    if (p.stroll) {
+      if (p.panic > 0 || p.away > 0 || p.burn || (zones.length && zoneAt(p.x, p.z))) leaveStroll(p, Math.max(p.panic || 0, 3));
+      else { strollStep(p, dt); return; }
     }
     // walking along a sidewalk
     if (zones.length && (p.zoneT = (p.zoneT || 0) - dt) <= 0) {
@@ -1537,6 +1611,7 @@
     // the app's list is topped up when people have been taken out of it (at most twice a second);
     // not after a nuke (a zone that stays for good): the dead stay dead, nobody new walks the ruins
     if (P && P.list.length < crowdTarget && t - topUpAt > 500 && !zones.some((z) => z.until === Infinity)) { topUpAt = t; topUp(P); }
+    if (net && t - strollCheckAt > 2000) { strollCheckAt = t; try { syncStrolls(); } catch (e) { console.warn('[residents] strolls', e); } }
     if (!tip) {
       tip = new M(); bodyM = new M(); headM = new M();
       childBody = new M().makeScale(CHILD_WIDTH, CHILD_HEIGHT, CHILD_WIDTH);
@@ -1562,7 +1637,7 @@
     for (let i = 0; i < n; i++) {
       const p = own[i];
       if (!p) continue;
-      if (p.state === 'walk' && p.a === undefined) ensurePlaced(p);
+      if (p.state === 'walk' && p.a === undefined && !p.stroll) ensurePlaced(p);
       if (crowd) steer(p, crowd, dt);
       step(p, dt);
       // calm again (no panic, not in a place to stay away from, not burning): back to the app's crowd
@@ -1571,7 +1646,7 @@
       if (carsByTile && p.state !== 'inside' && p.state !== 'down' && p.state !== 'gone') hitByCar(p, carsByTile);
       if (p.state === 'inside' || p.state === 'gone') { for (const part of parts) part.setMatrixAt(i, hidden); continue; }
       m.makeRotationY(p.h);
-      let y = SIDEWALK_HEIGHT;
+      let y = p.stroll && p.stroll.y !== undefined ? p.stroll.y : SIDEWALK_HEIGHT;   // (on a park's bridge: its deck)
       const lie = p.state === 'down' ? p.fall : p.lie || 0;
       if (lie > 0) {
         // tip over around the feet, away from the shot, speeding up like a real fall
