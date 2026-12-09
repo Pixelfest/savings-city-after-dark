@@ -144,6 +144,12 @@ touch the normal city. A red badge at the bottom left shows you're in the test c
 In the console, `scTest` has the people, officers, cars and buildings, and `scTest.wait(seconds)` /
 `scTest.frames(n)` wait in game time.
 
+**Big test city:** http://localhost:8080/big-test-city (same `?plugins=`, or the "Open grote
+teststad (4×)" button on `/plugins`) opens four copies of the example city in a 2 × 2 grid, joined
+by roads: 372 buildings instead of 93, for performance tests and many buildings. It's built in
+memory from `local/city.json` when the server starts (`local/big-city.js`); edits last until the
+server restarts and don't touch the normal city.
+
 `local/test-run.js` runs one repeatable test there headless: it opens the test city with the chosen
 scripts, can start walking and stand somewhere, runs an action at a known random state, and saves
 screenshots at set game times plus a JSON report of what happened (deaths, kills, blasts):
@@ -177,7 +183,8 @@ node local/shot.js 'http://localhost:8123/?plugins=core,graphics' city.png --wai
   bundles, including the lazily loaded 3D code `CityCanvas-*.js`, CSS, logo). It's all in the
   repository; the local runner serves it. Reference only – don't edit the bundles.
 - `local/city.json` – the anonymous example city; `local/test-city.json` + `local/test-scene.js` –
-  the small test city (`/test`); `local/test-run.js` – one repeatable test in it.
+  the small test city (`/test`); `local/test-run.js` – one repeatable test in it;
+  `local/big-city.js` – the big test city (`/big-test-city`, 4 × `city.json`).
 - How changes are tested: first in the test city (a few automated runs), then by you, for real, in
   the browser – see `AGENTS.md` → "Testing".
 

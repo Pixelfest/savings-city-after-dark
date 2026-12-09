@@ -980,6 +980,14 @@ finished buildings facing north (gx 1, 5, 10; hours saved 12 / 40 / 130 → abou
   per-frame randomness still depends on timing (not found yet: no `Math.random` calls outside
   frames are left, and `performance.now` is a counter). Compare counts and events, not pixels.
 
+**The big test city (`/big-test-city`, since 9 Dec 2026)** – `local/big-city.js` builds, once at
+server start, four copies of the main city (`--city`) in a 2 × 2 grid: each copy shifted by the
+city's bounds (roads, water, buildings ± 3) plus 6 free tiles; copies 2–4 get seeded fresh UUIDs, a
+name suffix (` II`, ` III`, ` IV`) and figures × 0.7…1.3. One straight connector road joins the
+left and right copies (on the row where it's shortest and no building is within 2 tiles), one the
+top and bottom copies (same, per column). A third in-memory city in `local/server.js`; `/api/*`
+calls go to it when their `Referer` is a `/big-test-city…` page. No test scene is injected.
+
 Older approach, still useful for unit-level checks:
 
 - Node + the `three` npm package (r170 is close enough) to run script parts with a fake scene

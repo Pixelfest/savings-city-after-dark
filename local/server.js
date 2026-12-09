@@ -14,6 +14,10 @@
 // a fixed clock, ~100 people standing still, officers and cars lined up. The test city has its
 // own state, reset from its file on every load of /test; API calls are routed to it by the page
 // they come from (Referer /test…). Options: see local/test-scene.js.
+//
+// Big test city: http://localhost:8080/big-test-city (same ?plugins=) opens four copies of the city
+// (--city) in a 2 × 2 grid joined by roads (local/big-city.js): 4× the buildings, for performance
+// and many-building tests. Own in-memory state (edits last until restart), routed by Referer too.
 'use strict';
 const http = require('http');
 const fs = require('fs');
@@ -57,6 +61,10 @@ function loadCity(file) {
 }
 const mainCity = loadCity(CITY_FILE);
 let testCity = loadCity(TEST_CITY_FILE);
+const bigCity = (() => {
+  const big = require('./big-city').bigCity({ projects: mainCity.projects, roads: [...mainCity.roads], water: [...mainCity.water] });
+  return { file: CITY_FILE + ' ×4', projects: big.projects, roads: new Set(big.roads), water: new Set(big.water), revision: mainCity.revision };
+})();
 const cityJson = (city) => ({ projects: city.projects, roads: [...city.roads], water: [...city.water], revision: city.revision,
   server_time: new Date().toISOString() });
 
@@ -112,7 +120,7 @@ const INDEX_CSS = fs.readdirSync(APP).find((f) => /^index-.*\.css$/.test(f));
 
 const TRANSPARENT_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=', 'base64');
 
-function page(plugins, test) {
+function page(plugins, test, big) {
   const tags = (test ? ['<script src="/local/test-scene.js"></script>'] : [])
     .concat(plugins.map((p) => `<script src="/plugins/${p.file}"></script>`)).join('\n    ');
   return `<!DOCTYPE html>
@@ -120,7 +128,7 @@ function page(plugins, test) {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <link href="/assets/css2" rel="stylesheet">
-    <title>Savings City (${test ? 'teststad' : 'lokaal'})</title>
+    <title>Savings City (${test ? 'teststad' : big ? 'grote teststad' : 'lokaal'})</title>
     <!-- userscripts (document-start): ${plugins.map((p) => p.id).join(', ') || 'none'} -->
     ${tags}
     <script type="module" src="/assets/${INDEX_JS}"></script>
@@ -135,9 +143,11 @@ function pluginIndex() {
   return `<!DOCTYPE html><meta charset="UTF-8"><title>Plugins</title>
 <body style="font:15px system-ui;margin:2em;line-height:1.8"><h2>Savings City lokaal – plugins</h2>${rows}
 <p><button onclick="location.href='/?plugins='+[...document.querySelectorAll('input:checked')].map(i=>i.value).join(',')">Open stad</button>
-<button onclick="location.href='/test?plugins='+[...document.querySelectorAll('input:checked')].map(i=>i.value).join(',')">Open teststad</button></p>
+<button onclick="location.href='/test?plugins='+[...document.querySelectorAll('input:checked')].map(i=>i.value).join(',')">Open teststad</button>
+<button onclick="location.href='/big-test-city?plugins='+[...document.querySelectorAll('input:checked')].map(i=>i.value).join(',')">Open grote teststad (4×)</button></p>
 <p>City: ${CITY_FILE} (${mainCity.projects.length} projecten, ${mainCity.roads.size} wegvakken)<br>
-Teststad: ${TEST_CITY_FILE} (${testCity.projects.length} projecten, ${testCity.roads.size} wegvakken)</p>`;
+Teststad: ${TEST_CITY_FILE} (${testCity.projects.length} projecten, ${testCity.roads.size} wegvakken)<br>
+Grote teststad: 4 × city (${bigCity.projects.length} projecten, ${bigCity.roads.size} wegvakken)</p>`;
 }
 
 const TYPES = { '.js': 'text/javascript', '.css': 'text/css', '.webp': 'image/webp', '.png': 'image/png', '.html': 'text/html' };
@@ -156,11 +166,11 @@ http.createServer((req, res) => {
     // Calls from the test page (/test…) go to the test city.
     let from = '';
     try { from = new URL(req.headers.referer || '').pathname; } catch {}
-    const city = /^\/test(\/|$)/.test(from) ? testCity : mainCity;
+    const city = /^\/test(\/|$)/.test(from) ? testCity : /^\/big-test-city(\/|$)/.test(from) ? bigCity : mainCity;
     req.on('end', () => {
       try {
         const [status, body] = api(city, req.method, p.slice(4), raw ? JSON.parse(raw) : {});
-        if (req.method !== 'GET') console.log(req.method, p, '→', status, `(${city === testCity ? 'test city, ' : ''}revision`, city.revision + ')');
+        if (req.method !== 'GET') console.log(req.method, p, '→', status, `(${city === testCity ? 'test city, ' : city === bigCity ? 'big test city, ' : ''}revision`, city.revision + ')');
         send(res, status, body);
       } catch (e) { send(res, 500, { detail: String(e) }); }
     });
@@ -171,6 +181,7 @@ http.createServer((req, res) => {
     testCity = loadCity(TEST_CITY_FILE);   // every test run starts from the same city
     return send(res, 200, page(pickPlugins(url.searchParams), true), 'text/html; charset=utf-8');
   }
+  if (p === '/big-test-city' || p === '/big-test-city/') return send(res, 200, page(pickPlugins(url.searchParams), false, true), 'text/html; charset=utf-8');
   if (p === '/local/test-scene.js') return send(res, 200, fs.readFileSync(TEST_SCENE), 'text/javascript');
   if (p === '/plugins' || p === '/plugins/') return send(res, 200, pluginIndex(), 'text/html; charset=utf-8');
   let file = null;
@@ -186,5 +197,6 @@ http.createServer((req, res) => {
   console.log(`Savings City lokaal: http://localhost:${PORT}/  (plugins kiezen: http://localhost:${PORT}/plugins)`);
   console.log(`city: ${CITY_FILE} – ${mainCity.projects.length} projects, ${mainCity.roads.size} roads`);
   console.log(`test city: http://localhost:${PORT}/test – ${TEST_CITY_FILE}, ${testCity.projects.length} projects`);
+  console.log(`big test city: http://localhost:${PORT}/big-test-city – 4 × city, ${bigCity.projects.length} projects, ${bigCity.roads.size} roads`);
   console.log(`default plugins: ${DEFAULT_PLUGINS || '(none)'}`);
 });

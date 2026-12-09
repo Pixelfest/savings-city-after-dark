@@ -54,6 +54,7 @@ request, issue and comment.
 | `local/shot.js` | Headless Chromium screenshot of the local app (Playwright). |
 | `local/city.json` | Anonymous example city (the `/api/city` format, 93 projects). |
 | `local/test-city.json`, `local/test-scene.js` | The small test city served at `/test` (3 buildings, 100 still people, officers, parked cars, seeded random, fixed frame step). Not a userscript. **Test here first** (see "Testing"). |
+| `local/big-city.js` | The big test city served at `/big-test-city`: 4 copies of `local/city.json` in a 2 × 2 grid joined by roads (372 buildings), built in memory. For performance / many-building checks. |
 | `local/test-run.js` | One repeatable test in the test city: action, screenshots at game times, JSON report. |
 | `tools/check-privacy.js` | The privacy guard (URLs, host names, e-mail addresses, city data, `.private-terms`). |
 | `.githooks/pre-push` | Runs the guard before every push (enable with `git config core.hooksPath .githooks`). |
@@ -140,7 +141,7 @@ How to test a change:
    that's what the user's own test is for. If you're on the third round of tweak-and-rerun for the
    same thing, stop and ask the user.
 4. **Use the full city** (`/`) only for what the test city can't show: performance, highways, water,
-   auto layout, many buildings. One check is enough.
+   auto layout, many buildings (`/big-test-city` has 4× as many). One check is enough.
 5. **Then ask the user to test it for real**, in their own browser (Tampermonkey on the real app,
    or `http://localhost:8080/test` / `/` locally). Say exactly what to try and what they should
    see (e.g. "walk to the people on the north road, fire a rocket at them: 4–5 die, the rest run").
