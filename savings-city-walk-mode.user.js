@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.46
+// @version      1.47
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -878,7 +878,7 @@
     const start = muzzleWorld(o) || { x: o.x + rx * 0.025 + d.x * 0.04, y: o.y - 0.02 + d.y * 0.04, z: o.z + rz * 0.025 + d.z * 0.04 };
     fire(start, end, () => {
       if (other) other.target.onHit(other.h, d, kind);
-      else if (target) { if (target.head && typeof res.behead === 'function' ? res.behead(target.index, d) : res.knockDown(target.index, d)) sound('hit'); }
+      else if (target) { if (target.head && typeof res.behead === 'function' ? res.behead(target.index, d) : res.knockDown(target.index, d, undefined, end)) sound('hit'); }   // end: where it went in (the wound)
       else if (carHit) damageCar(carHit.car);
       else if (propHit) damageProp(propHit.prop, d, end);
       else if (wall && BULLET_HOLES) addHole(end, wall.n);

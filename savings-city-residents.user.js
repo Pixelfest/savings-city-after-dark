@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.8
+// @version      2.9
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -95,6 +95,10 @@
   const BLOOD_POOL_SIZE = 0.065;  // final radius of the pool (a person is 0.135 tall)
   const BLOOD_POOL_SECONDS = 10;  // how long the pool keeps growing
   const MAX_BLOOD_DROPS = 5000;   // drops + stains on the ground; the oldest stains disappear after this (× the blood setting, up to 4×)
+  const WOUNDS = true;            // shot (walk mode): a red spot where the bullet went in, spreading through the clothes
+  const WOUND_SIZE = 0.008;       // its final radius (tiles; the torso is 0.032 wide, 0.055 high)
+  const WOUND_SECONDS = 6;        // how long it keeps spreading (fast at first)
+  const MAX_WOUNDS = 2000;        // the oldest disappear after this many
   const ASPHALT_HEIGHT = 0.04;    // top of the road surface
   const HEADSHOTS = true;         // shot in the head (walk mode): the head pops off and flies on its own
   const HEAD_SPEED = 0.8;         // how hard a head is knocked away (tiles per second; 1 tile ≈ 20 m)
@@ -963,6 +967,70 @@
     if (hi >= 0) { if (dropMesh.instanceMatrix.addUpdateRange) dropMesh.instanceMatrix.addUpdateRange(lo * 16, (hi - lo + 1) * 16); dropMesh.instanceMatrix.needsUpdate = true; }
   }
 
+  // ---------- bullet wounds ----------
+  // Where a bullet went in, a flat red spot on the body's surface spreads over WOUND_SECONDS. It is
+  // kept in the figure's own frame (on a face of its legs or torso box) and follows the body as it
+  // falls. One instanced mesh for all, in a ring of MAX_WOUNDS slots; a wound whose person is gone
+  // (blown apart, skinned, slot reused) is hidden.
+  let woundMesh = null, woundHead = 0, woundCount = 0;
+  const woundSlots = [];
+  const LEG_BOX = [0.013, 0.008], TORSO_BOX = [0.016, 0.01];   // half width (x) and half depth (z), before SCALE
+  // p standing, shot along d (unit), the bullet arriving at `at` (or null: the side facing the shooter, chest high)
+  function addWound(p, d, at) {
+    if (!WOUNDS || !woundMesh) return;
+    const s = SCALE, kw = p.k ? CHILD_WIDTH : 1, kh = p.k ? CHILD_HEIGHT : 1;
+    const c = Math.cos(p.h), sn = Math.sin(p.h);
+    const toLocal = (x, z) => [c * x - sn * z, sn * x + c * z];    // the inverse of the figure's turn (rotation y by h)
+    const l = Math.hypot(d.x, d.z) || 1;
+    if (!at) at = { x: p.x - d.x / l * 0.02 * s, y: SIDEWALK_HEIGHT + (LEG + TORSO * 0.6) * s * kh, z: p.z - d.z / l * 0.02 * s };
+    let [lx, lz] = toLocal(at.x - p.x, at.z - p.z);
+    let ly = (at.y - SIDEWALK_HEIGHT) / kh;
+    lx /= kw; lz /= kw;
+    const [dx, dz] = toLocal(d.x / l, d.z / l);
+    // which box: legs or torso; then onto the face the bullet came in through (of the four sides,
+    // the one most facing the shot), the other coordinates kept inside that face
+    const torso = ly >= LEG * s;
+    const [hx, hz] = (torso ? TORSO_BOX : LEG_BOX).map((v) => v * s);
+    const y0 = torso ? LEG * s : 0, y1 = torso ? (LEG + TORSO) * s : LEG * s;
+    const side = Math.abs(dx) * hz > Math.abs(dz) * hx;              // in through a side (±x) or the front/back (±z)
+    const half = side ? hz : hx;                                     // the face's half width
+    const cap = Math.min(WOUND_SIZE * s, half * 0.7);                // the spot (an irregular disc up to 1.3 × its radius) stays on the face
+    ly = Math.min(y1 - cap * 1.45, Math.max(y0 + cap * 1.45, ly));     // (turned, it can reach 1.45 × cap up or down)
+    let n;
+    if (side) { n = [-Math.sign(dx), 0, 0]; lx = n[0] * hx; lz = Math.min(half - cap, Math.max(cap - half, lz)); }
+    else { n = [0, 0, -Math.sign(dz) || 1]; lz = n[2] * hz; lx = Math.min(half - cap, Math.max(cap - half, lx)); }
+    const idx = woundHead; woundHead = (woundHead + 1) % MAX_WOUNDS; woundCount = Math.max(woundCount, idx + 1);
+    woundSlots[idx] = { p, n, cap, x: lx + n[0] * 0.0004, y: ly, z: lz + n[2] * 0.0004, t: 0, a: rnd(0, Math.PI * 2), sx: rnd(0.8, 1.05), sy: rnd(0.85, 1.1) };
+    p.wounded = true;
+  }
+  const woundL = { m: null, x: null, y: null, n: null, s: null };
+  function stepWounds(dt) {
+    if (!woundMesh || !woundCount) return;
+    const L = woundL.m || (woundL.m = new M()), W = woundL.w || (woundL.w = new M()), hidden = woundL.h || (woundL.h = new M().makeScale(0, 0, 0));
+    const ax = woundL.x || (woundL.x = new V()), ay = woundL.y || (woundL.y = new V()), an = woundL.n || (woundL.n = new V()), sv = woundL.s || (woundL.s = new V());
+    for (let i = 0; i < woundCount; i++) {
+      const w = woundSlots[i], p = w && w.p;
+      if (!w || own[p.slot] !== p || p.state === 'gone' || p.state === 'inside' || !p.bodyM) {
+        if (w) woundSlots[i] = null;
+        woundMesh.setMatrixAt(i, hidden);
+        continue;
+      }
+      w.t += dt;
+      const g = 1 - Math.pow(1 - Math.min(1, w.t / WOUND_SECONDS), 2.5);   // fast at first, then slower
+      const r = w.cap * (0.12 + 0.88 * g);
+      // the spot is the pools' irregular disc (radius 1, facing +y): its y goes along the face normal,
+      // x and z along the face (turned by a); x, n, x × n keeps it right-handed (instances aren't un-mirrored)
+      an.set(w.n[0], w.n[1], w.n[2]);
+      const ca = Math.cos(w.a), sa = Math.sin(w.a);
+      const fx = w.n[2], fz = -w.n[0];                               // along the face: up × n
+      ax.set(fx * ca, sa, fz * ca); ay.set(fx * sa, -ca, fz * sa);   // ay = x × n
+      L.makeBasis(ax, an, ay).scale(sv.set(r * w.sx, 1, r * w.sy)).setPosition(w.x, w.y, w.z);
+      W.multiplyMatrices(p.bodyM, L);
+      woundMesh.setMatrixAt(i, W);
+    }
+    woundMesh.count = woundCount; woundMesh.instanceMatrix.needsUpdate = true;
+  }
+
   // ---------- headshots ----------
   // The resident's own head (and hair) is hidden; a copy in their colours flies off with physics:
   // knocked along the shot and up, tumbling, bouncing and rolling to a stop on one of its faces.
@@ -1214,6 +1282,13 @@
       for (let i = 0; i < n; i++) pools.setColorAt(i, c.set(i % 3 ? '#5c0707' : '#4a0505'));
       for (let i = 0; i < MAX_BLOOD_DROPS * 4; i++) dropMesh.setColorAt(i, c.set(['#8a0d0d', '#6d0909', '#a31414', '#5a0606'][i % 4]));
       group.add(pools, dropMesh);
+      if (WOUNDS) {
+        // bullet wounds: the pools' irregular disc on the body, the same wet blood material
+        woundMesh = new InstancedMesh(poolGeo, bloodMat, MAX_WOUNDS);
+        woundMesh.frustumCulled = false; woundMesh.receiveShadow = true; woundMesh.count = 0;
+        for (let i = 0; i < MAX_WOUNDS; i++) woundMesh.setColorAt(i, c.set(['#7d0a0a', '#8f0d0d', '#6a0808'][i % 3]));
+        group.add(woundMesh);
+      }
     }
     // flames on burning people: unlit blocks (no light or shade: they glow), yellow, orange, red
     const K = window.scCore && window.scCore.classes && window.scCore.classes();
@@ -1310,12 +1385,14 @@
         legs.setMatrixAt(i, m); torsos.setMatrixAt(i, m); heads.setMatrixAt(i, p.headless ? hidden : m);
         hairs.setMatrixAt(i, bald[i] || p.headless ? hidden : m);
       }
+      if (p.wounded) (p.bodyM || (p.bodyM = new M())).copy(p.k ? bodyM : m);   // the wounds follow the body (stepWounds)
       if (p.squirt > 0 && dt > 0) squirt(p, m, dt, t);
     }
     for (const part of parts) { part.count = n; part.instanceMatrix.needsUpdate = true; }
     stepFire(dt, t, crowd);
     if (HEADSHOTS) stepHeads(dt);
     if (BLOOD) stepBlood(dt, n, m);
+    stepWounds(dt);
   }
   let tip = null, bodyM = null, headM = null, childBody = null, childHead = null;
   // Flames on everyone burning (3 flickering blocks each, one instanced mesh), a bit of smoke, and
@@ -1493,11 +1570,13 @@
   // hit(origin, direction, maxDistance) → { index, t } of the nearest standing resident on that line.
   // knockDown(id, direction) → makes them fall over (away from the shot) and stay down.
   // knocks a figure of ours over, away from the shot; false if they're down already
-  function knockDownP(p, d, cause) {
+  // at: where the bullet arrived (walk mode), for the wound; without it the wound goes chest high on the side it came from
+  function knockDownP(p, d, cause, at) {
     if (!p || p.state === 'down' || p.state === 'gone' || !V) return false;
     const l = Math.hypot(d.x, d.z) || 1;
     p.since = now();
     if (p.lie > 0.5 && p.axis) { p.state = 'down'; p.fall = p.lie; p.lie = 0; died(p, cause || 'shot'); return true; }   // already on the ground (on fire)
+    if (!cause || cause === 'shot') addWound(p, d, at);                // still standing: its frame is rotation h at its feet
     p.state = 'down'; p.fall = 0; p.lie = 0;
     p.axis = new V(d.z / l, 0, -d.x / l);                    // horizontal axis ⟂ to the shot
     died(p, cause || 'shot');
@@ -1662,6 +1741,7 @@
       return n;
     },
     get deaths() { return deaths; },
+    get wounds() { return woundSlots.filter(Boolean).length; },  // bullet wounds drawn now (tests)
     get people() { return everyone(); },                        // read-only use (tests, other scripts): the app's and ours
     // someone jumps out of a car at (x, z) and runs away from (fromX, fromZ), screaming; returns their id
     addRunner(x, z, fromX, fromZ, seconds = 15) {
@@ -1698,6 +1778,7 @@
       }
       return n;
     },
-    knockDown(x, d, cause) { const p = alive(x); return p ? knockDownP(p, d, cause) : false; },
+    // at (optional): the point where the bullet arrived – a shot ('shot', the default cause) leaves a wound there
+    knockDown(x, d, cause, at) { const p = alive(x); return p ? knockDownP(p, d, cause, at) : false; },
   };
 })();
