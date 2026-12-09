@@ -157,7 +157,7 @@ function send(res, status, body, type) {
   res.end(body === undefined ? '' : typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body));
 }
 
-http.createServer((req, res) => {
+const server = http.createServer((req, res) => {
   const url = new URL(req.url, 'http://localhost');
   const p = url.pathname;
   if (p.startsWith('/api/')) {
@@ -193,7 +193,17 @@ http.createServer((req, res) => {
   // Loading-screen images (logo/*.png) and the favicon aren't in the saved copy.
   if (/\.(png|ico)$/.test(p)) return send(res, 200, TRANSPARENT_PNG, 'image/png');
   send(res, 404, 'not found', 'text/plain');
-}).listen(PORT, () => {
+});
+// A port in use (another worktree's server still running): take the next free one and say which.
+let port = PORT;
+server.on('error', (e) => {
+  if (e.code !== 'EADDRINUSE' || port >= PORT + 20) throw e;
+  console.log(`port ${port} is in use, trying ${port + 1}`);
+  server.listen(++port);
+});
+server.listen(port);
+server.on('listening', () => {
+  const PORT = port;
   console.log(`Savings City lokaal: http://localhost:${PORT}/  (plugins kiezen: http://localhost:${PORT}/plugins)`);
   console.log(`city: ${CITY_FILE} – ${mainCity.projects.length} projects, ${mainCity.roads.size} roads`);
   console.log(`test city: http://localhost:${PORT}/test – ${TEST_CITY_FILE}, ${testCity.projects.length} projects`);

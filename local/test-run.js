@@ -15,6 +15,7 @@
 // --before "js"   runs in the page first (set things up; may return a promise)
 // --do "js"       the action: runs right after scTest.reseed(), in a fresh frame (may return a promise)
 // --at 0,1,3      screenshots at these game seconds after the action (shot-<s>.png)
+// --size 800,500  page and screenshot size (default 800,500; bigger only when a detail needs it)
 // Game time, not wall-clock time: headless Chromium runs the fixed 1/60 s step in slow motion.
 'use strict';
 const fs = require('fs');
@@ -31,11 +32,13 @@ const query = [`plugins=${plugins}`, opt('seed') ? `seed=${opt('seed')}` : '', o
 const walk = nums(opt('walk')), look = nums(opt('look'));
 const before = opt('before'), action = opt('do');
 const times = nums(opt('at', '0,1,3'));
+// screenshot size: an agent reads every shot as an image, and its cost grows with the pixels
+const [W, H] = nums(opt('size', '800,500'));
 
 (async () => {
   fs.mkdirSync(outDir, { recursive: true });
   const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-  const page = await browser.newPage({ viewport: { width: 1200, height: 750 } });
+  const page = await browser.newPage({ viewport: { width: W, height: H } });
   page.on('console', (m) => { if (/\[test\]|error|warn/i.test(m.type() + m.text()) && !/GL Driver|willReadFrequently/.test(m.text())) console.log(`[${m.type()}]`, m.text().slice(0, 300)); });
   page.on('pageerror', (e) => console.log('[pageerror]', e.message));
   await page.addInitScript(() => {
@@ -45,10 +48,7 @@ const times = nums(opt('at', '0,1,3'));
   await page.goto(new URL('test?' + query, base).href);
   await page.waitForFunction(() => window.scTest && window.scTest.ready, null, { timeout: 120000 });
   if (walk) {
-    await page.waitForSelector('#sc-walk-toggle', { timeout: 60000 });
-    await page.evaluate(() => document.querySelector('#sc-walk-toggle').click());
-    await page.evaluate(() => scTest.whenCops);
-    await page.evaluate(([w, l]) => { scWalk.moveTo(w[0], w[1]); if (l) scWalk.lookAt(l[0], l[1], l[2]); }, [walk, look]);
+    await page.evaluate(([w, l]) => scTest.walk(w[0], w[1], l), [walk, look]);
   }
   if (before) console.log('before →', await page.evaluate(before));
   await page.evaluate(() => scTest.frames(2));

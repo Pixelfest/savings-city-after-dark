@@ -51,7 +51,9 @@ node local/test-run.js --plugins core,walk-mode,residents,cops --walk 7,1.6 --lo
 - Wait in game time (`--at`, `scTest.wait(s)`), never long wall-clock timeouts.
 - Check counts, events and `[pageerror]` lines, not pixels. On the third tweak-and-rerun round for
   the same thing, stop and ask the user.
-- Headless Chromium won't start? Open the same URL in the in-app browser.
+- Headless Chromium won't start? Open the same URL in the in-app browser, show its pane (a hidden
+  page gets no frames: waits hang) and set up with `await scTest.walk(x, z, [lx, ly, lz])`.
+- Read state with JavaScript first; take a screenshot to judge a look, at `scale: 0.5`.
 - The full city (`/`, or `/big-test-city` with 4×) only for what the test city can't show:
   performance, highways, water, auto layout. One check.
 - Finish by asking the user to test in their own browser: say exactly what to try and what they

@@ -23,7 +23,9 @@
 // again) &date=YYYY-MM-DD &time=HH:MM &timelapse=N, plus the usual ?plugins=.
 //
 // window.scTest: { seed, options, ready, whenReady / whenCops (promises), people, cops, cars, buildings,
-// time() (seconds of page time), frame() (frames so far), frames(n), wait(seconds), reseed(n), view }.
+// time() (seconds of page time), frame() (frames so far), frames(n), wait(seconds), reseed(n), view,
+// walk(x, z, [lx, ly, lz]) (start walk mode, stand there, look there) }. A hidden page gets no frames:
+// waits hang (a '[test] the page is hidden' warning says so).
 // For a repeatable action: await scTest.frames(1); scTest.reseed(); then act in the same frame.
 // 'sc:test-ready' is sent on window when the scene is set up, 'sc:test-cops' when the officers are.
 (() => {
@@ -135,7 +137,20 @@
   }
   (function tick() { nativeRAF((ts) => { newFrame(ts); tick(); }); })();   // frames count with no one else asking
   const time = () => (STEP ? pageTime : realNow()) / 1000;
-  const until = (done) => new Promise((resolve) => { if (done()) resolve(); else waiters.push({ done, resolve }); });
+  const until = (done) => new Promise((resolve) => { if (done()) resolve(); else { hiddenWarning(); waiters.push({ done, resolve }); } });
+  // A hidden page (the in-app browser's pane closed, a background tab) gets no animation frames:
+  // every wait would hang, and the game stands still. Say so once.
+  let warnedHidden = false;
+  function hiddenWarning() {
+    if (!document.hidden || warnedHidden) return;
+    warnedHidden = true;
+    console.warn('[test] the page is hidden: no frames, so waits hang and the game stands still – show the page (the browser pane)');
+  }
+  // the element that matches `find()`, once there (checked every 100 ms of real time: also before frames run)
+  const appear = (find, ms = 60000) => new Promise((resolve, reject) => {
+    const t0 = realNow(), poll = () => { const el = find(); if (el) resolve(el); else if (realNow() - t0 > ms) reject(new Error('[test] not found in time')); else setTimeout(poll, 100); };
+    poll();
+  });
 
   // ---------- the scene ----------
   let readyResolve;
@@ -148,6 +163,17 @@
     // Puts the generator in a known state (default: the state it had at 'ready'). Things draw numbers
     // every frame, so call this right before the action a test checks (after scTest.frames(1)).
     reseed: (n) => rng.reseed(n === undefined ? SEED_RUN : (Number(n) ^ 0x9e3779b9) >>> 0),
+    // Starts walk mode and stands at (x, z), looking at look = [x, y, z] if given. Waits for the
+    // scene, walk mode's button (it comes a moment after 'ready') and the officers. One call.
+    walk: async (x, z, look) => {
+      await api.whenReady;
+      if (!(window.scWalk && window.scWalk.walking)) (await appear(() => document.getElementById('sc-walk-toggle'))).click();
+      await api.whenCops;
+      window.scWalk.moveTo(x, z);
+      if (look) window.scWalk.lookAt(look[0], look[1], look[2]);
+      await api.frames(2);
+      return { x, z, walking: window.scWalk.walking, hidden: document.hidden };
+    },
   };
 
   // The app's city view, through React (as the core's findView).
