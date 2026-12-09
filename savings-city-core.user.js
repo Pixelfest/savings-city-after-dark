@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.11
+// @version      1.12
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -51,8 +51,9 @@
  *   type: 'color' is a colour picker (value '#rrggbb'). when: () → bool shows the setting only
  *   while that's true (checked again after every change in the popup; a section with nothing to
  *   show is hidden too).
- *   The popup has two columns of sections; SETTINGS_LAYOUT below puts every known setting in its
- *   place (a setting that isn't listed goes under its own `group`, or "Overig").
+ *   The popup has tabs (Graphics, Overig), each with two columns of sections; SETTINGS_TABS below
+ *   puts every known setting in its place (a setting that isn't listed goes under its own `group`,
+ *   or "Overig", on the tab named by its `tab`, or the last tab).
  *   'hideAppUi': the app's own panels on the left (totals, project list) and at the bottom (new
  *   project, roads, water) are gone, clicking a building opens no details (view.callbacks.onSelect
  *   is wrapped) and the keys 1–9 (the bottom bar's tools) do nothing outside walk mode.
@@ -102,7 +103,9 @@
     };
     if (renderer === r) for (const fn of rendererFns) { try { fn(r); } catch (e) { console.warn('[core] renderer', e); } }
     r.render = function (s, c) {
-      if (s && s.isScene && c && c.isOrthographicCamera && (!scene || s === scene)) { scene = s; camera = c; }
+      // the app's camera: the view's own once it's found (the app also draws the scene with other
+      // orthographic cameras, e.g. the night map's top-down pass of what blocks the lamps' light)
+      if (s && s.isScene && c && c.isOrthographicCamera && (!scene || s === scene)) { scene = s; camera = view && view.camera && view.camera.isOrthographicCamera ? view.camera : c; }
       for (const fn of renderFns) {
         let done = false;
         try { done = fn(s, c, render); } catch (e) { console.warn('[core] render', e); }
@@ -518,30 +521,45 @@
   settings.define({ id: 'hideAppUi', label: 'Menu\'s van de app verbergen', type: 'toggle', value: false,
     help: 'Geen projectenlijst en totalen links, geen knoppen Nieuw project, Wegen en Water onder. Klikken op een gebouw opent dan geen details en de toetsen 1, 2 en 3 doen niets.' });
 
-  // Where each setting goes in the popup: two columns of sections, in this order. Settings that
-  // aren't listed here go under their own `group` (or "Overig") at the end of the second column.
-  const SETTINGS_LAYOUT = [
-    [['Scherm', ['hideAppUi']],
-     ['Beeld', ['pixel', 'shadows', 'ao', 'outlines', 'lens', 'shafts']]],
-    [['Tijd en seizoen', ['winter', 'daynight']],
-     ['Nevel (zonnestralen)', ['hazeTop', 'hazeThick', 'hazeDim', 'hazeGlow', 'hazeColor', 'hazeTint', 'hazeWind']],
-     ['Stad', ['residents', 'cops', 'carTopSpeed']],
-     ['Vernielen', ['detail', 'buildingModel', 'hitsToCollapse', 'blood']]],
+  // Where each setting goes in the popup: tabs, each with two columns of sections, in this order.
+  // Settings that aren't listed go under their own `group` (or "Overig") at the end of the second
+  // column of the tab their `tab` names (or the last tab).
+  const SETTINGS_TABS = [
+    ['Graphics', [
+      [['Beeld', ['pixel', 'shadows', 'sharpShadows', 'reflections', 'relief', 'windows', 'glints', 'ao', 'outlines', 'lens', 'tiltShift']],
+       ['Licht', ['nightWindows', 'bloom', 'bounce', 'clouds', 'shafts']]],
+      [['Tijd en seizoen', ['winter', 'daynight']],
+       ['Natuur en weer', ['sway', 'wetStreets', 'waterMirror']],
+       ['Nevel (zonnestralen)', ['hazeTop', 'hazeThick', 'hazeDim', 'hazeGlow', 'hazeColor', 'hazeTint', 'hazeWind']]],
+    ]],
+    ['Overig', [
+      [['Scherm', ['hideAppUi']],
+       ['Stad', ['residents', 'cops', 'carTopSpeed']]],
+      [['Vernielen', ['detail', 'buildingModel', 'hitsToCollapse', 'blood']]],
+    ]],
   ];
-  function settingsColumns() {
+  let settingsTab = 0;                                           // the open tab (kept while the popup re-renders)
+  try { settingsTab = Math.max(0, Math.min(SETTINGS_TABS.length - 1, +localStorage.getItem('sc-settings-tab') || 0)); } catch {}
+  function settingsColumns(tab) {
     const placed = new Set(), byId = new Map(defs.map((d) => [d.id, d]));
-    const cols = SETTINGS_LAYOUT.map((col) => col.map(([title, ids]) => {
+    const tabs = SETTINGS_TABS.map(([, cols]) => cols.map((col) => col.map(([title, ids]) => {
       const list = ids.map((id) => byId.get(id)).filter(Boolean);
       for (const d of list) placed.add(d.id);
       return [title, list];
-    }));
-    const extra = new Map();
-    for (const d of defs) if (!placed.has(d.id)) { const g = d.group || 'Overig'; if (!extra.has(g)) extra.set(g, []); extra.get(g).push(d); }
-    for (const [title, list] of extra) {
-      const known = cols.flat().find(([t]) => t === title);
+    })));
+    const extra = new Map();                                     // "tab|group" → settings
+    for (const d of defs) {
+      if (placed.has(d.id)) continue;
+      let t = SETTINGS_TABS.findIndex(([name]) => name === d.tab); if (t < 0) t = SETTINGS_TABS.length - 1;
+      const k = `${t}|${d.group || 'Overig'}`;
+      if (!extra.has(k)) extra.set(k, []); extra.get(k).push(d);
+    }
+    for (const [k, list] of extra) {
+      const t = +k.split('|')[0], title = k.slice(k.indexOf('|') + 1), cols = tabs[t];
+      const known = cols.flat().find(([x]) => x === title);
       if (known) known[1].push(...list); else cols[cols.length - 1].push([title, list]);
     }
-    return cols.map((col) => col.filter(([, list]) => list.length));
+    return tabs[tab].map((col) => col.filter(([, list]) => list.length));
   }
 
   function settingRow(d) {
@@ -584,9 +602,21 @@
     return row;
   }
   function renderPopup() {
-    const list = popupEl.querySelector('.list');
+    const list = popupEl.querySelector('.list'), tabsEl = popupEl.querySelector('.tabs');
+    tabsEl.innerHTML = '';
+    SETTINGS_TABS.forEach(([name], i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.textContent = name; b.setAttribute('role', 'tab'); b.setAttribute('aria-selected', String(i === settingsTab));
+      if (i === settingsTab) b.className = 'on';
+      b.addEventListener('click', () => {
+        settingsTab = i;
+        try { localStorage.setItem('sc-settings-tab', String(i)); } catch {}
+        renderPopup();
+      });
+      tabsEl.appendChild(b);
+    });
     list.innerHTML = '';
-    for (const col of settingsColumns()) {
+    for (const col of settingsColumns(settingsTab)) {
       const colEl = document.createElement('div');
       colEl.className = 'col';
       for (const [title, defsIn] of col) {
@@ -643,11 +673,16 @@
         #sc-settings-popup .opts{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 4px}
         #sc-settings-popup .opts button{flex:1 1 auto;border:0;border-radius:8px;padding:6px 10px;font:700 13px system-ui,sans-serif;cursor:pointer;background:#3a4160;color:#fff}
         #sc-settings-popup .opts button.on{background:#ffd23f;color:#223}
+        #sc-settings-popup .tabs{display:flex;gap:6px;margin:6px 0 2px;border-bottom:2px solid #3a4160}
+        #sc-settings-popup .tabs button{border:0;border-radius:10px 10px 0 0;padding:8px 18px;font:800 14px system-ui,sans-serif;cursor:pointer;background:#151927;color:#fff;margin-bottom:-2px;border-bottom:2px solid transparent}
+        #sc-settings-popup .tabs button.on{background:#3a4160;color:#ffd23f;border-bottom-color:#ffd23f}
+        #sc-settings-popup .tabs button:focus-visible{outline:2px solid #fff;outline-offset:2px}
         @media (max-width:720px){#sc-settings-popup .list{grid-template-columns:1fr}}
       </style>
       <div class="box" role="dialog" aria-label="Instellingen">
         <h2>Instellingen</h2>
         <div class="sub">Worden onthouden in deze browser. Ze gelden voor wat hierna gebeurt.</div>
+        <div class="tabs" role="tablist"></div>
         <div class="list"></div>
         <div class="buttons"><button type="button" class="reset">Standaard</button><button type="button" class="close">Klaar</button></div>
       </div>`;

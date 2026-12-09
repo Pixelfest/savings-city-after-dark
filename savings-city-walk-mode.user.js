@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.42
+// @version      1.43
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -155,8 +155,11 @@
 
   whenCore((c) => c.onRender((scene, camera, orig) => {
     renderer = c.renderer;
-    if (scene && scene.isScene && camera && camera.isOrthographicCamera) { appScene = scene; appCamera = camera; }
-    if (!(walking && scene === appScene && cam)) return false;
+    if (scene && scene.isScene && camera && camera.isOrthographicCamera) { appScene = scene; appCamera = c.camera || camera; }
+    // only the app's own view is drawn from the eye: its other passes of the scene (the night map's
+    // top-down look at what blocks the lamps' light) keep their camera – with ours, every lamp's
+    // light went out as soon as a lamp fell and the night map was drawn again
+    if (!(walking && scene === appScene && camera === appCamera && cam)) return false;
     stepWalk(scene);
     const ov = c.overlay || findOverlay(scene);
     const vis = ov ? ov.visible : null;

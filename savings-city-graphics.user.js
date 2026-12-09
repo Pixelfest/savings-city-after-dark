@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.6
-// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, ambient occlusion, outlines, light shafts and their haze, lens effects and bigger pixels.
+// @version      1.7
+// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -48,6 +48,16 @@
  *          fan out from it (radial blur), day and night. Costs nothing when nothing explodes.
  * - Lens (Lenseffect: off / at explosions / always): chromatic aberration and a slight barrel
  *   distortion; every sc:blast and every light burst kicks it up for a moment.
+ * - Reflections in windows (Reflecties in ramen: off / low / high): a reflection probe – the scene
+ *   drawn in six directions around the camera into a small 3×2 atlas, one face per frame – mirrored
+ *   on the glass panes by Fresnel; where the probe sees nothing, a sky gradient. Costs one extra
+ *   (small, culled) scene render per frame (Laag: every other frame). Needs the borrowed render
+ *   target class (shadows on at load). See "window reflections" below.
+ * - Relief on facades (Reliëf in gevels): per-pixel normals on walls (frames, sills, glass set back,
+ *   panes slightly tilted), computed in the shader – no texture; fades out where windows are small.
+ * - Windows (Ramen: symmetric / as the app): the app's window texture has a grey strip down the
+ *   left and a frame thick on the left and top, thin on the right; "Symmetrisch" redraws its pixels
+ *   with an even 4 px frame around the same glass (the app's lit windows need the glass there).
  * - Pixel size (1×–4×): renderer.setPixelRatio is wrapped: with N× one rendered pixel covers N×N
  *   screen pixels (CSS pixels), the canvas is scaled up with image-rendering: pixelated (blocky,
  *   old-school look, and much lighter for the GPU).
@@ -56,6 +66,8 @@
   'use strict';
 
   const AO_RADIUS = 6.0;          // world units (1 tile ≈ 20 m) – how far corners darken (was 0.25: hardly visible)
+  const AO_RADIUS_WALK = 0.12;     // in walk mode (≈ 2.5 m): corners where walls meet the street, not whole blocks
+  const AO_SCREEN_MAX = 0.12;      // the largest radius on screen (fraction of the view): steady when turning
   const AO_INTENSITY = 2.0;        // how dark a corner gets (was 1.4)
   const AO_STRENGTH = 0.8;        // 0…1, how much of it is applied
   const EDGE_STRENGTH = 0.55;      // 0…1, how dark the outlines are
@@ -86,6 +98,48 @@
   const DAY_FROM = 10, DAY_TO = 15; // "always day": keep the current time if it's in this window (hours)
   const DAY_DEFAULT = '12:00', NIGHT_TIME = '23:00';
   const STOPPED = '0.000001';      // timelapse for a clock that stands still
+  // window reflections (a reflection probe) and window relief
+  const REFL_SIZES = [0, 96, 192, 320];   // pixels per probe face for Uit / Laag / Hoog / Ultra
+  const REFL_FACES = [0, 0.5, 1, 2];      // probe faces drawn per frame (Laag: one every other frame)
+  const REFL_F0 = 0.3;             // how much glass mirrors looking straight at it (coated glass; real clear glass ≈ 0.04)
+  const REFL_MAX = 0.85;           // at most this much mirror (grazing angles)
+  const REFL_FAR = 60;             // world units the probe sees
+  const REFL_HEIGHT = 0.6;         // world units: the probe's height seen from above (≈ 12 m, between the facades)
+  const RELIEF_FADE = [0.012, 0.04]; // relief fades out between these uv per pixel (a window 80 → 25 pixels wide)
+  const PANE_TILT = 0.035;         // radians: how far a pane may lean (reflections break up per window)
+  // sun glints (the sun mirrored in glass, water and wet streets)
+  const GLINT_POWER = 900;         // how small the glint is (a power of the mirror direction · sun)
+  const GLINT_STRENGTH = 5;        // how bright (× the sun's colour and intensity)
+  // night windows: lights going on and off over the evening, colours, curtains, TVs
+  const NIGHT_CYCLE = 45;          // seconds: how often each window may change
+  const NIGHT_CHANGE = 0.1;        // share of the windows that is switched (on ↔ off) at any time
+  // cloud shadows (Uit / Licht / Bewolkt)
+  const CLOUD_DARK = [0, 0.3, 0.5];        // how much sunlight a cloud takes away
+  const CLOUD_COVER = [1, 0.5, 0.4];       // noise threshold: lower = more of the sky is cloud
+  const CLOUD_SCALE = 0.07;        // noise frequency per world unit (clouds ≈ 8–15 tiles ≈ 150–300 m)
+  const CLOUD_SPEED = 0.4;         // world units per second
+  // light bounced from the ground onto walls and the undersides of things
+  const BOUNCE = 0.5;              // strength
+  const BOUNCE_GROUND = '#9dbb7a'; // the average ground colour (grass, paving)
+  // miniature look from above (Uit / Licht / Sterk): blur towards the top and bottom of the screen
+  const TILT_BLUR = [0, 3, 7];     // CSS pixels of blur at the screen's edge
+  const TILT_BAND = 0.16;          // half the height of the sharp band in the middle (share of the screen)
+  const TILT_SATURATE = 0.12;      // a little more colour
+  // trees on open land swaying in the wind
+  const SWAY_AMP = 0.006;          // world units (≈ 12 cm)
+  // wet streets (Uit / Nat / Plassen) and water
+  const WET = [0, 0.5, 1];
+  const PUDDLE_SCALE = 1.6;        // puddle noise frequency per world unit
+  const DAMP_SCALE = 0.9;          // noise frequency of wetter and drier stretches of road
+  const GRAIN = [70, 210];         // asphalt grain, two sizes (noise frequency per world unit ≈ 30 cm and 10 cm)
+  const BLOOM = [1, 0.5, 0.25, 0]; // the app's night glow, × per setting (Normaal, Minder, Weinig, Uit)
+  const WET_NIGHT = 1.0;            // how strongly the night lights gleam on wet streets
+  const GRAIN_TILT = 0.35;         // how far the grain turns the reflection (wet asphalt); puddles are smooth
+  const WATER_RIPPLE = 5;          // ripple noise frequency per world unit
+  // sharper shadows: a bigger shadow map, and in walk mode one fitted around you
+  const SHARP_MAP = 4096, SHARP_RADIUS = 9;   // pixels; world units around the walker
+  // The scene has no sky (the canvas is transparent): what the probe doesn't hit gets a gradient.
+  const SKY_ZENITH = '#7fb2e0', SKY_NIGHT_HORIZON = '#1c2540', SKY_NIGHT_ZENITH = '#060912';   // the horizon by day is the fog colour
 
   const whenCore = (fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn));
 
@@ -219,7 +273,7 @@
       shaftTop: { value: 0 }, shaftExt: { value: 0 }, shaftDim: { value: 0 }, shaftScatter: { value: 0 }, shadowBias: { value: 0 },
       hazeCol: { value: v3() }, tint: { value: 0 }, wind: { value: 0 }, windOff: { value: v3() },
       burstOn: { value: 0 }, burstUv: { value: v3() }, burstCol: { value: v3() },
-      ca: { value: 0 }, distort: { value: 0 },
+      ca: { value: 0 }, distort: { value: 0 }, tilt: { value: 0 },
     };
 
     function borrow(map) {
@@ -260,23 +314,24 @@
         if ( show > 1.5 ) { gl_FragColor = vec4( n * 0.5 + 0.5, 1.0 ); return; }
         // the radius on screen (in uv), measured by projecting it
         vec4 c0 = proj * vec4( p, 1.0 ), c1 = proj * vec4( p + vec3( radius, 0.0, 0.0 ), 1.0 );
-        float ruv = length( c1.xy / c1.w - c0.xy / c0.w ) * 0.5;
+        float ruv = min( length( c1.xy / c1.w - c0.xy / c0.w ) * 0.5, ${AO_SCREEN_MAX.toFixed(3)} );
         // a random turn per pixel, 4×4 pattern (the last pass blurs it away)
         vec2 cell = mod( floor( gl_FragCoord.xy ), 4.0 );
         float turn = ( cell.x * 4.0 + cell.y ) * 0.3926991 + 0.2;
-        float r2 = radius * radius, sum = 0.0;
+        float r2 = radius * radius, sum = 0.0, used = 0.0;
         float aspect = size.x / size.y;
         for ( int i = 0; i < 16; i++ ) {
           float f = ( float( i ) + 0.5 ) / 16.0;
           float ang = f * 43.98230 + turn;                         // 7 turns
           vec2 uv = vUv + vec2( cos( ang ), sin( ang ) * aspect ) * ruv * f;
           if ( uv.x < 0.0 || uv.y < 0.0 || uv.x > 1.0 || uv.y > 1.0 ) continue;
+          used += 1.0;
           vec3 v = viewPos( uv ) - p;
           float vv = dot( v, v );
           // how far above the tangent plane the neighbour is (cosine), less with distance
           sum += max( dot( v, n ) * inversesqrt( vv + 1e-10 ) - 0.3, 0.0 ) * max( 1.0 - vv / r2, 0.0 );   // 0.3: flat ground seen at a grazing angle doesn't shade itself
         }
-        float ao = clamp( 1.0 - intensity * 5.0 * sum / 16.0, 0.0, 1.0 );
+        float ao = clamp( 1.0 - intensity * 5.0 * sum / max( used, 4.0 ), 0.0, 1.0 );   // by the samples on screen: no change at the edges when turning
         gl_FragColor = vec4( vec3( ao ), 1.0 );
       }`;
 
@@ -378,7 +433,7 @@
       uniform sampler2D tColor, tAO, tDepth, tShaft;
       uniform mat4 proj, projInv;
       uniform vec2 size;
-      uniform float strength, show, aoOn, edgeOn, edgeStep, edgeStrength, shaftOn, shaftDim, ca, distort;
+      uniform float strength, show, aoOn, edgeOn, edgeStep, edgeStrength, shaftOn, shaftDim, ca, distort, tilt;
       varying vec2 vUv;
       float zAt( vec2 uv ) {
         float d = texture2D( tDepth, uv ).x;
@@ -398,6 +453,21 @@
           col.b = texture2D( tColor, 0.5 + c * ( 1.0 + ca ) ).b;
         }
         vec2 px = 1.0 / size;
+        // miniature look: blur growing towards the top and bottom (a sharp band in the middle), a little more colour
+        if ( tilt > 0.0 ) {
+          float d = max( abs( uv.y - 0.5 ) - ${TILT_BAND.toFixed(3)}, 0.0 ) / ${(0.5 - TILT_BAND).toFixed(3)};
+          float rad = tilt * d * d;
+          if ( rad > 0.3 ) {
+            vec3 acc = col.rgb;
+            for ( int i = 0; i < 16; i++ ) {
+              float a = float( i ) * 2.39996, rr = rad * sqrt( ( float( i ) + 0.5 ) / 16.0 );
+              acc += texture2D( tColor, uv + vec2( cos( a ), sin( a ) ) * rr * px ).rgb;
+            }
+            col.rgb = acc / 17.0;
+          }
+          float l = dot( col.rgb, vec3( 0.2126, 0.7152, 0.0722 ) );
+          col.rgb = max( mix( vec3( l ), col.rgb, ${(1 + TILT_SATURATE).toFixed(3)} ), 0.0 );
+        }
         if ( aoOn > 0.5 ) {
           float a = 0.0;
           for ( int x = -2; x < 2; x++ ) for ( int y = -2; y < 2; y++ ) a += texture2D( tAO, uv + ( vec2( x, y ) + 0.5 ) * px ).r;
@@ -504,11 +574,13 @@
       const burst = shafts > 0 ? strongestBurst() : null;
       if (burst && lens > 0) kick = Math.max(kick, Math.min(1, (burst.strength - 0.6) * BURST_KICK));   // the flash, not the glow after it
       const aoOn = S.get('ao') && !night;
+      U.radius.value = c.isPerspectiveCamera ? AO_RADIUS_WALK : AO_RADIUS;
       const edgeOn = S.get('outlines');
       const sunOn = shafts === 2 && !night && L && L.castShadow && r.shadowMap.enabled && L.shadow && L.shadow.map
         && L.shadow.map.depthTexture && L.intensity > 0.05;
       const always = lens === 2 ? 1 : 0, kicked = lens > 0 ? kick : 0;
-      if (!aoOn && !edgeOn && !sunOn && !burst && !always && kicked < 0.01) return false;
+      const tiltPx = c.isPerspectiveCamera ? 0 : TILT_BLUR[S.get('tiltShift')] || 0;   // from above only
+      if (!aoOn && !edgeOn && !sunOn && !burst && !always && kicked < 0.01 && !tiltPx) return false;
       if (!quad && !setup(core)) return false;
       try {
         const w = Math.max(1, Math.round(r.domElement.width)), h = Math.max(1, Math.round(r.domElement.height));
@@ -559,6 +631,7 @@
         U.shaftOn.value = sunOn || bOn > 0 ? 1 : 0;
         U.ca.value = LENS_CA * always + KICK_CA * kicked;
         U.distort.value = LENS_DISTORT * always + KICK_DISTORT * kicked;
+        U.tilt.value = tiltPx * r.getPixelRatio();
         const ac = r.autoClear;
         r.autoClear = false;
         if (aoOn) { quad.material = aoMat; r.setRenderTarget(aoRT); raw(quadScene, c); }
@@ -577,9 +650,593 @@
     }
 
     return {
-      borrow, draw, U, bursts, get aoRT() { return aoRT; },
+      borrow, draw, U, bursts, get aoRT() { return aoRT; }, get RT() { return RT; },
       kick: (k = 1) => { kick = Math.min(1, kick + k); },
       state: () => ({ RT: !!RT, Depth: !!Depth, quad: !!quad, failed, frames, kick: +kick.toFixed(3) }),
+    };
+  })();
+
+  // ---------- window reflections and window relief ----------
+  // Reflections: a reflection probe (an environment map, the "reflection texture"). The scene is
+  // drawn from one point in six directions (90° each, like the faces of a cube) into one small
+  // render target laid out as a 3×2 atlas – three.js' cube render target isn't reachable from here,
+  // the 2D one is (borrowed from the shadow map like the post chain's). One face per frame (Laag:
+  // every other frame), so the probe follows the camera: in walk mode it sits at your eye, from
+  // above on the street level under the middle of the view. The facade shader looks up the mirror
+  // direction of the view in it on the glass panes, by Fresnel (more mirror at grazing angles).
+  // Screen-space reflections don't work for this view (the steep camera sees walls at an angle
+  // where the mirrored ray leaves the screen at once) and ray tracing isn't something WebGL does
+  // per frame for a whole city; a probe is how games do it.
+  // Relief: per-pixel normals on walls from a height field of the window (frame sticks out, sill,
+  // glass set back, each pane tilted a little so reflections break up window by window). Computed
+  // in the shader from the window texture's layout – no normal-map texture, a few dozen
+  // instructions per pixel; faded out where a window is only a few pixels wide (it would shimmer).
+  // Both are injected into the app's facade shader. All facade materials share its program
+  // ('facade'), so this has to happen before it is first compiled: the material is found and
+  // wrapped in the first render that has it, and the settings only change uniforms after that.
+  const reflect = (() => {
+    const FACES = [                // [forward, up] per probe face; atlas tile i = column i % 3, row floor(i / 3)
+      [[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]],
+      [[0, 1, 0], [0, 0, 1]], [[0, -1, 0], [0, 0, -1]],
+      [[0, 0, 1], [0, 1, 0]], [[0, 0, -1], [0, 1, 0]],
+    ];
+    const U = {
+      scReflMap: { value: null }, scReflOn: { value: 0 }, scReflHalf: { value: 0.01 },
+      scReflF0: { value: REFL_F0 }, scReflMax: { value: REFL_MAX }, scDetail: { value: 0 }, scReflShow: { value: 0 },
+      scSkyH: { value: [0.75, 0.8, 0.9] }, scSkyZ: { value: [0.2, 0.45, 0.75] },
+      scFrame: { value: [0, 0, 0, 0] }, scSill: { value: [0, 0, 0, 0] },
+      scTime: { value: 0 }, scSunDir: { value: [0, 1, 0] }, scSunCol: { value: [0, 0, 0] }, scGlint: { value: 0 },
+      scNightWin: { value: 0 }, scCloud: { value: 0 }, scCloudCover: { value: 1 }, scCloudOff: { value: [0, 0] },
+      scBounce: { value: 0 }, scGround: { value: [0, 0, 0] }, scWet: { value: 0 }, scWater: { value: 0 },
+    };
+    // The window texture: the app draws it (ym() in the bundle) on a 128² canvas with fillRect –
+    // colour into rgb, a black/white copy into alpha (where the building's own colour shows) – and
+    // keeps it as a DataTexture (row 0 = the canvas' bottom row). WINDOWS has the app's layout and a
+    // symmetric one (no grey strip down the left, an even frame); the setting swaps the texture's
+    // pixels. The glass must stay at x 55…80, y 25…96: the app's lit windows use that box.
+    // Rects: [colour, x, y, w, h, alpha] in canvas pixels (y down); frame and sill also set the relief.
+    const WINDOWS = {
+      original: { frame: [45, 14, 38, 86], sill: [42, 99, 44, 7], rects: [
+        ['#f3f3f3', 43, 106, 42, 4, 0], ['#fbfaf9', 45, 14, 38, 86, 255], ['#fbfaf9', 42, 99, 44, 7, 255],
+        ['#eceaef', 48, 17, 7, 80, 255], ['#efdce7', 55, 25, 25, 71, 255], ['#f7ecf2', 55, 76, 25, 20, 255]] },
+      even: { frame: [51, 21, 33, 79], sill: [46, 99, 44, 7], rects: [
+        ['#f3f3f3', 47, 106, 42, 4, 0], ['#fbfaf9', 51, 21, 33, 79, 255], ['#fbfaf9', 46, 99, 44, 7, 255],
+        ['#efdce7', 55, 25, 25, 71, 255], ['#f7ecf2', 55, 76, 25, 20, 255]] },
+    };
+    const uvBox = ([x, y, w, h]) => [x / 128, (128 - y - h) / 128, (x + w) / 128, (128 - y) / 128];
+    let shownWindow = null;
+    function setWindow(name) {
+      const W = WINDOWS[name] || WINDOWS.original;
+      U.scFrame.value = uvBox(W.frame); U.scSill.value = uvBox(W.sill);
+      const t = mat && mat.map, d = t && t.image && t.image.data;
+      if (!d || d.length !== 128 * 128 * 4 || shownWindow === name) return;
+      d.fill(255);
+      for (let i = 3; i < d.length; i += 4) d[i] = 0;
+      for (const [hex, x0, y0, w, h, a] of W.rects) {
+        const n = parseInt(hex.slice(1), 16), c = [n >> 16 & 255, n >> 8 & 255, n & 255];
+        for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) {
+          const o = ((127 - y) * 128 + x) * 4;
+          d[o] = c[0]; d[o + 1] = c[1]; d[o + 2] = c[2]; d[o + 3] = a;
+        }
+      }
+      t.needsUpdate = true;
+      shownWindow = name;
+    }
+    const lin = (hex) => { const n = parseInt(String(hex).slice(1), 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255].map((c) => Math.pow(c / 255, 2.2)); };
+    const ZEN = lin(SKY_ZENITH), NH = lin(SKY_NIGHT_HORIZON), NZ = lin(SKY_NIGHT_ZENITH);
+    let clearCol = null;
+    let mat = null, late = false, injected = 0, cam = null, atlas = null, size = 0, face = 0, captured = 0;
+    let frame = 0, lastFrame = -1, searched = 0, failed = false;
+    setWindow('original');                                              // the relief boxes until the material is found
+
+    // GLSL for every surface (the facade and all the app's Lambert materials)
+    const W_PARS = `
+      uniform sampler2D scReflMap;
+      uniform float scReflOn, scReflHalf, scTime, scGlint, scCloud, scCloudCover, scBounce, scWet, scWater;
+      uniform vec3 scSkyH, scSkyZ, scSunDir, scSunCol, scGround;
+      uniform vec2 scCloudOff;
+      float scHash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
+      float scNoise( vec2 p ) {
+        vec2 i = floor( p ), f = fract( p ), u = f * f * ( 3.0 - 2.0 * f );
+        return mix( mix( scHash( i ), scHash( i + vec2( 1.0, 0.0 ) ), u.x ), mix( scHash( i + vec2( 0.0, 1.0 ) ), scHash( i + vec2( 1.0, 1.0 ) ), u.x ), u.y );
+      }
+      float scFbm( vec2 p ) { return 0.55 * scNoise( p ) + 0.3 * scNoise( p * 2.03 + 7.1 ) + 0.15 * scNoise( p * 4.07 + 3.3 ); }
+      // direction → the probe atlas (3×2 tiles, one per face, the same bases as FACES in the script)
+      vec2 scAtlas( vec3 d ) {
+        vec3 a = abs( d ), F, Up;
+        float face;
+        if ( a.y >= a.x && a.y >= a.z ) { F = vec3( 0.0, sign( d.y ), 0.0 ); Up = vec3( 0.0, 0.0, sign( d.y ) ); face = d.y > 0.0 ? 2.0 : 3.0; }
+        else if ( a.x >= a.z ) { F = vec3( sign( d.x ), 0.0, 0.0 ); Up = vec3( 0.0, 1.0, 0.0 ); face = d.x > 0.0 ? 0.0 : 1.0; }
+        else { F = vec3( 0.0, 0.0, sign( d.z ) ); Up = vec3( 0.0, 1.0, 0.0 ); face = d.z > 0.0 ? 4.0 : 5.0; }
+        vec2 uv = clamp( vec2( dot( d, cross( F, Up ) ), dot( d, Up ) ) / dot( d, F ) * 0.5 + 0.5, scReflHalf, 1.0 - scReflHalf );
+        return ( vec2( mod( face, 3.0 ), floor( face / 3.0 ) ) + uv ) / vec2( 3.0, 2.0 );
+      }
+      // what a mirror sees in direction R: the probe, and the sky where the probe saw nothing (alpha 0)
+      vec3 scEnv( vec3 R ) {
+        vec3 sky = R.y > 0.0 ? mix( scSkyH, scSkyZ, smoothstep( 0.0, 0.7, R.y ) ) : scSkyH * 0.55;
+        if ( scReflOn <= 0.0 ) return sky;
+        vec4 hit = texture2D( scReflMap, scAtlas( R ) );
+        return mix( sky, hit.rgb, hit.a );
+      }
+      vec3 scViewDir( vec3 p ) {
+        return isOrthographic ? -vec3( viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2] ) : normalize( p - cameraPosition );
+      }
+      // cloud shadow at a world point: the noise is looked up where the sun ray through it meets the ground
+      float scClouds( vec3 p ) {
+        if ( scCloud <= 0.0 ) return 1.0;
+        vec2 q = p.xz - scSunDir.xz / max( scSunDir.y, 0.15 ) * p.y;
+        vec2 c = q * ${CLOUD_SCALE.toFixed(4)} + scCloudOff;
+        float n = 0.65 * scNoise( c ) + 0.35 * scNoise( c * 2.03 + 7.1 );   // two soft layers: no fine streaks at grazing angles
+        return 1.0 - scCloud * smoothstep( scCloudCover, scCloudCover + 0.3, n );
+      }
+      // how much sun reaches here (building shadows, clouds): what the lights left in directDiffuse
+      // against a fully sunlit surface (Lambert: irradiance × diffuse / π)
+      float scSunSeen( vec3 direct, vec3 diffuse, vec3 N ) {
+        float w = dot( diffuse * scSunCol * max( dot( N, scSunDir ), 0.0 ) * RECIPROCAL_PI, vec3( 1.0 ) );
+        return w > 1e-4 ? clamp( dot( direct, vec3( 1.0 ) ) / w, 0.0, 1.0 ) : 0.0;
+      }
+      vec3 scGlintOf( vec3 R, float seen ) {
+        return scSunCol * pow( max( dot( R, scSunDir ), 0.0 ), ${GLINT_POWER.toFixed(1)} ) * ${GLINT_STRENGTH.toFixed(2)} * scGlint * seen;
+      }`;
+    // right after the lights: cloud shadows on the sunlight, light bounced from the ground
+    const W_LIGHT = `
+      {
+        reflectedLight.directDiffuse *= scClouds( vNightPos );
+        if ( scBounce > 0.0 ) {
+          float scL = length( vNightNormal );
+          float scDown = scL > 1e-6 ? clamp( 0.5 - 0.5 * vNightNormal.y / scL, 0.0, 1.0 ) : 0.0;
+          reflectedLight.indirectDiffuse += BRDF_Lambert( diffuseColor.rgb ) * scGround * scDown * scBounce;
+        }
+      }`;
+    // the facade's own
+    const PARS = W_PARS + `
+      uniform float scReflF0, scReflMax, scDetail, scReflShow, scNightWin;
+      uniform vec4 scFrame, scSill;                              // uv boxes (u0, v0, u1, v1) of the window in use
+      float scBox( vec2 c, vec4 r, float w ) {
+        vec2 a = smoothstep( r.xy - w, r.xy + w, c ) * ( 1.0 - smoothstep( r.zw - w, r.zw + w, c ) );
+        return a.x * a.y;
+      }
+      // height in front of the wall (world units) over one window cell (the 128² window texture)
+      float scRelief( vec2 c ) {
+        return 0.006 * scBox( c, scFrame, 0.01 )                                // frame
+             + 0.005 * scBox( c, scSill, 0.008 )                                // sill
+             - 0.02 * scBox( c, vec4( 0.43, 0.25, 0.625, 0.805 ), 0.012 );     // glass, set back
+      }`;
+    // before the lights: the pane mask (as the app's lit windows have it) and the relief's normal
+    const NORMAL = `
+      vec3 scN = vFacadeNormal;
+      float scPane = 0.0;
+      if ( abs( vFacadeNormal.y ) < 0.5 ) {
+        vec2 scC = fract( vMapUv );
+        vec2 scPx = max( fwidth( vMapUv ), vec2( 1e-5 ) );
+        vec2 scIn = clamp( ( scC - vec2( 0.43, 0.25 ) ) / scPx + 0.5, 0.0, 1.0 ) * clamp( ( vec2( 0.625, 0.805 ) - scC ) / scPx + 0.5, 0.0, 1.0 );
+        scPane = scIn.x * scIn.y;
+        if ( scDetail > 0.0 ) {
+          vec3 scT = vec3( vFacadeNormal.z, 0.0, -vFacadeNormal.x );     // along the wall, where u grows
+          float scFade = scDetail * ( 1.0 - smoothstep( ${RELIEF_FADE[0].toFixed(3)}, ${RELIEF_FADE[1].toFixed(3)}, max( scPx.x, scPx.y ) ) );
+          vec2 scG = vec2( 0.0 );
+          if ( scFade > 0.0 ) {
+            const float e = 0.004;
+            scG = vec2( scRelief( scC + vec2( e, 0.0 ) ) - scRelief( scC - vec2( e, 0.0 ) ),
+                        scRelief( scC + vec2( 0.0, e ) ) - scRelief( scC - vec2( 0.0, e ) ) ) / ( 2.0 * e ) * scFade;
+          }
+          vec2 scWin = floor( vMapUv );
+          float scWall = dot( vFacadePos, vFacadeNormal ) + dot( vFacadeNormal.xz, vec2( 3.1, 7.7 ) );
+          vec2 scTilt = fract( sin( vec2( dot( scWin, vec2( 127.1, 311.7 ) ), dot( scWin, vec2( 269.5, 183.3 ) ) ) + scWall * 1.731 ) * 43758.5453 ) - 0.5;
+          // a window bay is about 0.5 wide, a storey 0.22 high (uv units → world units)
+          scN = normalize( vFacadeNormal - scT * ( scG.x / 0.5 ) - vec3( 0.0, scG.y / 0.22, 0.0 )
+                           + ( scT * scTilt.x + vec3( 0.0, scTilt.y, 0.0 ) ) * ${(PANE_TILT * 2).toFixed(3)} * scPane * scDetail );
+          normal = normalize( ( viewMatrix * vec4( scN, 0.0 ) ).xyz );
+        }
+        // Livelier windows at night. First undo exactly what the app's lit-windows code just did (the
+        // same pane, the same pick, the same glow), then light the windows our way: about one in ten
+        // changes (on ↔ off) every NIGHT_CYCLE s, warm / soft / cool white and a few TV-blue ones
+        // that flicker, and curtains drawn in from both sides in half the lit windows.
+        if ( scNightWin > 0.0 && uWindows > 0.0 ) {
+          vec2 scWin = floor( vMapUv );
+          float scWall = dot( vFacadePos, vFacadeNormal ) + dot( vFacadeNormal.xz, vec2( 3.1, 7.7 ) ) + dot( vColor.rgb, vec3( 13.3, 29.1, 41.7 ) );
+          float scPick = fract( sin( dot( scWin, vec2( 12.9898, 78.233 ) ) + scWall * 4.137 ) * 43758.5453 );
+          float scAppLit = scPane * step( scPick, 0.62 * uWindows );
+          vec3 scAppGlow = mix( vec3( 1.0, 0.74, 0.38 ), vec3( 1.0, 0.9, 0.7 ), fract( scPick * 7.13 ) );
+          float scBright = 0.35 + 0.55 * uNight;
+          totalEmissiveRadiance -= scAppGlow * scAppLit * scBright;
+          diffuseColor.rgb /= 1.0 - 0.55 * scPane * uNight * ( 1.0 - scAppLit );
+          float scCycle = floor( scTime / ${NIGHT_CYCLE.toFixed(1)} + scPick * 31.0 );
+          float scFlip = fract( sin( scCycle * 12.9898 + scPick * 78.233 ) * 43758.5453 );
+          float scOn = step( scPick, 0.62 * uWindows );
+          if ( scFlip < ${NIGHT_CHANGE.toFixed(3)} && uWindows > 0.3 ) scOn = 1.0 - scOn;
+          float scLit = scPane * scOn;
+          float scKind = fract( scPick * 7.13 );
+          vec3 scGlow = scKind < 0.4 ? vec3( 1.0, 0.74, 0.38 ) : scKind < 0.75 ? vec3( 1.0, 0.88, 0.66 ) : scKind < 0.94 ? vec3( 0.86, 0.92, 1.0 ) : vec3( 0.42, 0.6, 1.0 );
+          if ( scKind >= 0.94 ) scGlow *= 0.5 + 0.5 * scNoise( vec2( scTime * 7.0, scPick * 100.0 ) );
+          if ( fract( scPick * 3.71 ) < 0.5 ) {                          // curtains
+            float scX = clamp( ( scC.x - 0.43 ) / 0.195, 0.0, 1.0 );
+            float scOpen = 0.2 + 0.7 * fract( scPick * 11.3 );
+            float scCover = 1.0 - smoothstep( ( 1.0 - scOpen ) * 0.5 - 0.03, ( 1.0 - scOpen ) * 0.5 + 0.03, min( scX, 1.0 - scX ) );
+            scGlow = mix( scGlow, scGlow * vec3( 1.0, 0.7, 0.5 ) * ( 0.45 + 0.1 * sin( scX * 70.0 ) ), scCover );
+          }
+          diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.45, scPane * uNight * ( 1.0 - scLit ) );
+          totalEmissiveRadiance += scGlow * scLit * scBright;
+        }
+      }`;
+    // after the lights: mirror the probe on the glass (lit windows keep their glow on top), the sun's glint
+    const REFLECT = `
+      if ( scPane > 0.0 ) {
+        vec3 scV = scViewDir( vFacadePos );
+        vec3 scR = reflect( scV, scN );
+        if ( scReflOn > 0.0 ) {
+          float scF = scReflF0 + ( 1.0 - scReflF0 ) * pow( 1.0 - clamp( dot( -scV, scN ), 0.0, 1.0 ), 5.0 );
+          vec3 scRefl = scEnv( scR );
+          float scK = min( scF, scReflMax ) * scPane;
+          outgoingLight = mix( outgoingLight - totalEmissiveRadiance, scRefl, scK ) + totalEmissiveRadiance;
+          if ( scReflShow > 0.5 ) outgoingLight = scRefl * scPane;
+        }
+        if ( scGlint > 0.0 ) {
+          vec3 scWN = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
+          outgoingLight += scGlintOf( scR, scSunSeen( reflectedLight.directDiffuse, diffuseColor.rgb, scWN ) ) * scPane;
+        }
+      }`;
+    // every other surface, before the output: wet streets (grey surfaces facing up) and water (the
+    // app's water surface is the only material with NO_SNOW), both mirroring the probe, with glints
+    const W_OUT = `
+      {
+        vec3 scWN = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
+        vec3 scP = vNightPos;
+        #ifdef NO_SNOW
+        if ( scWater > 0.0 && scWN.y > 0.5 ) {
+          vec2 scQ = scP.xz * ${WATER_RIPPLE.toFixed(1)}, scT = vec2( scTime * 0.35, scTime * 0.27 );
+          const float e = 0.15;
+          float h0 = scNoise( scQ + scT ), hx = scNoise( scQ + vec2( e, 0.0 ) + scT ), hz = scNoise( scQ + vec2( 0.0, e ) + scT );
+          vec3 scN = normalize( vec3( -( hx - h0 ) / e * 0.08, 1.0, -( hz - h0 ) / e * 0.08 ) );
+          vec3 scV = scViewDir( scP ), scR = reflect( scV, scN );
+          scR.y = abs( scR.y );
+          float scF = 0.04 + 0.96 * pow( 1.0 - clamp( dot( -scV, scN ), 0.0, 1.0 ), 5.0 );
+          outgoingLight = mix( outgoingLight, scEnv( scR ), scWater * mix( 0.25, 0.9, scF ) )
+                        + scGlintOf( scR, scSunSeen( reflectedLight.directDiffuse, diffuseColor.rgb, scWN ) ) * scWater;
+        }
+        #else
+        if ( scWet > 0.0 && scWN.y > 0.85 ) {
+          vec3 c = diffuseColor.rgb;
+          float sat = max( max( c.r, c.g ), c.b ) - min( min( c.r, c.g ), c.b );
+          float lum = dot( c, vec3( 0.2126, 0.7152, 0.0722 ) );
+          float wet = ( 1.0 - smoothstep( 0.04, 0.1, sat ) ) * ( 1.0 - smoothstep( 0.45, 0.6, lum ) ) * min( scWet * 2.0, 1.0 );
+          // wetter and drier stretches: wet asphalt only in patches, so a street seen from close by
+          // isn't one long mirror
+          wet *= smoothstep( 0.22, 0.5, scFbm( scP.xz * ${DAMP_SCALE.toFixed(2)} + 5.0 ) );
+          if ( wet > 0.0 ) {
+            float puddle = smoothstep( 0.52, 0.6, scFbm( scP.xz * ${PUDDLE_SCALE.toFixed(2)} + 11.0 ) ) * step( 0.75, scWet );
+            vec3 scV = scViewDir( scP );
+            // rough asphalt: grain (two sizes, faded out where it would be smaller than a pixel)
+            // tilts the mirror normal, two reflections averaged; puddles stay smooth
+            float fw = length( fwidth( scP.xz ) );
+            vec2 g1 = scP.xz * ${GRAIN[0].toFixed(1)}, g2 = scP.xz * ${GRAIN[1].toFixed(1)};
+            float a1 = 1.0 - smoothstep( 0.25, 0.8, fw * ${GRAIN[0].toFixed(1)} ), a2 = 1.0 - smoothstep( 0.25, 0.8, fw * ${GRAIN[1].toFixed(1)} );
+            vec2 tilt = ( vec2( scNoise( g1 ), scNoise( g1 + 31.7 ) ) - 0.5 ) * a1 + ( vec2( scNoise( g2 ), scNoise( g2 + 17.3 ) ) - 0.5 ) * a2;
+            float rough = ${GRAIN_TILT.toFixed(2)} * ( 1.0 - puddle );
+            vec3 nA = normalize( vec3( tilt.x * rough, 1.0, tilt.y * rough ) );
+            vec3 nB = normalize( vec3( -tilt.y * rough + rough * 0.25, 1.0, tilt.x * rough - rough * 0.25 ) );
+            vec3 scR = reflect( scV, nA ), scR2 = reflect( scV, nB );
+            scR.y = abs( scR.y ); scR2.y = abs( scR2.y );
+            float scF = 0.04 + 0.96 * pow( 1.0 - clamp( dot( -scV, nA ), 0.0, 1.0 ), 5.0 );
+            // wet asphalt: a dull sheen, darker with grain specks; a puddle: a real mirror
+            float speck = 0.85 + 0.3 * scNoise( g2 * 1.7 + 3.0 ) * a2;
+            float k = wet * mix( ( 0.1 + 0.4 * scF ) * speck, 0.5 + 0.4 * scF, puddle );
+            float seen = scSunSeen( reflectedLight.directDiffuse, diffuseColor.rgb, scWN );
+            vec3 env = 0.5 * ( scEnv( scR ) + scEnv( scR2 ) );
+            outgoingLight = mix( outgoingLight * mix( 1.0, 0.6, wet * ( 1.0 - puddle ) ), env, k )
+                          + scGlintOf( scR, seen ) * wet * mix( 0.35, 1.0, puddle );
+            // at night: the light of lamps and windows (the app's night map, added to directDiffuse;
+            // the sun is down then) gleams on the wet road – grainy on asphalt, smooth in puddles
+            if ( uNightStrength > 0.0 ) {
+              vec3 lit = reflectedLight.directDiffuse / max( diffuseColor.rgb, vec3( 0.05 ) );
+              float gleam = mix( 0.5 + 0.9 * scNoise( g2 * 0.9 + 9.0 ) * a2, 1.3, puddle );
+              outgoingLight += lit * wet * ${WET_NIGHT.toFixed(2)} * gleam * min( uNightStrength * 2.0, 1.0 );
+            }
+          }
+        }
+        #endif
+      }`;
+    // trees on open land (instanced polyhedra: dodecahedron crowns): the crowns sway a little (per material: scSway, set on the crowns' material)
+    const W_SWAY = `
+      #ifdef USE_INSTANCING
+      if ( scSway > 0.0 ) {
+        vec2 scBase = instanceMatrix[3].xz;
+        float scPh = dot( scBase, vec2( 1.7, 2.3 ) );
+        transformed.xz += vec2( 0.8, 0.6 ) * scSway * ( sin( scTime * 1.3 + scPh ) + 0.45 * sin( scTime * 2.7 + scPh * 1.9 ) );
+      }
+      #endif`;
+
+    function wrap(m, r) {
+      mat = m;
+      const p = r && r.properties && r.properties.get(m);
+      late = !!(p && p.currentProgram);
+      if (late) console.warn('[graphics] the facade shader was compiled before this script saw it: no window reflections or relief until a reload');
+      const compile = m.onBeforeCompile;
+      m.onBeforeCompile = function (sh, rr) {
+        compile.call(this, sh, rr);
+        const f = sh.fragmentShader;
+        if (!f.includes('vFacadeNormal') || !f.includes('vNightPos') || !f.includes('#include <lights_lambert_fragment>')
+          || !f.includes('#include <lights_fragment_end>') || !f.includes('#include <opaque_fragment>')) {
+          console.warn('[graphics] facade shader changed: no window reflections or relief');
+          return;
+        }
+        Object.assign(sh.uniforms, U);
+        sh.fragmentShader = f
+          .replace('#include <common>', `#include <common>\n${PARS}`)
+          .replace('#include <lights_lambert_fragment>', `${NORMAL}\n#include <lights_lambert_fragment>`)
+          .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${W_LIGHT}`)
+          .replace('#include <opaque_fragment>', `${REFLECT}\n#include <opaque_fragment>`);
+        injected++;
+      };
+    }
+
+    // Every other surface: the app gives all its Lambert materials one onBeforeCompile on the class'
+    // prototype (lf(): the night lights). That one is wrapped, so the same code goes into all of
+    // them – the program cache key is that function's text, the same for all, so the code must be
+    // the same for all and only uniforms differ (shared ones from U, and scSway per material).
+    // Materials with their own onBeforeCompile (the facade, the core's unlit class) are left alone.
+    // Done on a render of the scene (after the app's lf(), before most materials are compiled);
+    // those already compiled are compiled again once. Checked again now and then: the app sets the
+    // prototype's function again when the city view is rebuilt.
+    let worldProto = null, worldInjected = 0, worldRecompiled = 0;
+    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const mats = (o) => (!o.material ? [] : Array.isArray(o.material) ? o.material : [o.material]);
+    function injectWorld(sh, m) {
+      const f = sh.fragmentShader;
+      if (!f.includes('vNightPos') || !f.includes('#include <lights_fragment_end>') || !f.includes('#include <opaque_fragment>')
+        || !sh.vertexShader.includes('#include <begin_vertex>')) return;
+      Object.assign(sh.uniforms, U);                                // shared objects: the probe swap during a capture reaches them too
+      sh.uniforms.scSway = (m.userData.scSwayU = m.userData.scSwayU || { value: 0 });
+      sh.vertexShader = sh.vertexShader
+        .replace('#include <common>', '#include <common>\nuniform float scSway, scTime;')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${W_SWAY}`);
+      sh.fragmentShader = f
+        .replace('#include <common>', `#include <common>\n${W_PARS}`)
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${W_LIGHT}`)
+        .replace('#include <opaque_fragment>', `${W_OUT}\n#include <opaque_fragment>`);
+      worldInjected++;
+    }
+    function wrapWorld(core) {
+      const K = core.classes(); if (!K || !core.scene) return;
+      // the prototype that holds the app's function (above a subclass like the core's unlit one; never Material's own)
+      let proto = K.Lambert.prototype;
+      while (proto && !own(proto, 'onBeforeCompile')) proto = Object.getPrototypeOf(proto);
+      if (!proto || own(proto, 'setValues')) return;               // the app hasn't set it (yet): that would be Material's
+      if (proto.onBeforeCompile.__scWorld) return;
+      const orig = proto.onBeforeCompile;
+      const fn = function (sh, r) { orig.call(this, sh, r); injectWorld(sh, this); };
+      fn.__scWorld = true;
+      proto.onBeforeCompile = fn;
+      worldProto = proto;
+      const r = core.renderer;
+      core.scene.traverse((o) => {
+        for (const m of mats(o)) {
+          if (own(m, 'onBeforeCompile') || m.onBeforeCompile !== fn) continue;
+          const p = r.properties.get(m);
+          if (p && p.currentProgram) { m.needsUpdate = true; worldRecompiled++; }
+        }
+      });
+    }
+
+    // Now and then through the scene:
+    // - the crowns of the trees on open land: instanced dodecahedrons (the app's trees and bushes);
+    // - Lambert materials with an onBeforeCompile of their own that still use the app's night code
+    //   (the ground, which cuts out the water): wrapped one by one, each with its own cache key
+    //   (its old key + '+scWorld'), so materials with different code never share a program.
+    //   Facade materials (key 'facade…') have their own injection; injectWorld skips any shader
+    //   without the night code (our scripts' unlit materials and the like).
+    //   The app sets the ground's function again when the water changes: wrapped again then.
+    const swayMats = new Set();
+    let ownCount = 0, scans = 0, lastScan = -1e9;
+    function scanScene(core, s) {
+      const r = core.renderer;
+      s.traverse((o) => {
+        const ms = mats(o);
+        if (o.isInstancedMesh && o.geometry && /hedronGeometry$/.test(o.geometry.type)) {
+          for (const m of ms) { m.userData.scSwayU = m.userData.scSwayU || { value: 0 }; swayMats.add(m); }
+        }
+        for (const m of ms) {
+          if (!m.isMeshLambertMaterial || !own(m, 'onBeforeCompile') || m.onBeforeCompile.__scWorld) continue;
+          const key = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : '';
+          if (/^facade|^sc-/.test(key)) continue;
+          const f = m.onBeforeCompile;
+          const fn = function (sh, rr) { f.call(this, sh, rr); injectWorld(sh, this); };
+          fn.__scWorld = true;
+          m.onBeforeCompile = fn;
+          m.customProgramCacheKey = () => key + '+scWorld';
+          const p = r.properties.get(m);
+          if (p && p.currentProgram) m.needsUpdate = true;
+          ownCount++;
+        }
+      });
+    }
+
+    // find the facade material before it is first drawn (every 10th render of the scene until found)
+    function find(core, s) {
+      if (s !== core.scene) return false;
+      if (!worldProto || !worldProto.onBeforeCompile.__scWorld) { if (searched % 10 === 0) wrapWorld(core); }
+      if (mat || (searched++ % 10)) return false;
+      s.traverse((o) => {
+        if (mat || !o.material) return;
+        for (const m of mats(o)) if (!mat && core.isFacade(m)) wrap(m, core.renderer);
+      });
+      return false;
+    }
+
+    function makeCamera(r) {
+      // ArrayCamera (used for VR) extends PerspectiveCamera – take its parent class (as walk mode does)
+      const arrayCam = r.xr && r.xr.getCamera && r.xr.getCamera();
+      const Perspective = arrayCam && Object.getPrototypeOf(arrayCam.constructor.prototype).constructor;
+      if (!Perspective || !new Perspective().isPerspectiveCamera) throw new Error('PerspectiveCamera not found');
+      return new Perspective(90, 1, 0.02, REFL_FAR);
+    }
+
+    // ---- every frame, before the scene is drawn: uniforms, sharper shadows ----
+    let sun = null, appMapSize = 0, lastT = 0, cloudOff = [0, 0];
+    const GROUND = lin(BOUNCE_GROUND);
+    // The app's bloom (view.bloom.bloomPass, three's UnrealBloomPass) gets strength = constant × night
+    // every frame; a getter/setter on that pass scales what it reads by the setting.
+    let bloomPass = null;
+    function tameBloom(v, S) {
+      const bp = v && v.bloom && v.bloom.bloomPass;
+      if (!bp || bp === bloomPass) return;
+      bloomPass = bp;
+      let raw = bp.strength;
+      Object.defineProperty(bp, 'strength', {
+        configurable: true,
+        get: () => raw * (BLOOM[S.get('bloom')] ?? 1),
+        set: (x) => { raw = x; },
+      });
+    }
+    function update(core, s, c, S) {
+      const now = performance.now(), dt = lastT ? Math.min(0.1, (now - lastT) / 1000) : 0;
+      lastT = now;
+      U.scTime.value = (now / 1000) % 3600;
+      if (!sun || frame % 120 === 0) { sun = null; s.traverse((o) => { if (!sun && o.isDirectionalLight) sun = o; }); }
+      if (frame - lastScan >= (scans < 4 ? 15 : 120)) { lastScan = frame; scans++; scanScene(core, s); }
+      const v = core.view ? core.view() : null, night = Math.min(1, Math.max(0, v ? v.night || 0 : 0));
+      // the sun: direction (towards it) and colour × intensity
+      let sx = 0, sy = 1, sz = 0, k = 0;
+      if (sun) {
+        sx = sun.position.x - sun.target.position.x; sy = sun.position.y - sun.target.position.y; sz = sun.position.z - sun.target.position.z;
+        const l = Math.hypot(sx, sy, sz) || 1; sx /= l; sy /= l; sz /= l;
+        k = sun.intensity;
+      }
+      const sc = sun ? sun.color : { r: 0, g: 0, b: 0 };
+      U.scSunDir.value[0] = sx; U.scSunDir.value[1] = sy; U.scSunDir.value[2] = sz;
+      tameBloom(v, S);
+      U.scSunCol.value[0] = sc.r * k; U.scSunCol.value[1] = sc.g * k; U.scSunCol.value[2] = sc.b * k;
+      // the sky: by day the fog colour at the horizon, darker at night
+      const fog = s.fog && s.fog.color ? [s.fog.color.r, s.fog.color.g, s.fog.color.b] : [0.75, 0.8, 0.9];
+      for (let i = 0; i < 3; i++) {
+        U.scSkyH.value[i] = fog[i] + (NH[i] - fog[i]) * night;
+        U.scSkyZ.value[i] = ZEN[i] + (NZ[i] - ZEN[i]) * night;
+      }
+      // the settings
+      U.scDetail.value = S.get('relief') ? 1 : 0;
+      if (mat) setWindow(S.get('windows') === 0 ? 'even' : 'original');
+      U.scGlint.value = S.get('glints') ? 1 : 0;
+      U.scNightWin.value = S.get('nightWindows') ? 1 : 0;
+      const cl = S.get('clouds');
+      U.scCloud.value = CLOUD_DARK[cl] || 0; U.scCloudCover.value = CLOUD_COVER[cl] ?? 1;
+      cloudOff[0] -= dt * CLOUD_SPEED * CLOUD_SCALE; cloudOff[1] -= dt * CLOUD_SPEED * CLOUD_SCALE * 0.35;
+      U.scCloudOff.value[0] = cloudOff[0] % 1000; U.scCloudOff.value[1] = cloudOff[1] % 1000;
+      U.scBounce.value = S.get('bounce') ? BOUNCE : 0;
+      const up = Math.max(0, sy);                                   // sunlight on the ground → bounced up
+      for (let i = 0; i < 3; i++) U.scGround.value[i] = GROUND[i] * U.scSunCol.value[i] * up;
+      const snow = !!(v && v.season && v.season.snow);
+      U.scWet.value = snow ? 0 : WET[S.get('wetStreets')] || 0;     // no rain in the app's winter: snow instead
+      U.scWater.value = S.get('waterMirror') ? 1 : 0;
+      const sw = S.get('sway') ? SWAY_AMP : 0;
+      for (const m of swayMats) m.userData.scSwayU.value = sw;
+      sharpShadows(c, S.get('sharpShadows'));
+    }
+
+    // sharper shadows: a bigger map; in walk mode the sun's shadow camera fitted around the walker
+    // (the app fits it to the whole view from above, every 250 ms in placeSun – we fit it after that, every frame)
+    function sharpShadows(c, on) {
+      const L = sun;
+      if (!L || !L.shadow) return;
+      if (!appMapSize) appMapSize = L.shadow.mapSize.x;
+      const want = on ? SHARP_MAP : appMapSize;
+      if (L.shadow.mapSize.x !== want) {
+        L.shadow.mapSize.set(want, want);
+        if (L.shadow.map) { L.shadow.map.dispose(); L.shadow.map = null; }
+      }
+      if (!on || !c.isPerspectiveCamera || !(L.intensity > 0)) return;
+      const e = c.matrixWorld.elements;
+      let fx = -e[8], fz = -e[10]; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
+      const cx = e[12] + fx * SHARP_RADIUS * 0.5, cz = e[14] + fz * SHARP_RADIUS * 0.5;
+      const dx = L.position.x - L.target.position.x, dy = L.position.y - L.target.position.y, dz = L.position.z - L.target.position.z;
+      L.target.position.set(cx, 0, cz);
+      L.position.set(cx + dx, dy, cz + dz);
+      L.target.updateMatrixWorld(); L.updateMatrixWorld();
+      const cam = L.shadow.camera;
+      cam.left = -SHARP_RADIUS; cam.right = SHARP_RADIUS; cam.top = SHARP_RADIUS; cam.bottom = -SHARP_RADIUS;
+      cam.updateProjectionMatrix();
+    }
+
+    // ---- the probe: faces before the scene is drawn (core onDraw; never handles the draw itself) ----
+    function capture(core, s, c, raw, S) {
+      if (s !== core.scene || !c || !c.matrixWorld || s.overrideMaterial) return false;
+      if (frame === lastFrame) return false;                       // once per frame (the app draws the scene more than once at night)
+      lastFrame = frame;
+      update(core, s, c, S);
+      const level = S.get('reflections');
+      if (!level || !mat || late || failed) { U.scReflOn.value = 0; return false; }
+      if (!post.RT && frame % 30 === 0) {                          // borrow the render target class from the sun's shadow map ourselves
+        let L = null;
+        s.traverse((o) => { if (!L && o.isDirectionalLight && o.shadow && o.shadow.map) L = o; });
+        if (L) post.borrow(L.shadow.map);
+      }
+      const r = core.renderer, RT = post.RT;
+      if (!r || !RT) return false;
+      const per = REFL_FACES[level] || 1;
+      if (per < 1 && frame % Math.round(1 / per)) return false;
+      try {
+        const want = REFL_SIZES[level];
+        if (!atlas || size !== want) {
+          if (atlas) atlas.dispose();
+          atlas = new RT(want * 3, want * 2, { type: 1016 });      // HalfFloat: the sky and lit windows stay brighter than white
+          size = want; captured = 0; face = 0;
+          U.scReflHalf.value = 0.5 / want;
+        }
+        if (!cam) cam = makeCamera(r);
+        // where the probe is: at the eye in walk mode; from above, at street level under the middle of the view
+        const e = c.matrixWorld.elements;
+        let x = e[12], y = e[13], z = e[14];
+        if (!c.isPerspectiveCamera) {
+          const fx = -e[8], fy = -e[9], fz = -e[10];
+          if (fy < -0.05) { const t = (REFL_HEIGHT - y) / fy; x += fx * t; z += fz * t; }
+          y = REFL_HEIGHT;
+        }
+        if (!clearCol) { const K = core.classes(); clearCol = K && new K.Color(); }
+        const prev = r.getRenderTarget(), ac = r.autoClear, su = r.shadowMap.autoUpdate;
+        const ca = r.getClearAlpha();
+        if (clearCol) r.getClearColor(clearCol);
+        r.setClearColor(0x000000, 0);                              // alpha 0 where nothing is drawn (the shader puts sky there)
+        U.scReflMap.value = null; U.scReflOn.value = 0;            // never read the atlas while drawing into it
+        r.shadowMap.autoUpdate = false;
+        r.autoClear = true;
+        try {
+          for (let n = 0; n < Math.max(1, per); n++) {
+            const [F, Up] = FACES[face];
+            cam.position.set(x, Math.max(0.05, y), z);
+            cam.up.set(Up[0], Up[1], Up[2]);
+            cam.lookAt(x + F[0], cam.position.y + F[1], z + F[2]);
+            cam.updateMatrixWorld();
+            cam.layers.mask = c.layers.mask;
+            const col = face % 3, row = Math.floor(face / 3);
+            atlas.viewport.set(col * size, row * size, size, size);
+            atlas.scissor.set(col * size, row * size, size, size);
+            atlas.scissorTest = true;                              // the clear stays inside this face's tile
+            r.setRenderTarget(atlas);
+            raw(s, cam);
+            face = (face + 1) % 6;
+            captured++;
+          }
+        } finally {
+          r.setRenderTarget(prev);
+          if (clearCol) r.setClearColor(clearCol, ca);
+          r.autoClear = ac;
+          r.shadowMap.autoUpdate = su;
+        }
+        U.scReflMap.value = atlas.texture;
+        U.scReflOn.value = captured >= 6 ? 1 : 0;                  // from the first full round on
+      } catch (err) {
+        failed = true; U.scReflOn.value = 0; U.scReflMap.value = null;
+        console.warn('[graphics] reflections off:', err);
+      }
+      return false;
+    }
+
+    return {
+      U, find, capture, tick: () => { frame++; },
+      // for testing: state() shows whether the shaders got the code; U.scReflShow.value = 1 shows only the window reflections
+      state: () => ({ found: !!mat, late, injected, borrowed: !!post.RT, captured, size, failed,
+        world: !!(worldProto && worldProto.onBeforeCompile.__scWorld), worldInjected, worldRecompiled, ownWrapped: ownCount, swayMats: swayMats.size,
+        shadowMap: sun && sun.shadow ? sun.shadow.mapSize.x : 0 }),
+      get atlas() { return atlas; },
     };
   })();
 
@@ -590,6 +1247,32 @@
     S.define({ id: 'daynight', label: 'Dag en nacht', options: ['Echte tijd', 'Altijd dag', 'Altijd nacht'], value: 0, reload: true,
       help: 'Echte tijd: de zon staat zoals hij nu echt staat.' });
     S.define({ id: 'shadows', label: 'Schaduwen', type: 'toggle', value: true });
+    S.define({ id: 'sharpShadows', label: 'Scherpe schaduwen', type: 'toggle', value: false,
+      help: 'Een fijnere schaduwkaart, en als je rondloopt een die alleen om je heen ligt: scherpe schaduwen van dichtbij. Iets zwaarder.' });
+    S.define({ id: 'reflections', label: 'Reflecties', options: ['Uit', 'Laag', 'Hoog', 'Ultra'], value: 1,
+      help: 'De stad spiegelt in ramen, natte straten en water (een reflectiekaart rond de camera, elke frame een stukje bijgewerkt). Hoger is scherper en volgt sneller, maar zwaarder; Ultra is het zwaarst.' });
+    S.define({ id: 'windows', label: 'Ramen', options: ['Symmetrisch', 'Zoals de app'], value: 0,
+      help: 'Symmetrisch: een even breed kozijn rondom, zonder de grijze streep links.' });
+    S.define({ id: 'relief', label: 'Reliëf in gevels', type: 'toggle', value: true,
+      help: 'Kozijnen, vensterbanken en ramen die iets terug liggen vangen het licht (van dichtbij te zien, bijvoorbeeld als je rondloopt).' });
+    S.define({ id: 'glints', label: 'Zon in het glas', type: 'toggle', value: true,
+      help: 'Een felle schittering waar de zon spiegelt in ramen, water en natte straten: ramen flitsen als je de camera beweegt.' });
+    S.define({ id: 'tiltShift', label: 'Miniatuur (tilt-shift)', options: ['Uit', 'Licht', 'Sterk'], value: 0,
+      help: 'Van bovenaf wordt de boven- en onderkant van het beeld wazig, zodat de stad op een schaalmodel lijkt. Kost een extra beeldbewerking.' });
+    S.define({ id: 'nightWindows', label: "Levendige ramen 's nachts", type: 'toggle', value: true,
+      help: 'Lampen gaan aan en uit in de loop van de avond, verschillende kleuren licht, gordijnen en hier en daar een flikkerende tv.' });
+    S.define({ id: 'bounce', label: 'Licht van de grond', type: 'toggle', value: true,
+      help: 'Zonlicht dat van gras en straat terugkaatst kleurt de onderkant van muren een beetje mee.' });
+    S.define({ id: 'clouds', label: 'Wolkenschaduwen', options: ['Uit', 'Licht', 'Bewolkt'], value: 1,
+      help: 'Zachte schaduwen van wolken drijven langzaam over de stad.' });
+    S.define({ id: 'sway', label: 'Bomen in de wind', type: 'toggle', value: true,
+      help: 'De bomen op open terrein wiegen een beetje (de bomen op kavels staan stil).' });
+    S.define({ id: 'wetStreets', label: 'Natte straten', options: ['Uit', 'Nat', 'Plassen'], value: 0,
+      help: 'Straten en stoepen glimmen alsof het net geregend heeft en spiegelen de stad; met plassen. Niet in de winter (dan ligt er sneeuw).' });
+    S.define({ id: 'waterMirror', label: 'Spiegelend water', type: 'toggle', value: true,
+      help: 'Water spiegelt de lucht en de stad, met kleine golfjes.' });
+    S.define({ id: 'bloom', label: "Gloed 's avonds", options: ['Normaal', 'Minder', 'Weinig', 'Uit'], value: 1,
+      help: 'Hoe ver lampen, koplampen en verlichte ramen in het donker uitstralen (de gloed van de app).' });
     S.define({ id: 'ao', label: 'Ambient occlusion', type: 'toggle', value: false,
       help: 'Donkere hoeken waar muren, daken en grond samenkomen. Zwaarder voor de computer; alleen overdag.' });
     S.define({ id: 'outlines', label: 'Omlijning', type: 'toggle', value: false,
@@ -604,8 +1287,12 @@
     applyClock(S);
     haze.define(S);
     core.onRenderer((r) => setupRenderer(core, r, S));
+    core.onRender((s) => reflect.find(core, s));
+    core.onFrame(() => reflect.tick());
+    core.onDraw((s, c, draw) => reflect.capture(core, s, c, draw, S));      // uniforms, shadows, probe – before the post chain (it ends the draw)
     core.onDraw((s, c, draw) => post.draw(core, s, c, draw, S));
-    // for testing: scGraphics.post.U.show.value = 1 AO buffer, 2 normals, 3 outlines, 4 shafts
-    window.scGraphics = { post, ao: post, haze, settings: S };
+    // for testing: scGraphics.post.U.show.value = 1 AO buffer, 2 normals, 3 outlines, 4 shafts;
+    // scGraphics.reflect.state(), scGraphics.reflect.U.scReflShow.value = 1 shows only the reflections
+    window.scGraphics = { post, ao: post, haze, reflect, settings: S };
   });
 })();

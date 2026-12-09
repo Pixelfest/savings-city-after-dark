@@ -132,6 +132,92 @@ placeholder `https://your-savings-city-host.example/`.
     already seconds after the flash. Slow the page's clock (wrap `performance.now` in an init
     script and scale it after the click) to see the flash and fireball.
 
+**Graphics 1.7: reflections, facade relief and the other GPU effects** (`window.scGraphics.reflect`).
+  - Both are code injected into the app's facade shader (`MeshLambertMaterial`, `onBeforeCompile`
+    = the app's, cache key `'facade'`). Every facade material (the app's, core's `darkFacade`
+    clones, buildings' `facade+scPieces`) shares that program and wraps the original's
+    `onBeforeCompile`, so ours must be in before the first compile: an `onRender` hook looks for
+    the material (`core.isFacade`) every 10th render of the scene until it finds it and wraps it.
+    If it was already compiled, `state().late` is true and nothing happens (no error) until a
+    reload. The settings only set uniforms afterwards (`scReflOn`, `scDetail`, …).
+    Check: `scGraphics.reflect.state()` (`found`, `injected` = programs that got the code,
+    `captured` = probe faces drawn), and the facade programs in `renderer.info.programs` have the
+    `sc*` uniforms. `scGraphics.reflect.U.scReflShow.value = 1` shows only the reflections.
+  - Pane mask: the window texture (128², `ym()` in the bundle) has its glass at
+    `fract(uv)` 0.43…0.625 × 0.25…0.805 – the same box the app's lit-windows code uses; frame
+    0.352…0.648 × 0.219…0.89, sill 0.328…0.672 × 0.172…0.227. Wall tangent (where `u` grows) is
+    `(n.z, 0, −n.x)`, `v` is up; a bay is ≈ 0.5 wide, a storey 0.22.
+  - Relief: a height field of those boxes, gradient by central differences, faded out by
+    `fwidth(vMapUv)` (windows smaller than ~25 px get none – they'd shimmer), plus a random tilt
+    per pane. Sets the view-space `normal` before `lights_lambert_fragment`, so the sun shades it.
+  - Reflection probe: a 3×2 atlas render target (`post.RT`, borrowed from the shadow map – no cube
+    render target or CubeCamera is reachable), one 90° face per frame with a PerspectiveCamera
+    taken from `renderer.xr.getCamera()`'s parent class (as walk mode does), drawn with the raw
+    render in a core `onDraw` hook registered before the post chain's (which ends the draw).
+    Per face: viewport + scissor (so the clear stays in the tile), clear alpha 0, shadow map not
+    updated, the atlas uniform set to null while drawing into it. Probe at the eye (perspective
+    camera) or at `REFL_HEIGHT` under the middle of the view (orthographic). The scene has no
+    background (the canvas is transparent), so alpha 0 in the atlas = sky: a gradient from the
+    fog colour to `SKY_ZENITH`, dark at night (`view.night`). Mixed into `outgoingLight` before
+    `opaque_fragment`, with `totalEmissiveRadiance` kept on top (lit windows still glow).
+  - Window texture: `WINDOWS` in the script has the app's layout (the fillRects of `ym()`; the
+    sill's shadow is `#f3f3f3` – three.js scales the colour in linear space) and a symmetric one;
+    setting "Ramen" rewrites the DataTexture's pixels (row 0 = canvas bottom) and sets the relief's
+    frame and sill boxes (`scFrame`, `scSill` uniforms). The glass box must stay where it is.
+    The render target class is borrowed by the reflections themselves too (every 30th frame while
+    missing): before, a late shadow map meant no borrow and silently no reflections.
+  - Reflection levels (`REFL_SIZES`, `REFL_FACES`): Laag 96 px faces every other frame, Hoog
+    192 px every frame, Ultra 320 px two faces a frame (the whole probe every 3 frames).
+  - **The rest of the world** (all other Lambert materials): the app's `lf()` puts one
+    `onBeforeCompile` (the night lights, `cf()`) on `MeshLambertMaterial.prototype`. `wrapWorld`
+    wraps that prototype function once (marker `__scWorld`; checked every 10th render because the
+    app sets it again when the view is rebuilt) and recompiles materials already compiled with it.
+    The program cache key is that function's text, the same for every material, so the injected
+    code is the same everywhere and differs only by uniforms (shared `U`, plus `scSway` per
+    material in `userData.scSwayU`). Materials with an `onBeforeCompile` of their own that still
+    call `cf()` (the ground: `waterMask`; the billboard) are found by `scanScene` (a few times at the
+    start, then every 120 frames) and wrapped one by one with key `<old key>+scWorld`; keys starting
+    `facade` or `sc-` are skipped. `injectWorld` leaves any shader without `vNightPos` alone.
+    `state()`: `world`, `worldInjected`, `ownWrapped`, `swayMats`.
+    What goes in (chunks `W_PARS`, `W_LIGHT` after `lights_fragment_end`, `W_OUT` before
+    `opaque_fragment`, `W_SWAY` after `begin_vertex`):
+    cloud shadows (2-layer value noise in world xz, drifting; only `directDiffuse`, i.e. sunlit
+    parts), light from the ground (upward-facing irradiance tinted `BOUNCE_GROUND` on walls, fading
+    with height), water (the only material with define `NO_SNOW`: rippled normal, Fresnel mix with the
+    probe, sun glint), wet streets (`#else`: grey, unsaturated, upward surfaces – asphalt and
+    pavements – only in wetter stretches (`DAMP_SCALE` noise), darkened with a dull sheen whose
+    normal is tilted by asphalt grain (`GRAIN`, two sizes, faded by `fwidth` so it doesn't shimmer;
+    two probe lookups averaged), puddles from noise as smooth mirrors; off when
+    `view.season.snow`), swaying
+    crowns (instanced polyhedra – the app's trees on open land are `DodecahedronGeometry`
+    `InstancedMesh`es; trees on lots are not instanced and don't sway, nor do shadows).
+  - Wet streets at night: the app adds its night light (night map: lamp pools, window glow) to
+    `reflectedLight.directDiffuse` before `aomap_fragment` (chunk `sf`), so in `W_OUT` the irradiance
+    `directDiffuse / diffuse` is lamp light at night; wet patches add it again (`WET_NIGHT`, grainy on
+    asphalt), scaled by `uNightStrength`.
+  - Glow setting (`bloom`): the app's `view.bloom.bloomPass` (UnrealBloomPass) gets
+    `strength = constant × night` every frame; a getter/setter on that pass scales it by `BLOOM`.
+  - AO in walk mode: `AO_RADIUS` (6 tiles) is for the top view; in walk mode `AO_RADIUS_WALK`
+    (0.12), the screen radius capped at `AO_SCREEN_MAX` and divided by the samples that land on
+    screen – the big radius made AO change with whatever was in view.
+  - Sun glints: Blinn-style `pow(dot(R, sun), GLINT_POWER)` on panes, water and wet streets,
+    masked by how much sun the spot gets (`directDiffuse / (diffuse · sunColour / π)`, so shadowed
+    spots don't glint). Night windows (facade): the app's lit-window hash undone and redone per
+    pane with on/off over `NIGHT_CYCLE` s, colour temperature, curtains and TV flicker.
+  - Tilt-shift: in the post chain's output pass (orthographic camera only), a 16-tap disc blur
+    growing outside a sharp band of `TILT_BAND` around the middle, plus `TILT_SATURATE`.
+  - Sharp shadows: shadow map 4096 (`SHARP_MAP`), and in walk mode the shadow camera narrowed to
+    `SHARP_RADIUS` around the eye; back to the app's 2048 when off.
+  - Cost, full city (draw calls / triangles per frame, winter evening, top view): everything off
+    172 / 343 k, defaults (reflections Laag, clouds Licht, …) 206 / 468 k, everything on (Ultra,
+    puddles, tilt-shift strong, sharp shadows) 354 / 837 k. All the shader effects together are
+    negligible; the cost is the probe (and Ultra's extra faces). The browser pane caps at 30 fps,
+    so frame time didn't move there.
+  - Once, right after switching all these settings back and forth quickly in the full city, the view
+    went pale with no buildings until a reload; not reproduced since (a rerun of the same sequence
+    was fine). If it comes back: before reloading, read `renderer.getRenderTarget()`,
+    `getScissorTest()`, `shadowMap.autoUpdate` and `scGraphics.reflect.state()`.
+
 ## Night lights and lights out (core 1.6, buildings 1.5, nuke 3.5)
 
 Most night light is not in the scene graph, so breaking geometry doesn't switch it off (before
@@ -258,7 +344,7 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 
 | Script | Exposes / uses |
 |---|---|
-| core | `window.scCore`: `settings` (`define({ id, label, min, max, step, value, format, help })`, or `type: 'toggle'`, or `options: [names]` (value = index), `reload: true` = applies after a reload; `get`, `set`, `onChange`; popup from a menu button, stored in localStorage `sc-settings`), `detail()` → `{ level 1…5, factor 1…16 }` (scripts multiply piece budgets by it), `renderer`, `scene`, `camera` (the app's orthographic one), `classes()`, `city` / `onCity(fn)`, `traffic()`, `out(ctx)` / `audio()` (sound), `onFrame(fn(dt, now))`, `smoke(kind, x, y, z, opts)` / `smokeStats()`, `puff(x, y, z, opts)`, `damage(ev)` / `onDamage(fn)`, `isFacade(m)`, `projectOf(o)` |
+| core | `window.scCore`: `settings` (`define({ id, label, min, max, step, value, format, help })`, or `type: 'toggle'`, or `options: [names]` (value = index), `reload: true` = applies after a reload; `get`, `set`, `onChange`; popup from a menu button with tabs (`SETTINGS_TABS` in core 1.12: Graphics and Overig, each two columns of sections; a setting not listed there goes to the tab named by its `tab` field or the last tab, in section `group` or Overig; last tab in localStorage `sc-settings-tab`), stored in localStorage `sc-settings`), `detail()` → `{ level 1…5, factor 1…16 }` (scripts multiply piece budgets by it), `renderer`, `scene`, `camera` (the app's orthographic one), `classes()`, `city` / `onCity(fn)`, `traffic()`, `out(ctx)` / `audio()` (sound), `onFrame(fn(dt, now))`, `smoke(kind, x, y, z, opts)` / `smokeStats()`, `puff(x, y, z, opts)`, `damage(ev)` / `onDamage(fn)`, `isFacade(m)`, `projectOf(o)` |
 | buildings | `window.scBuildings` (see "Solid buildings"); handles `damage` events of kind `blast` / `impact` (crater + hit) and `push` (pushed over) |
 | walk mode | `window.scWalk` (hit tests, effects, sounds, props, cars) and `window.scWalkWeapons.push(def)` for plugin weapons; listens to `sc:geometry-changed` (rebuild walls) |
 | residents | `window.scResidents` = `{ hit, knockDown, behead, gib, gibAround, alarm, blast, people, ignite, igniteAround, burning, skin, … }`. Since 2.0 `people` = the app's pedestrians + ours (a fresh array), and every call that takes a person accepts the **object or the id** (`hit().index` is the id, stable over time; see "People" below) |
@@ -833,6 +919,12 @@ Older approach, still useful for unit-level checks:
 
 ## Gotchas found along the way
 
+- The app draws its scene with more than one orthographic camera: the night map draws the city
+  top-down (layer 3, an override material) to find what blocks the lamps' light, but only when its
+  light list changes (a lamp goes out, a building goes dark). Walk mode used to swap in its own
+  camera for every render of the scene, so that pass saw the first-person view and every lamp's
+  light went out when a lamp fell. Only the view's own camera (`view.camera`, also what
+  `scCore.camera` returns since core 1.12) may be swapped; leave other passes alone.
 - The app's CSS has short global class names (`.flash` is a full-screen red vignette, `.hearts`):
   our own UI classes can pick up its styles – prefix them (`sc-…`) or scope them under an id.
 - Residents' sidewalk paths: the road graph shifted 0.205 to one side; at a corner the two lines
