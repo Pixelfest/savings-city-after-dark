@@ -584,7 +584,13 @@
       v.tasks.push({ type: 'wait', t: 1 });
       for (const c of group) {
         v.tasks.push({ type: 'wait', t: rnd(...LOAD_TIME) });
-        v.tasks.push({ type: 'call', fn: () => { const res = R(); if (res && res.collect) res.collect(c.id); } });
+        // only who's still there, next to the van (someone hurt may have run on): else a later run fetches them
+        v.tasks.push({ type: 'call', fn: () => {
+          const res = R(); if (!res || !res.collect) return;
+          const now = res.casualties().find((q) => q.id === c.id);
+          if (c.id >= 0 && (!now || Math.hypot(now.x - v.x, now.z - v.z) > 0.6)) { assigned.delete(c.id); firstSeen.delete(c.id); return; }
+          res.collect(c.id);
+        } });
       }
       v.tasks.push({ type: 'wait', t: 0.8 });
       // alive: off to hospital with the siren on; only the dead: no hurry

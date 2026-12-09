@@ -2144,7 +2144,7 @@
       const out = [];
       for (const p of own) {
         if (!p || p.collected || p.state === 'gone' || p.state === 'inside') continue;
-        if (p.hurt && p.state !== 'down') out.push({ id: idOf(p), x: p.x, z: p.z, dead: false, since: p.since || 0 });
+        if (p.hurt && p.state !== 'down' && !(p.panic > 0) && !(p.away > 0)) out.push({ id: idOf(p), x: p.x, z: p.z, dead: false, since: p.since || 0 });
         else if (p.state === 'down' && !p.gibbed) out.push({ id: idOf(p), x: p.x, z: p.z, dead: true, since: p.since || 0 });
       }
       return out;

@@ -69,6 +69,7 @@
   const TREE_BURN_LEFT = 0.3;     // …to this part of its size (a charred stump of a crown on the trunk)
   const TREE_CHAR = '#2a2420';    // the colour a burnt crown ends up
   const TREE_BURST = 450;         // leaves from a tree blown apart by an explosion right next to it (× √ detail factor)
+  const TREE_BURST_BUDGET = 1500; // at most this many leaves for all the trees one blast blows apart (a meteor hits many)
   const TREE_BURST_REACH = 1.2;   // × the blast's gib radius (at least 0.25 tiles): trees this close are blown apart…
   const TREE_FIRE_REACH = 3;      // …this close (at least 0.5) they may catch fire…
   const TREE_FIRE_CHANCE = 0.5;   // …with this chance
@@ -1144,6 +1145,7 @@
     if (!DESTRUCTIBLE_PROPS) return;
     if (b.source !== 'yuletide') {
       const gib = Number.isFinite(b.gib) ? b.gib : 0, burstR = Math.max(0.25, gib * TREE_BURST_REACH), fireR = Math.max(0.5, gib * TREE_FIRE_REACH);
+      burstBudget = TREE_BURST_BUDGET;                           // (shared by all the trees one blast bursts)
       for (const p of [...props.values()]) {
         if ((p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'gone') continue;
         const crown = (p.parts || []).find((q) => q.c), cy = crown ? crown.c[1] : p.y0 + 0.1;
@@ -1151,6 +1153,7 @@
         if (l3 <= burstR) burstTree(p, x, y, z);
         else if (l3 <= fireR && p.state === 'up' && Math.random() < TREE_FIRE_CHANCE) igniteProp(p);
       }
+      burstBudget = Infinity;
     }
     const R = Math.max(0.5, knock * LEAF_REACH);
     for (const p of props.values()) {
@@ -1969,7 +1972,7 @@
   const fallen = new Map();         // key → { axis, angle } of props that went down (to redo after a rebuild)
   let propSig = '', propsAt = 0;
   const propKey = (kind, x, z) => kind + ':' + Math.round(x * 50) + ',' + Math.round(z * 50);
-  const isOurs = (o) => { for (let p = o; p; p = p.parent) if ((p.userData && (p.userData.scProp || p.userData.scNuke)) || p.name === 'sc-residents' || p.name === 'sc-nuke') return true; return false; };
+  const isOurs = (o) => { for (let p = o; p; p = p.parent) if ((p.userData && (p.userData.scProp || p.userData.scNuke || p.userData.scServices)) || p.name === 'sc-residents' || p.name === 'sc-nuke' || p.name === 'sc-services') return true; return false; };
 
   function scanProps() {
     if (!DESTRUCTIBLE_PROPS || !appScene || !bulletParts()) return;
@@ -2461,12 +2464,14 @@
   }
   // blown apart by an explosion right next to it: the whole tree goes in a storm of leaves, twigs
   // and splinters (TREE_BURST leaves, flying away from the blast and fluttering down for a long time)
+  let burstBudget = Infinity;
   function burstTree(p, bx, by, bz) {
     if (!p || p.state === 'gone' || !appScene) return false;
     const core = window.scCore, crowns = (p.parts || []).filter((q) => q.c).map((q) => ({ r: q.r, c: treePoint(p, q.c[0], q.c[1], q.c[2]) }));
     hideProp(p);
     if (!core || !core.bits) return true;
-    const det = core.detail ? Math.sqrt(core.detail().factor || 1) : 1, n = Math.round(TREE_BURST * Math.min(2, det) * (p.burnK < 1 ? p.burnK : 1));
+    const det = core.detail ? Math.sqrt(core.detail().factor || 1) : 1, n = Math.max(40, Math.min(burstBudget, Math.round(TREE_BURST * Math.min(2, det) * (p.burnK < 1 ? p.burnK : 1))));
+    burstBudget = Math.max(0, burstBudget - n);
     for (let k = 0; k < n; k++) {
       const q = crowns.length ? pick(crowns) : { c: [p.x, p.y0 + 0.15, p.z], r: 0.08 };
       const ca = Math.random() * Math.PI * 2, cr = q.r * Math.cbrt(Math.random()), h = rnd(-0.7, 0.9);

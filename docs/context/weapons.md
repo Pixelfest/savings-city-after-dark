@@ -220,5 +220,9 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   max(0.5, gib × `TREE_FIRE_REACH`) a chance of `TREE_FIRE_CHANCE`.
 - **Exploding trees** (`burstTree`): every `sc:blast` (not yuletide) within max(0.25, gib ×
   `TREE_BURST_REACH`) of the crown blows the tree apart: hidden for good (`hideProp`, `fallen` gone),
-  `TREE_BURST` leaves (× √ detail factor, up to 2×; charred colours for a burnt tree) as fluttering
+  `TREE_BURST` leaves (× √ detail factor, up to 2×; charred colours for a burnt tree; all the trees
+  one blast bursts share `TREE_BURST_BUDGET`, at least 40 each) as fluttering
   core bits flying away from the blast, twigs, trunk splinters.
+- Walk mode's prop scan skips the services' vehicles (`isOurs`: `userData.scServices`, name
+  `sc-services`): their meshes look like merged props (vertex colours) and would trigger a rescan on
+  every spawn.
