@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.11
+// @version      2.12
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -108,6 +108,10 @@
   const MAX_WOUNDS = 2000;        // the oldest disappear after this many
   const ASPHALT_HEIGHT = 0.04;    // top of the road surface
   const HEADSHOTS = true;         // shot in the head (walk mode): the head pops off and flies on its own
+  const SHOTS_TO_KILL = 3;        // body shots (walk mode) before someone goes down dead; a head shot still kills at once
+  const HURT_PANIC = [3, 6];      // a shot that doesn't kill: they run off bleeding for this many seconds…
+  const VISIT_WALK = [15, 40];    // someone who came out of a public building walks on this long, then is gone (services script)
+  const HURT_WAIT = 90;           // …then stand still, hurt, this long waiting for the ambulance (services), then walk on
   const HEAD_SPEED = 0.8;         // how hard a head is knocked away (tiles per second; 1 tile ≈ 20 m)
   const NECK_SQUIRT_SECONDS = 3.5;// blood keeps squirting from the neck in pulses this long
   const MAX_LOOSE_HEADS = 300;    // the oldest loose heads disappear after this many
@@ -589,6 +593,29 @@
     p.ox = p.oz = 0;
   }
 
+  // ---------- visitors (the services script) ----------
+  // visit(pts, then): a figure of ours walks the points (world [x, z]) at walking pace: into a public
+  // building or a car ('gone': out of sight at the last point), or out to the sidewalk ('walk': on
+  // along the sidewalks for VISIT_WALK s, then gone like a calm runner). A panic, fire or a shot
+  // ends the visit: from then on they're a runner.
+  function visitStep(p, dt) {
+    const v = p.visit;
+    if (v.wait > 0) { v.wait -= dt; return true; }
+    let left = p.speed * dt;
+    while (left > 0 && v.i < v.pts.length) {
+      const [tx, tz] = v.pts[v.i], dx = tx - p.x, dz = tz - p.z, l = Math.hypot(dx, dz);
+      if (l > 1e-6) { p.dir = [dx / l, dz / l]; p.h = Math.atan2(dx, dz); }
+      if (l <= left) { p.x = tx; p.z = tz; left -= l; v.i++; continue; }
+      p.x += (dx / l) * left; p.z += (dz / l) * left; left = 0;
+    }
+    p.ox = p.oz = 0;
+    if (v.i < v.pts.length) return true;
+    p.visitDone = true;
+    if (v.then === 'walk') { p.visit = null; p.a = undefined; ensurePlaced(p); if (p.a === undefined) { p.state = 'gone'; return true; } p.keep = true; p.walkOn = rnd(VISIT_WALK[0], VISIT_WALK[1]); return false; }
+    p.visit = null; p.keep = false; p.state = 'gone';
+    return true;
+  }
+
   // Walk into the building of door edge k (building is on the −n side).
   function startEnter(p, k) {
     const n = net.doors.get(k);
@@ -676,6 +703,21 @@
       }
       return;
     }
+    // hurt (a shot that didn't kill): once they've stopped running, they stand and wait for the ambulance
+    if (p.hurt) {
+      p.hurt.t += dt;
+      if (!(p.panic > 0) && !(p.away > 0)) {
+        p.hurt.wait += dt;
+        if (p.hurt.wait > HURT_WAIT) { p.hurt = null; p.keep = false; }   // nobody came: they walk off (and are gone, a calm runner)
+        else { p.ox = p.oz = 0; return; }
+      }
+    }
+    // a visitor (services script) on their way in or out: until something makes them run
+    if (p.visit) {
+      if (p.panic > 0 || p.away > 0 || p.burn || p.hurt) { p.visit = null; p.a = undefined; ensurePlaced(p); if (p.a === undefined) { p.state = 'gone'; return; } }
+      else if (visitStep(p, dt)) return;
+    }
+    if (p.walkOn > 0 && (p.walkOn -= dt) <= 0) p.keep = !!p.hurt;   // walked on long enough: gone when calm
     // strolling in a park, until something makes them run
     if (p.stroll) {
       if (p.panic > 0 || p.away > 0 || p.burn || (zones.length && zoneAt(p.x, p.z))) leaveStroll(p, Math.max(p.panic || 0, 3));
@@ -701,7 +743,7 @@
     if (before < 0.5 && p.s >= 0.5 && net.doorList.length) {
       const k = edgeKeyOf(p.a, p.b), n = net.doors.get(k);
       const r = sideOffset(p);   // the side of the street we're on; panicking people like to hide indoors
-      if (n && !p.burn && r[0] * -n[0] + r[1] * -n[1] > 0 && Math.random() < (panicking ? PANIC_ENTER_CHANCE : ENTER_CHANCE) && !zoneAt(...midOf(k))) { place(p, dt); startEnter(p, k); return; }
+      if (n && !p.burn && !p.hurt && r[0] * -n[0] + r[1] * -n[1] > 0 && Math.random() < (panicking ? PANIC_ENTER_CHANCE : ENTER_CHANCE) && !zoneAt(...midOf(k))) { place(p, dt); startEnter(p, k); return; }
     }
     plan(p);
     while (p.s >= p.s1) {                                        // round the corner, onto the next street
@@ -769,7 +811,7 @@
   // way: wait behind them instead of walking into them (p.queue).
   function steer(p, cells, dt) {
     p.queue = false;
-    if (p.state !== 'walk' || p.parent) return;
+    if (p.state !== 'walk' || p.parent || p.visit || !p.dir) return;   // (visitors walk their own way)
     const f = p.dir, r = rightOf(f[0], f[1]);
     const cx = Math.floor(p.x / PASS_CELL), cz = Math.floor(p.z / PASS_CELL);
     const kid = hasChild(p) ? p.child : null;
@@ -985,9 +1027,9 @@
     return true;
   }
 
-  function bleed(p, dx, dy, dz) {
+  function bleed(p, dx, dy, dz, pool = true, drops = 1) {
     const y0 = SIDEWALK_HEIGHT + 0.08 * SCALE;                      // chest height
-    for (let k = 0, n = Math.round(BLOOD_DROPS * bloodF()); k < n; k++) {
+    for (let k = 0, n = Math.round(BLOOD_DROPS * bloodF() * drops); k < n; k++) {
       const back = Math.random() < 0.25 ? -0.5 : 1;                 // a quarter sprays back towards the shooter
       const sp = BLOOD_SPEED * rnd(0.25, 1) * back;
       const d = { x: p.x + rnd(-0.008, 0.008), y: y0 + rnd(-0.015, 0.015), z: p.z + rnd(-0.008, 0.008),
@@ -995,6 +1037,7 @@
         vz: dz * sp + rnd(-0.25, 0.25) * BLOOD_SPEED, size: rnd(0.0025, 0.0055) * SCALE, landed: false, rot: rnd(0, Math.PI) };
       pushDrop(d);
     }
+    if (!pool) return;
     // the pool: under the chest/head, which lands about 0.07 away from the feet in the fall direction
     p.blood = { t: -rnd(0.4, 1.2), x: p.x + dx * 0.07 * SCALE, z: p.z + dz * 0.07 * SCALE,
       a: rnd(0, Math.PI * 2), sx: rnd(0.8, 1.25), sz: rnd(0.8, 1.25), size: BLOOD_POOL_SIZE * SCALE * rnd(0.75, 1.2) };
@@ -1637,7 +1680,7 @@
     for (let i = 0; i < n; i++) {
       const p = own[i];
       if (!p) continue;
-      if (p.state === 'walk' && p.a === undefined && !p.stroll) ensurePlaced(p);
+      if (p.state === 'walk' && p.a === undefined && !p.stroll && !p.visit) ensurePlaced(p);
       if (crowd) steer(p, crowd, dt);
       step(p, dt);
       // calm again (no panic, not in a place to stay away from, not burning): back to the app's crowd
@@ -1864,10 +1907,36 @@
     if (p.lie > 0.5 && p.axis) { p.state = 'down'; p.fall = p.lie; p.lie = 0; died(p, cause || 'shot'); return true; }   // already on the ground (on fire)
     if (!cause || cause === 'shot') addWound(p, d, at);                // still standing: its frame is rotation h at its feet
     p.state = 'down'; p.fall = 0; p.lie = 0;
+    if (p.hurt) { p.hurt = null; p.keep = false; }
     p.axis = new V(d.z / l, 0, -d.x / l);                    // horizontal axis ⟂ to the shot
     died(p, cause || 'shot');
     if (Math.random() < 0.3) scream(p, 0, true);
     if (BLOOD) bleed(p, d.x / l, d.y || 0, d.z / l);
+    return true;
+  }
+
+  // A bullet that doesn't kill (shots 1 … SHOTS_TO_KILL − 1): a wound, a spray of blood, a scream,
+  // and they run off bleeding (HURT_PANIC s); then they stand still, hurt (p.hurt, kept: not removed
+  // like a calm runner), until the ambulance takes them (collect) or HURT_WAIT s have passed.
+  // Event sc:hurt { x, z, id } (the services script sends an ambulance).
+  function shoot(p, d, at) {
+    if (!p || p.state === 'down' || p.state === 'gone' || !V) return false;
+    p = ownOf(p);
+    if (!p) return false;
+    p.shots = (p.shots || 0) + 1;
+    if (p.shots >= SHOTS_TO_KILL || p.lie > 0.5) return knockDownP(p, d, 'shot', at);
+    if (p.parent) orphan(p);
+    if (p.child) orphan(p.child);
+    if (p.stroll) leaveStroll(p, 0);
+    ensurePlaced(p);
+    addWound(p, d, at);
+    const l = Math.hypot(d.x, d.z) || 1;
+    if (BLOOD) bleed(p, d.x / l, d.y || 0, d.z / l, false, 0.5);
+    scream(p, 0, true);
+    p.since = now();
+    p.hurt = { t: 0, wait: 0 }; p.keep = true; p.temp = true;
+    if (p.state === 'walk') panic(p, p.x - d.x, p.z - d.z, rnd(HURT_PANIC[0], HURT_PANIC[1]));
+    window.dispatchEvent(new CustomEvent('sc:hurt', { detail: { x: p.x, z: p.z, id: idOf(p) } }));
     return true;
   }
 
@@ -2067,6 +2136,59 @@
       return n;
     },
     // at (optional): the point where the bullet arrived – a shot ('shot', the default cause) leaves a wound there
-    knockDown(x, d, cause, at) { const p = alive(x); return p ? knockDownP(p, d, cause, at) : false; },
+    // a bullet (cause missing or 'shot') counts towards SHOTS_TO_KILL; anything else knocks them down at once
+    knockDown(x, d, cause, at) { const p = alive(x); return p ? ((!cause || cause === 'shot') ? shoot(p, d, at) : knockDownP(p, d, cause, at)) : false; },
+    // who's waiting for an ambulance: the hurt (standing, p.hurt) and the dead lying in the street
+    // (not burnt to nothing, not taken, not in a zone that lasts for good). [{ id, x, z, dead, since }]
+    casualties() {
+      const out = [];
+      for (const p of own) {
+        if (!p || p.collected || p.state === 'gone' || p.state === 'inside') continue;
+        if (p.hurt && p.state !== 'down') out.push({ id: idOf(p), x: p.x, z: p.z, dead: false, since: p.since || 0 });
+        else if (p.state === 'down' && !p.gibbed) out.push({ id: idOf(p), x: p.x, z: p.z, dead: true, since: p.since || 0 });
+      }
+      return out;
+    },
+    // a visitor (see visitStep): walks the points pts ([[x, z] …], world) from the first; then
+    // 'gone' (into a building or a car) or 'walk' (on along the sidewalks); wait: seconds before setting off.
+    // Returns the id (-1: no room).
+    visit(pts, then = 'gone', wait = 0) {
+      if (!V || !pts || !pts.length) return -1;
+      const p = newOwnAt(pts[0][0], pts[0][1]);
+      if (!p) return -1;
+      p.keep = true; p.visit = { pts: pts.slice(1), i: 0, then, wait };
+      if (pts.length > 1) { const dx = pts[1][0] - pts[0][0], dz = pts[1][1] - pts[0][1], l = Math.hypot(dx, dz) || 1; p.dir = [dx / l, dz / l]; p.h = Math.atan2(dx, dz); }
+      else p.dir = [0, 1];
+      return idOf(p);
+    },
+    // the same for someone already walking near (x, z) (within r, calm, alone): they turn off and walk
+    // the points from where they are. -1: nobody near.
+    visitNear(x, z, r, pts, then = 'gone') {
+      if (!V || !pts || !pts.length) return -1;
+      let best = null, bd = r;
+      for (const q of everyone()) {
+        if (q.state !== 'walk' || q.parent || q.child || q.panic > 0 || q.burn || q.hurt || q.visit || q.stroll || q.frozen || q.scHold) continue;
+        const d = Math.hypot(q.x - x, q.z - z);
+        if (d < bd) { bd = d; best = q; }
+      }
+      const p = best && ownOf(best, false);
+      if (!p) return -1;
+      p.keep = true; p.visit = { pts: pts.slice(), i: 0, then, wait: 0 };
+      return idOf(p);
+    },
+    // how a visitor is doing: 'walking', 'done' (got there), 'lost' (ran off, died, gone otherwise)
+    visiting(x) {
+      const p = find(x);
+      if (!p) return 'lost';
+      if (p.visit) return 'walking';
+      return p.visitDone && (p.state === 'gone' || p.state === 'walk') && !p.hurt && !(p.panic > 0) ? 'done' : 'lost';
+    },
+    // taken away by the ambulance: the body (its pool and stains stay) or the hurt person is gone
+    collect(x) {
+      const p = find(x);
+      if (!p || !ownSet.has(p) || p.state === 'gone' || p.collected) return false;
+      p.collected = true; p.hurt = null; p.keep = false; p.state = 'gone'; p.squirt = 0; p.burn = null;
+      return true;
+    },
   };
 })();

@@ -57,6 +57,21 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
   runner (gone when calm). Lost strollers come back after `STROLL_REFILL` s (not while a zone lasts for
   good); a walk that's gone sends its people off running. `p.dir` is set (`steer` needs it).
 
+- **Three shots (residents 2.12).** `knockDown(id, d)` with no cause or `'shot'` goes to `shoot()`:
+  `p.shots` counts bullets, `SHOTS_TO_KILL` (3) kills (a head shot through `behead` still kills at
+  once; every other cause knocks down at once). Shots before that: a wound, a spray of drops without a
+  pool (`bleed(…, pool = false)`), a scream, a panic run of `HURT_PANIC` s away from the shot; then
+  `p.hurt` (and `keep`) makes them stand still (`step`) for up to `HURT_WAIT` s. Hurt people never
+  dive into a door. Event `sc:hurt { x, z, id }`.
+- **For the ambulance:** `casualties()` → `[{ id, x, z, dead, since }]` (hurt and standing, or down
+  and not taken); `collect(id)` takes them away (`p.collected`, state `gone`; the pool and stains stay).
+- **Visitors (residents 2.12, services 1.0).** `visit(pts, then, wait)` → id: a new figure of ours
+  walks the world points; `then` `'gone'` (into a building or car: gone at the last point) or
+  `'walk'` (placed on the road network, `keep` for `VISIT_WALK` s via `p.walkOn`, then a calm runner:
+  gone). `visitNear(x, z, r, pts, then)` takes a calm walker within r instead. `visiting(id)` →
+  `'walking'` / `'done'` / `'lost'` (a panic, fire or shot ended the visit: from then on a runner).
+  Visitors skip `ensurePlaced` and `steer`.
+
 Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness (`local/harness.js`).
 
 ## Blood: wet, wounds, stains on things (graphics 1.12, residents 2.8–2.10, walk mode 1.47)

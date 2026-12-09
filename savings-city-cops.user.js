@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.18
+// @version      1.19
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -44,6 +44,11 @@
 
   // ---- settings (tiles; 1 tile ≈ 20 m) ----
   const HEARTS = 10;
+  const SHOTS_TO_KILL = 3;         // body shots an officer takes (a head shot: one)
+  const FLINCH = 0.8;              // seconds an officer's next shot waits after being hit
+  const CAR_HITS = 5;              // bullets before a police car is dead (stops) …
+  const CAR_EXPLOSIVE = 0.25;      // … this share of them can explode …
+  const CAR_EXPLODE_CHANCE = 0.2;  // … with this chance per bullet from then on (as walk mode's traffic)
   const ALERT_RADIUS = 7;          // police cars this close to a shot respond
   const MAX_CARS = 2;              // cars with living officers at the same time
   const COPS_PER_CAR = 2;
@@ -330,7 +335,7 @@
       sirenGain.gain.setTargetAtTime(0.12 / (1 + d * d * 0.05), a.currentTime, 0.1);
     } catch {}
   }
-  // our own car can be shot (3 hits) or blown up
+  // our own car can be shot (CAR_HITS bullets: stops; a quarter of them explode) or blown up
   function hitOwnCar(o, d, maxT) {
     let best = null;
     for (const c of cars) {
@@ -853,14 +858,21 @@
         }
         return best;
       },
-      onHit(h, d) { kill(h.cop, d, h.head ? 'head' : 'shot'); },
+      // a head shot kills; body shots: SHOTS_TO_KILL (they flinch and fire a little later)
+      onHit(h, d) {
+        const cop = h.cop;
+        if (h.head || (cop.wounds = (cop.wounds || 0) + 1) >= SHOTS_TO_KILL) { kill(cop, d, h.head ? 'head' : 'shot'); return; }
+        cop.nextShot = Math.max(cop.nextShot, performance.now() + FLINCH * 1000);
+        W().sound('hit');
+      },
     });
     w.addTarget({
       hit: (o, d, maxT) => hitOwnCar(o, d, maxT),
       onHit(h) {
         const c = h.unit; c.car.hits++;
         W().spawn('spark', c.car.x, 0.08, c.car.z, { vx: rnd(-0.4, 0.4), vy: rnd(0.2, 0.6), vz: rnd(-0.4, 0.4), g: 3, size: 0.004, life: 0.4 }); W().startEffects();
-        if (c.car.hits >= 3) explodeOwn(c);
+        if (c.car.hits === CAR_HITS) { c.driving = false; c.car.boom = Math.random() < CAR_EXPLOSIVE; }   // dead: stops; one in four goes up…
+        if (c.car.hits >= CAR_HITS && c.car.boom && Math.random() < CAR_EXPLODE_CHANCE) explodeOwn(c);  // …on one of the next shots
       },
     });
   }

@@ -118,3 +118,53 @@ script needed no change: a public building looks like a project to everything th
 - Test city: a blast on a building there makes people nearby panic; runners are removed when calm and
   the held crowd isn't topped up, so they're simply gone (not counted as deaths). Test killing with
   the first explosion.
+
+### Sites, spots and vehicles for the services script (landmarks 1.6, services 1.0)
+
+- `scLandmarks.sites()` – per standing building: `{ id, kind, f, w, d, world(x, z), entrance, spots, rect }`.
+  `world` maps lot coordinates to world `[x, z]` (z = 0 is the road line in front; the sidewalk is
+  at z ≈ 0.205). `entrance` (lot coordinates) is the front wall of the ground-floor `solid` nearest
+  the middle of the front (solids ≥ 0.15 × 0.15 and > 0.12 high: not posts or pylons); null for
+  parks and statues.
+- `b.spot(kind, x, z, { dir })` records where a vehicle stops: `{ kind, x, z, h (world heading,
+  default nose to the road), lx, lz }`. `parking()` makes the bays it leaves empty `bay` spots;
+  petrol stations get two `pump` spots (dir along the islands) **instead of** the baked car; the
+  hospital, fire station and police station get `ambulance` / `firetruck` / `police` spots instead of
+  their baked vehicle – only when `window.scServices` exists at build time (the services script sets it
+  at load), so without that script they look as before.
+- `scLandmarks.vehicle(kind, colour)` – the boxes of the app's models: sedan, sport, taxi, police
+  (`appCar`), van, ambulance, firetruck, garbage, tanker (`appVan` + extras; `appFiretruck`,
+  `appAmbulance`, `appGarbage`, `appTanker`).
+
+## The services script (savings-city-services 1.0)
+
+- Own road graph from `scCore.onCity` (`buildRoads`, as the cops), BFS `path`, `ring(n, lo, hi)`.
+  Lane points (`lanePts`): `LANE` right of the line on straights, the corner point at turns.
+  `roadPts(A, B, F, C, D, T)`: from point F on edge A→B to T on edge C→D. `edgeAt` finds a lot's
+  front edge with the lot on the right of the way in.
+- Vehicles: one Mesh each (boxes merged, vertex colours, the core's Lambert), flashing roof lights for
+  ambulance / fire engine / police. A vehicle runs `tasks` (`drive` legs, `wait`, `until`, `call`); a
+  leg is points, forwards or reversing (`rev`), braking for its end. Brakes for the app's traffic, our
+  vehicles and you (walking) in its lane; after `BLOCKED_GIVE_UP` s it drives through.
+- Visitors: a car from `SPAWN_ROADS` road tiles away (out of sight when walking) to a free `pump` or
+  `bay` (`taken` by spot key), the driver walks in (`visit`), comes back after `PUMP_STAY` /
+  `SHOP_STAY`, the car backs out of a bay (or drives on past the pumps) and drives away. A driver who
+  never comes back (`visiting` lost) leaves the car standing. Walkers: someone from the sidewalk walks
+  in (`visitNear`) or someone comes out (`visit … 'walk'`), `WALKERS` at once.
+- Stations: a vehicle per `ambulance` / `firetruck` / `police` spot (`syncStations`; police only with
+  the `cops` setting on), out on a patrol every `PATROL_GAP` s. `dispatch` sends the one at home, else
+  `fromAfar` makes one out of sight that's gone after. Ambulance: `casualties()` polled each second,
+  `CALL_DELAY` s after first seen, grouped within `GROUP`, at most `AMBULANCES` out; it stops in the
+  lane next to them (`legsTo`, `nearestEdge`), `collect`s them one by one, goes back (siren on if
+  anyone was alive). Fire: `sc:car-exploded` / `sc:pump-exploded` → after 4–8 s a fire engine,
+  `FIRE_ENGINES` at most, sprays water (core bits) for `FIRE_STAY` s. One refuse lorry (`GARBAGE`)
+  drives 2–5 road tiles at a time and stops.
+- Sirens: two tones per voice (oscillator → lowpass → `scCore.out`), the nearest `SIREN_VOICES`.
+- Shootable (`scWalk.addTarget`, a box per vehicle: `sizeOf`): `CAR_HITS` → dead (tasks cleared, crew
+  runs: `addRunner`), `CAR_EXPLOSIVE` / `CAR_EXPLODE_CHANCE` as walk mode; `explode` uses
+  `scRockets.bang` when there, residents' `gibAround` / `blast`, `sc:blast` / `sc:car-exploded` /
+  `sc:kill` (crew inside), a dark material and black smoke. An `sc:blast` within max(0.35, knock × 0.4)
+  blows them up.
+- `window.scServices` = `{ vehicles, sites, call, fire, visitor, walker, shoot(id, n), stats }`.
+- Test city: `scLandmarks.only(['petrol', 'firestation'])` fits (two petrol stations and a fire
+  station); the hospital doesn't, so ambulances come from afar there.

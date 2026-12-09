@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.49
+// @version      1.50
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -63,11 +63,22 @@
   const MAX_HOLES = 500;          // the oldest disappear after this many
   const SHOOT_CARS = true;        // cars can be hit
   const DESTRUCTIBLE_PROPS = true;// trees and street lamps can be shot down
-  const PROP_HITS = 2;            // hits it takes before a tree or lamp snaps and falls over
+  const PROP_HITS = 2;            // hits it takes before a lamp snaps and falls over (benches, bushes, … break)
+  const TREE_HITS = 6;            // hits it takes before a tree snaps and falls over
+  const TREE_BURN = 18;           // seconds a tree on fire burns: its crown blackens and shrinks…
+  const TREE_BURN_LEFT = 0.3;     // …to this part of its size (a charred stump of a crown on the trunk)
+  const TREE_CHAR = '#2a2420';    // the colour a burnt crown ends up
+  const TREE_BURST = 450;         // leaves from a tree blown apart by an explosion right next to it (× √ detail factor)
+  const TREE_BURST_REACH = 1.2;   // × the blast's gib radius (at least 0.25 tiles): trees this close are blown apart…
+  const TREE_FIRE_REACH = 3;      // …this close (at least 0.5) they may catch fire…
+  const TREE_FIRE_CHANCE = 0.5;   // …with this chance
   const CAR_FLEE_BOOST = 2.2;     // a hit car drives this many times its normal speed…
   const CAR_FLEE_SECONDS = 8;     // …for this long, to get away from you
-  const CAR_HITS_TO_EXPLODE = 3;  // on this hit it explodes, burns out and stays put as a wreck
-  const CAR_ABANDON_CHANCE = 0.5; // first hit: chance the car stops and the driver jumps out and runs (else it flees)
+  const CAR_HITS = 5;             // on this hit the car is dead: it stops for good (before that it flees, faster)
+  const CAR_EXPLOSIVE = 0.25;     // share of cars that can explode at all (decided at that hit); the rest only stop…
+  const CAR_EXPLODE_CHANCE = 0.2; // …and those go up with this chance per bullet from then on (burn out, stay put as a wreck)
+  const CAR_ABANDON_CHANCE = 0.6; // when it stops: chance the people inside jump out and run (else they stay in)
+  const CAR_BLAST_HITS = 2;       // a car caught by another car's explosion takes this many hits; dead by then: it catches fire
   const CAR_OCCUPANTS = [1, 2];   // people inside a car that explodes (none in parked or abandoned cars)
   const CAR_BURN_SECONDS = 25;    // how long the wreck keeps burning
   const CAR_BLAST_GIB_RADIUS = 0.3;   // ≈ 6 m: residents this close to an exploding car are blown apart
@@ -1000,14 +1011,28 @@
     startEffects();
     return true;
   }
-  function damageCar(car) {
+  // A bullet: the first CAR_HITS − 1 make it flee (faster for a while); hit CAR_HITS kills it: it
+  // stops for good, whoever is inside may jump out and run, and it's decided whether this one can
+  // explode (CAR_EXPLOSIVE); one that can goes up with CAR_EXPLODE_CHANCE per bullet from then on.
+  function damageCar(car, hits = 1) {
     let st = damage.get(car);
     if (!st) damage.set(car, (st = { hits: 0 }));
     if (st.wreck) return;
-    st.hits++;
-    if (st.hits >= CAR_HITS_TO_EXPLODE) { explode(car, st); return; }
+    const before = st.hits;
+    st.hits += hits;
+    if (st.hits >= CAR_HITS) {
+      if (before < CAR_HITS) {                                    // dead: stops for good
+        st.dead = true; st.boom = car.scExplosive ?? Math.random() < CAR_EXPLOSIVE;
+        if (st.fleeUntil) { car.boost = st.prevBoost; st.fleeUntil = 0; }
+        car.parked = Infinity; car.speed = 0;
+        if (!car.isStatic && !car.scAbandoned && !isPolice(car) && Math.random() < CAR_ABANDON_CHANCE) abandon(car);
+        else sound('thud');
+        startEffects();
+      }
+      if (st.boom && Math.random() < CAR_EXPLODE_CHANCE) explode(car, st);
+      return;
+    }
     if (car.isStatic || car.scAbandoned) return;                // nobody inside: it just takes the hits
-    if (st.hits === 1 && Math.random() < CAR_ABANDON_CHANCE && !isPolice(car)) { abandon(car); return; }
     // flee: drive off much faster for a while
     if (!st.fleeUntil) st.prevBoost = car.boost;
     car.boost = CAR_FLEE_BOOST;
@@ -1015,6 +1040,14 @@
     startEffects();
   }
 
+  // caught in a blast: CAR_BLAST_HITS hits; a car that's dead by then catches fire (and explodes after its fuse)
+  function blastCar(car) {
+    const st = damage.get(car);
+    if (st && st.wreck) return;
+    damageCar(car, CAR_BLAST_HITS);
+    const s2 = damage.get(car);
+    if (s2 && !s2.wreck && s2.hits >= CAR_HITS) igniteCar(car);
+  }
   function explode(car, st) {
     st.wreck = true; st.t0 = performance.now(); st.fireAt = st.smokeAt = 0;
     car.boost = st.prevBoost; car.parked = Infinity; car.speed = 0;   // stops for good; others drive round it
@@ -1032,11 +1065,11 @@
     if (DESTRUCTIBLE_PROPS) for (const p of props.values()) {
       if (p.state !== 'up') continue;
       const dx = p.x - x, dz = p.z - z, l = Math.hypot(dx, dz);
-      if (l - (p.radius || 0) <= CAR_BLAST_PROP_RADIUS) { p.hits = Math.max(p.hits, PROP_HITS - 1); damageProp(p, { x: dx / (l || 1), y: 0, z: dz / (l || 1) }, { x: p.x, y: p.y0 + 0.05, z: p.z }); }
+      if (l - (p.radius || 0) <= CAR_BLAST_PROP_RADIUS) { p.hits = Math.max(p.hits, hitsOf(p) - 1); damageProp(p, { x: dx / (l || 1), y: 0, z: dz / (l || 1) }, { x: p.x, y: p.y0 + 0.05, z: p.z }); }
     }
     // other cars close by take a hit, a moment later (a row of parked cars can go up one by one)
     const near = [...(traffic() || []), ...parkedCars.values()].filter((c) => c !== car && Math.hypot(c.x - x, c.z - z) <= CAR_BLAST_CAR_RADIUS);
-    if (near.length) setTimeout(() => near.forEach((c) => damageCar(c)), 300 + Math.random() * 400);
+    if (near.length) setTimeout(() => near.forEach((c) => blastCar(c)), 300 + Math.random() * 400);
     // fireball: a big flash, a ball of fire rising, burning bits flying out
     spawn('flash', x, y, z, { size: 0.5, life: 0.3, grow: 2.2 });
     for (let i = 0; i < 60; i++) {
@@ -1106,8 +1139,19 @@
       if (k % 5 === 0) core.bits(x, y, z, { glow: true, color: pick(EMBER_COLORS), vx, vy, vz, size: rnd(0.003, 0.006), streak: 2, life: rnd(0.6, 1.8), g: 2.5, drag: 0.5, hold: 0.3, bounce: 0.3 });
       else { const r = Math.random(); core.bits(x, y, z, { color: pick(DEBRIS_COLORS), vx, vy, vz, size: 0.003 + 0.012 * r * r, life: rnd(3, 7), g: 3, drag: 0.25, bounce: 0.35 }); }
     }
-    // the trees around it: a cloud of leaves (and a few twigs) blown off, away from the blast
+    // the trees around it: a cloud of leaves (and a few twigs) blown off, away from the blast;
+    // right next to it a tree is blown apart, a little further it may catch fire
     if (!DESTRUCTIBLE_PROPS) return;
+    if (b.source !== 'yuletide') {
+      const gib = Number.isFinite(b.gib) ? b.gib : 0, burstR = Math.max(0.25, gib * TREE_BURST_REACH), fireR = Math.max(0.5, gib * TREE_FIRE_REACH);
+      for (const p of [...props.values()]) {
+        if ((p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'gone') continue;
+        const crown = (p.parts || []).find((q) => q.c), cy = crown ? crown.c[1] : p.y0 + 0.1;
+        const l3 = Math.hypot(p.x - x, p.z - z, Math.max(0, Math.abs(y - cy) - (crown ? crown.r : 0.05)));
+        if (l3 <= burstR) burstTree(p, x, y, z);
+        else if (l3 <= fireR && p.state === 'up' && Math.random() < TREE_FIRE_CHANCE) igniteProp(p);
+      }
+    }
     const R = Math.max(0.5, knock * LEAF_REACH);
     for (const p of props.values()) {
       if ((p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'down' || p.state === 'gone') continue;
@@ -1237,6 +1281,7 @@
     const dt = Math.min(0.1, lastFx ? (t - lastFx) / 1000 : 0); lastFx = t;
     const now = performance.now();
     let busy = particles.length > 0;
+    if (burningTrees.size && stepTrees(dt)) busy = true;
     const trafficCars = traffic(), index = trafficCars ? new Map(trafficCars.map((c, i) => [c, i])) : new Map();
     for (const [car, st] of damage) {
       if (!st.wreck && st.burnUntil) {
@@ -1259,6 +1304,17 @@
           st.fleeUntil = 0;
         }
         if (st.fleeUntil) busy = true;
+        // dead (CAR_HITS): grey steam from under the bonnet for a while; held where it stopped
+        if (st.dead) {
+          if (!st.deadAt) st.deadAt = now;
+          car.parked = Infinity; car.speed = 0;
+          if (now - st.deadAt < 20000 && dt > 0) {
+            busy = true;
+            st.smokeAt = (st.smokeAt || 0) - dt;
+            const fx = Math.cos(car.heading), fz = Math.sin(car.heading);
+            while (st.smokeAt <= 0) { st.smokeAt += 0.25; spawn('smoke', car.x + fx * 0.08, 0.1, car.z + fz * 0.08, { fade: true, color: '#cfcfcf', vx: (Math.random() - 0.5) * 0.05, vy: 0.15, vz: (Math.random() - 0.5) * 0.05, rise: 0.15, size: 0.03, grow: 2.5, life: 2 + Math.random(), alpha: 0.5 }); }
+          }
+        }
         continue;
       }
       busy = true;
@@ -1580,7 +1636,14 @@
     carBurning(car) { const st = damage.get(car); return !!(st && (st.wreck || st.burnUntil)); },
     wreck(car) { let st = damage.get(car); if (!st) damage.set(car, (st = { hits: 0 })); if (!st.wreck) carExploded(car, car.x, car.z); st.wreck = true; st.t0 = performance.now() - CAR_BURN_SECONDS * 1000; car.parked = Infinity; car.speed = 0; },
     propsNear(x, z, r) { return [...props.values()].filter((p) => p.state === 'up' && Math.hypot(p.x - x, p.z - z) - (p.radius || 0) <= r); },
-    knockProp(p, d) { if (p.state !== 'up') return; p.hits = Math.max(p.hits, PROP_HITS - 1); damageProp(p, d, { x: p.x, y: p.y0 + 0.05, z: p.z }); },
+    // test hooks: a bullet on a traffic car (hits), its damage state; explosive: true / false forces that car's roll
+    damageCar(car, hits = 1, explosive) { if (explosive !== undefined) car.scExplosive = !!explosive; damageCar(car, hits); const st = damage.get(car); return st ? { hits: st.hits, dead: !!st.dead, boom: !!st.boom, wreck: !!st.wreck } : null; },
+    // trees on fire / blown apart (flamethrower, petrol pumps, tests)
+    igniteProp: (p) => igniteProp(p),
+    igniteTreesAround(x, z, r) { let n = 0; for (const p of props.values()) if ((p.kind === 'tree' || p.kind === 'itree') && p.state !== 'gone' && Math.hypot(p.x - x, p.z - z) <= r && igniteProp(p)) n++; return n; },
+    burstTree: (p, x, y, z) => burstTree(p, x ?? p.x, y ?? p.y0, z ?? p.z),
+    get burningTrees() { return burningTrees.size; },
+    knockProp(p, d) { if (p.state !== 'up') return; p.hits = Math.max(p.hits, hitsOf(p) - 1); damageProp(p, d, { x: p.x, y: p.y0 + 0.05, z: p.z }); },
     // takes a standing prop out of the city for another script to move (the black hole): returns
     // { obj, kind, x, z, y0, h } – obj an Object3D in the scene with its pivot at the prop's foot –
     // or null. The prop is gone for good (also after the app redraws that part of the city).
@@ -1896,7 +1959,7 @@
   //   highways' road mesh); the road lamps are the app's own instanced posts (view.lampPosts);
   // - benches (wooden seat and back on two grey legs) and fountains (stone basin with water),
   //   also merged into the squares' mesh.
-  // First hit: the prop shakes. PROP_HITS hits: it snaps at the foot and falls over, away from you,
+  // First hit: the prop shakes. PROP_HITS hits (trees: TREE_HITS): it snaps at the foot and falls over, away from you,
   // and stays down. Merged props are cut out of their mesh into a mesh of their own to fall.
   // Benches and fountains don't fall: they break apart (splinters; stone chunks and a burst of water).
   // - bushes (#4e8a3e / #5f9a45) and wooden footbridges (deck #b0814f, rails #7a5634) – the parks of
@@ -1942,7 +2005,7 @@
     if (sig === propSig) return;
     propSig = sig;
     const old = props; const next = new Map();
-    const add =(key, make) => { let p = next.get(key); if (!p) { const before = old.get(key); p = make(); if (before) { p.hits = before.hits; p.copy = before.copy; p.state = before.state; p.fall = before.fall; p.wobble = before.wobble; } next.set(key, p); } return p; };
+    const add =(key, make) => { let p = next.get(key); if (!p) { const before = old.get(key); p = make(); if (before) { p.hits = before.hits; p.copy = before.copy; p.state = before.state; p.fall = before.fall; p.wobble = before.wobble; p.fire = before.fire; p.burnK = before.burnK; p.burnA = before.burnA; p.burnt = before.burnt; p.burnGeo = before.burnGeo; if (before.fire) burningTrees.delete(before); } next.set(key, p); } return p; };
 
     // --- merged trees and lamps ---
     for (const mesh of meshes) {
@@ -2118,6 +2181,13 @@
       if (p.inst) poseInstanced(p, f.axis, f.angle);
       else if (p.sources) for (const s of p.sources) collapse(s);
     }
+    // a burning or burnt crown stays as it was (the app's rebuild brought the original back)
+    for (const p of props.values()) {
+      if (p.state === 'gone') continue;
+      if (p.copy && p.sources) for (const s of p.sources) collapse(s);
+      if (p.burnK < 1) { p.parts0 = null; setBurn(p, p.burnK, p.burnA || 0); }
+      if (p.fire) burningTrees.add(p);
+    }
   }
 
   // ray against the props: nearest { prop, t }
@@ -2148,6 +2218,7 @@
     return best;
   }
 
+  const hitsOf = (p) => (p.kind === 'tree' || p.kind === 'itree' ? TREE_HITS : PROP_HITS);
   // the bullet arrived
   function damageProp(p, d, at) {
     if (p.state !== 'up') return;
@@ -2158,7 +2229,7 @@
     else for (let k = 0; k < 14; k++) spawn(at.y > p.y0 + p.hc * 0.6 ? 'leaf' : 'wood', at.x, at.y, at.z, { vx: rnd(-0.3, 0.3) - d.x * 0.3, vy: rnd(0, 0.4), vz: rnd(-0.3, 0.3) - d.z * 0.3, g: 1.5, size: rnd(0.005, 0.009), life: rnd(0.8, 1.6), land: true, spin: true });
     startEffects();
     if (!p.inst) detach(p);
-    if (p.hits < PROP_HITS) { p.wobble = { t: 0, axis }; propsBusy(); return; }
+    if (p.hits < hitsOf(p)) { p.wobble = { t: 0, axis }; propsBusy(); return; }
     p.state = 'falling';
     p.wobble = null;
     p.fall = { axis, angle: 0.03, w: 0.5, max: Math.acos(Math.min(1, p.rc / p.hc)) };
@@ -2290,13 +2361,137 @@
 
   function poseInstanced(p, axis, angle) {
     const M4 = appCamera.matrixWorld.constructor, V3 = cam.position.constructor;
+    p.poseAxis = axis; p.poseAngle = angle;
     const R = new M4().makeRotationAxis(new V3(axis[0], axis[1], axis[2]), angle);
     const P = new M4().makeTranslation(p.x, p.y0, p.z).multiply(R).multiply(new M4().makeTranslation(-p.x, -p.y0, -p.z));
-    for (const part of p.inst) { part.im.setMatrixAt(part.i, new M4().multiplyMatrices(P, part.m0)); part.im.instanceMatrix.needsUpdate = true; }
+    // a burning crown (instances after the trunk) is shrunk towards the top of the trunk first
+    const k = p.burnK < 1 ? p.burnK : 1, base = k < 1 ? crownBase(p) : null;
+    const S = base ? new M4().makeTranslation(base[0], base[1], base[2]).multiply(new M4().makeScale(k, k, k)).multiply(new M4().makeTranslation(-base[0], -base[1], -base[2])) : null;
+    p.inst.forEach((part, j) => {
+      const m = new M4().multiplyMatrices(P, S && j > 0 ? new M4().multiplyMatrices(S, part.m0) : part.m0);
+      part.im.setMatrixAt(part.i, m); part.im.instanceMatrix.needsUpdate = true;
+    });
   }
   function pose(p, axis, angle) {
     if (p.inst) poseInstanced(p, axis, angle);
     else if (p.copy) p.copy.quaternion.setFromAxisAngle(new (cam.position.constructor)(axis[0], axis[1], axis[2]), angle);
+  }
+
+  // ---------- trees on fire, trees blown apart ----------
+  // A tree on fire (the flamethrower, an explosion close by, a petrol pump): flames and black smoke
+  // out of its crown for TREE_BURN s while the crown blackens and shrinks towards the top of the
+  // trunk (to TREE_BURN_LEFT); its hit spheres shrink with it. It stays standing (shoot it down).
+  // Instanced trees: the crown instances get a scale in their pose (poseInstanced) and a darker
+  // instance colour; merged trees are cut out (detach) and their crown vertices moved and darkened.
+  const burningTrees = new Set();
+  const crownBase = (p) => { const t = (p.parts0 || p.parts).find((q) => q.cyl); return [p.x, t ? t.y1 : p.y0 + 0.08, p.z]; };
+  function igniteProp(p) {
+    if (!p || (p.kind !== 'tree' && p.kind !== 'itree') || p.state === 'gone' || p.fire || p.burnt || !appScene) return false;
+    p.fire = { t: 0, fireAt: 0, smokeAt: 0 };
+    if (!p.inst) detach(p);
+    burningTrees.add(p);
+    startEffects();
+    return true;
+  }
+  function setBurn(p, k, a) {
+    p.burnK = k; p.burnA = a;
+    if (!p.parts0) p.parts0 = p.parts.map((q) => ({ ...q, c: q.c && q.c.slice() }));
+    const b = crownBase(p);
+    p.parts = p.parts0.map((q) => (q.c ? { c: [b[0] + (q.c[0] - b[0]) * k, b[1] + (q.c[1] - b[1]) * k, b[2] + (q.c[2] - b[2]) * k], r: q.r * k } : q));
+    const C = findColorClass(); if (!C) return;
+    const ch = new C(TREE_CHAR);
+    if (p.inst) {
+      poseInstanced(p, p.poseAxis || [1, 0, 0], p.poseAngle || 0);
+      p.inst.forEach((part, j) => {
+        if (j === 0 || !part.im.instanceColor) return;
+        if (!part.c0) { part.c0 = new C(); part.im.getColorAt(part.i, part.c0); }
+        part.im.setColorAt(part.i, part.c0.clone().lerp(ch, a)); part.im.instanceColor.needsUpdate = true;
+      });
+    } else if (p.copy) {
+      const g = p.copy.geometry, pos = g.attributes.position, col = g.attributes.color;
+      if (!p.burnGeo || p.burnGeo.g !== g) {
+        const top = b[1] - p.y0 + 0.001, idx = [];
+        for (let i = 0; i < pos.count; i++) if (pos.getY(i) > top) idx.push(i);
+        p.burnGeo = { g, idx, orig: Float32Array.from(pos.array), col0: Float32Array.from(col.array), top: top - 0.001 };
+      }
+      const G = p.burnGeo, o = G.orig, c0 = G.col0;
+      for (const i of G.idx) {
+        pos.setXYZ(i, o[i * 3] * k, G.top + (o[i * 3 + 1] - G.top) * k, o[i * 3 + 2] * k);
+        col.setXYZ(i, c0[i * 3] + (ch.r - c0[i * 3]) * a, c0[i * 3 + 1] + (ch.g - c0[i * 3 + 1]) * a, c0[i * 3 + 2] + (ch.b - c0[i * 3 + 2]) * a);
+      }
+      pos.needsUpdate = true; col.needsUpdate = true;
+      g.computeBoundingSphere && g.computeBoundingSphere();
+    }
+  }
+  // where a point of the tree is now (it may be falling or down: turned about its foot)
+  function treePoint(p, x, y, z) {
+    const ax = p.poseAxis || (p.fall && p.fall.axis), ang = p.inst ? (p.poseAngle || 0) : (p.fall ? p.fall.angle : 0);
+    if (!ax || !ang) return [x, y, z];
+    const vx = x - p.x, vy = y - p.y0, vz = z - p.z, c = Math.cos(ang), s = Math.sin(ang), [kx, ky, kz] = ax, d = kx * vx + ky * vy + kz * vz;
+    const cx = ky * vz - kz * vy, cy = kz * vx - kx * vz, cz = kx * vy - ky * vx;
+    return [p.x + vx * c + cx * s + kx * d * (1 - c), p.y0 + vy * c + cy * s + ky * d * (1 - c), p.z + vz * c + cz * s + kz * d * (1 - c)];
+  }
+  function stepTrees(dt) {
+    for (const p of burningTrees) {
+      const f = p.fire;
+      if (!f || p.state === 'gone') { burningTrees.delete(p); continue; }
+      f.t += dt;
+      const a = Math.min(1, f.t / TREE_BURN), e = 1 - (1 - a) * (1 - a);
+      setBurn(p, 1 - (1 - TREE_BURN_LEFT) * e, Math.min(1, a * 1.4));
+      const crowns = p.parts.filter((q) => q.c);
+      if (dt > 0 && crowns.length && a < 0.92) {
+        const fierce = Math.sin(Math.min(1, a * 3) * Math.PI / 2) * (1 - a * 0.7);   // flares up, then dies down
+        f.fireAt -= dt; f.smokeAt -= dt;
+        while (f.fireAt <= 0) {
+          f.fireAt += 0.03 / Math.max(0.15, fierce);
+          const q = pick(crowns), ca = Math.random() * Math.PI * 2, cr = q.r * Math.sqrt(Math.random()) * 0.9, h = rnd(-0.5, 0.7) * q.r;
+          const [px, py, pz] = treePoint(p, q.c[0] + Math.cos(ca) * cr, q.c[1] + h, q.c[2] + Math.sin(ca) * cr);
+          spawn('fire', px, py, pz, { vy: rnd(0.2, 0.45), vx: rnd(-0.04, 0.04), vz: rnd(-0.04, 0.04), size: rnd(0.02, 0.045) * (0.6 + q.r * 4), life: rnd(0.35, 0.7) });
+        }
+        while (f.smokeAt <= 0) {
+          f.smokeAt += 0.12 / Math.max(0.2, fierce);
+          const q = crowns[0], [px, py, pz] = treePoint(p, q.c[0], q.c[1] + q.r, q.c[2]);
+          blackSmoke(px + rnd(-0.03, 0.03), py, pz + rnd(-0.03, 0.03), { vy: rnd(0.3, 0.5), rise: rnd(0.3, 0.5), vx: rnd(-0.03, 0.03), vz: rnd(-0.03, 0.03), size: rnd(0.04, 0.07), life: rnd(3, 5), alpha: 0.8 });
+        }
+        if (Math.random() < dt * 3 * fierce) { const q = pick(crowns), [px, py, pz] = treePoint(p, q.c[0], q.c[1], q.c[2]); spawn('spark', px, py, pz, { vx: rnd(-0.3, 0.3), vy: rnd(0.3, 0.8), vz: rnd(-0.3, 0.3), g: 1, size: 0.004, life: rnd(0.5, 1.2) }); }
+      }
+      if (f.t >= TREE_BURN) { p.fire = null; p.burnt = true; burningTrees.delete(p); }
+    }
+    return burningTrees.size > 0;
+  }
+  // blown apart by an explosion right next to it: the whole tree goes in a storm of leaves, twigs
+  // and splinters (TREE_BURST leaves, flying away from the blast and fluttering down for a long time)
+  function burstTree(p, bx, by, bz) {
+    if (!p || p.state === 'gone' || !appScene) return false;
+    const core = window.scCore, crowns = (p.parts || []).filter((q) => q.c).map((q) => ({ r: q.r, c: treePoint(p, q.c[0], q.c[1], q.c[2]) }));
+    hideProp(p);
+    if (!core || !core.bits) return true;
+    const det = core.detail ? Math.sqrt(core.detail().factor || 1) : 1, n = Math.round(TREE_BURST * Math.min(2, det) * (p.burnK < 1 ? p.burnK : 1));
+    for (let k = 0; k < n; k++) {
+      const q = crowns.length ? pick(crowns) : { c: [p.x, p.y0 + 0.15, p.z], r: 0.08 };
+      const ca = Math.random() * Math.PI * 2, cr = q.r * Math.cbrt(Math.random()), h = rnd(-0.7, 0.9);
+      const px = q.c[0] + Math.cos(ca) * cr, py = q.c[1] + h * q.r, pz = q.c[2] + Math.sin(ca) * cr;
+      let ux = px - bx, uy = py - by, uz = pz - bz; const l = Math.hypot(ux, uy, uz) || 1; ux /= l; uy /= l; uz /= l;
+      const sp = rnd(0.4, 2.6), twig = k % 11 === 0;
+      core.bits(px, py, pz, { color: pick(twig ? PALETTE.wood : p.burnt ? ['#2a2420', '#3b3128', '#4a3a2c'] : PALETTE.leaf), vx: ux * sp + rnd(-0.3, 0.3), vy: Math.max(0, uy) * sp + rnd(0.3, 1.4), vz: uz * sp + rnd(-0.3, 0.3),
+        size: twig ? rnd(0.004, 0.009) : rnd(0.004, 0.01), flat: twig ? 1 : 5, flutter: twig ? 0 : 0.9, drag: twig ? 0.6 : 2.4, g: twig ? 3 : 1.1, life: rnd(6, 14), spin: rnd(3, 10), hold: 0.9 });
+    }
+    for (let k = 0; k < 24; k++) {                                // splinters of the trunk
+      const a = Math.random() * Math.PI * 2, sp = rnd(0.4, 1.4);
+      spawn('wood', p.x, p.y0 + rnd(0.01, 0.06), p.z, { vx: Math.cos(a) * sp, vy: rnd(0.4, 1.2), vz: Math.sin(a) * sp, g: 3, size: rnd(0.005, 0.012), life: rnd(2, 4), land: true, spin: true });
+    }
+    sound('crack');
+    startEffects();
+    return true;
+  }
+  // a prop taken out of the city for good (blown apart): hidden, and stays hidden after a rebuild
+  function hideProp(p) {
+    p.state = 'gone'; p.wobble = null; p.fire = null; burningTrees.delete(p);
+    fallen.set(p.key, { gone: true });
+    if (p.inst) { const z = new (appCamera.matrixWorld.constructor)().makeScale(0, 0, 0); for (const part of p.inst) { part.im.setMatrixAt(part.i, z); part.im.instanceMatrix.needsUpdate = true; } }
+    if (p.copy) { p.copy.removeFromParent(); p.copy = null; }
+    if (p.sources) for (const s of p.sources) collapse(s);
+    if (p.kind === 'lamp') lampOut(p);
   }
 
   // falling and shaking props move on their own clock (also when you stop walking)

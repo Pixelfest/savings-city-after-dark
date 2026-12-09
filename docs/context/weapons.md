@@ -192,3 +192,33 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
 - Test hooks: `scBalloon.infect(x, z)` (freezes and inflates the nearest person), `fire(o, d)`,
   `pop()`, `balloons` (t, position, feet height, R), `heaps`. A real headless click with the weapon
   selected (`keyboard.press('Digit9')`) fires too.
+
+## Bullet counts, burning and exploding trees (walk mode 1.50, cops 1.19, flamethrower 1.5)
+
+- **Cars** (`damageCar(car, hits)`): hits 1 … `CAR_HITS` − 1 make a traffic car flee (boost). Hit
+  `CAR_HITS` (5) kills it: `st.dead`, `parked = Infinity`, steam from the bonnet for 20 s, the people
+  inside run (`abandon`, `CAR_ABANDON_CHANCE`, not police), and `st.boom` is rolled once
+  (`CAR_EXPLOSIVE` 0.25; `car.scExplosive` forces it, tests). A car that can explode goes up with
+  `CAR_EXPLODE_CHANCE` (0.2) per bullet from then on; the rest never explode from bullets. A car
+  caught by another car's explosion (`blastCar`) takes `CAR_BLAST_HITS` (2); dead by then it catches
+  fire (`igniteCar`: explodes after its fuse), so chains still happen. Fire and rockets are unchanged.
+  Test hook `scWalk.damageCar(car, hits, explosive)` → `{ hits, dead, boom, wreck }`.
+  The cops' own cars and the services' vehicles use the same numbers.
+- **Trees** take `TREE_HITS` (6) bullets (`hitsOf(p)`; lamps, benches, bushes, bridges keep
+  `PROP_HITS` 2). Blasts and `knockProp` set hits to one short of the kind's count.
+- **Officers** take 3 body shots (`cop.wounds`; a head shot kills; each hit delays their next shot by
+  `FLINCH`).
+- **Burning trees** (`scWalk.igniteProp(p)`, `igniteTreesAround(x, z, r)`, `burningTrees`): `p.fire`
+  for `TREE_BURN` s, stepped in the effects loop (`stepTrees`). `setBurn(p, k, a)` shrinks the crown
+  towards the top of the trunk (`crownBase`) to `TREE_BURN_LEFT` and darkens it to `TREE_CHAR`;
+  the hit spheres (`p.parts`, kept in `p.parts0`) shrink too. Instanced trees: `poseInstanced` folds
+  the shrink into the crown instances' pose (so a wobble or fall keeps it) and their instance colour
+  is lerped; merged trees are detached and their crown vertices (above the trunk top) moved and
+  recoloured (`p.burnGeo` keeps the originals). `fire`, `burnK`, `burnA`, `burnt`, `burnGeo` survive
+  `scanProps` (the app's rebuilds); `treePoint` turns flame spots with a falling or fallen tree.
+  Ignited by: the flamethrower (crown in the stream for `TREE_HEAT` s), and every `sc:blast`: within
+  max(0.5, gib × `TREE_FIRE_REACH`) a chance of `TREE_FIRE_CHANCE`.
+- **Exploding trees** (`burstTree`): every `sc:blast` (not yuletide) within max(0.25, gib ×
+  `TREE_BURST_REACH`) of the crown blows the tree apart: hidden for good (`hideProp`, `fallen` gone),
+  `TREE_BURST` leaves (× √ detail factor, up to 2×; charred colours for a burnt tree) as fluttering
+  core bits flying away from the blast, twigs, trunk splinters.

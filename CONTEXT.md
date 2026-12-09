@@ -12,6 +12,6 @@ Add new findings to the matching file and keep it current.
 | [`people.md`](docs/context/people.md) | touch residents or blood: the app's pedestrians and the handover, wounds, stains |
 | [`weapons.md`](docs/context/weapons.md) | work on a walk-mode weapon: car parts, skinner, yuletide, black hole, cryo, balloon |
 | [`disasters.md`](docs/context/disasters.md) | work on meteors, aliens or the snap |
-| [`landmarks.md`](docs/context/landmarks.md) | work on public buildings, chains, petrol pumps |
+| [`landmarks.md`](docs/context/landmarks.md) | work on public buildings, chains, petrol pumps, or the services script (visitors, ambulances, fire engines) |
 | [`time-and-light.md`](docs/context/time-and-light.md) | touch the clock, seasons, daylight, night lights, lights out, AO, explosion lights |
 | [`testing.md`](docs/context/testing.md) | test anything: the local runner, the test cities, URL options, test hooks, walk-mode tips |

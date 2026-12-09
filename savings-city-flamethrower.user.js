@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – flamethrower (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.4
+// @version      1.5
 // @description  Adds a flamethrower to walk mode (key 4, hold the mouse button): a roaring stream of fire that sets residents alight – they run screaming, fall and writhe, and burn to death (a charred body stays), setting others on fire.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -39,6 +39,7 @@
   const CONE = [0.03, 0.12];       // radius of the cone that sets people alight: at the nozzle, at full range
   const IGNITE_CHANCE = 0.6;       // per shot, for someone in the cone
   const CAR_HEAT = 0.5;            // seconds of flame on a car before it catches fire (it explodes a few seconds later)
+  const TREE_HEAT = 0.4;           // seconds of flame on a tree's crown before it catches fire (walk mode 1.50: igniteProp)
   const MAX_BLOBS = 600;
   const SMOKE = true;              // black smoke from the end of the stream
   const VOLUME = 0.5;
@@ -123,6 +124,7 @@
     roar();
     igniteCone(start, d, reach);
     heatCars(start, d, reach);
+    heatTrees(start, d, reach);
     if (SMOKE && Math.random() < 0.35) {
       const c = C(), t = Math.min(reach, RANGE * 0.9);
       if (c && c.smoke) c.smoke('blacksmoke', start.x + d.x * t, Math.max(0.08, start.y + d.y * t), start.z + d.z * t,
@@ -205,6 +207,26 @@
       const h = (heat.get(car) || 0) + INTERVAL;
       heat.set(car, h);
       if (h >= CAR_HEAT) w.igniteCar(car);
+    }
+  }
+
+  // Trees whose crown is in the stream catch fire after TREE_HEAT seconds (the crown burns, blackens and shrinks).
+  function heatTrees(s, d, reach) {
+    const w = W(); if (!w || !w.igniteProp || !w.propsNear) return;
+    const mx = s.x + d.x * reach / 2, mz = s.z + d.z * reach / 2;
+    for (const p of w.propsNear(mx, mz, reach / 2 + 0.3)) {
+      if ((p.kind !== 'tree' && p.kind !== 'itree') || p.fire || p.burnt) continue;
+      const hit = (p.parts || []).some((q) => {
+        if (!q.c) return false;
+        const vx = q.c[0] - s.x, vy = q.c[1] - s.y, vz = q.c[2] - s.z, t = vx * d.x + vy * d.y + vz * d.z;
+        if (t < 0 || t > reach + q.r) return false;
+        const r = CONE[0] + (CONE[1] - CONE[0]) * Math.min(1, t / RANGE) + q.r;
+        return (vx - d.x * t) ** 2 + (vy - d.y * t) ** 2 + (vz - d.z * t) ** 2 <= r * r;
+      });
+      if (!hit) continue;
+      const h = (heat.get(p) || 0) + INTERVAL;
+      heat.set(p, h);
+      if (h >= TREE_HEAT) w.igniteProp(p);
     }
   }
 

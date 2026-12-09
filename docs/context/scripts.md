@@ -21,6 +21,7 @@
 | aliens | `scBuildings.list()` / `prepare()` / `alive()` / `covers()` / `ray()` / `crater()` (never `collapse`), `scResidents.people` / `skin(p, 'ufo')` / `alarm`, `scCops.officers()` / `skin(i, 'ufo')`, `scCore.smoke` / `audio`; Rampen entry `aliens`; `window.scAliens` test hooks |
 | landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`, `scAutoLayout.park` (the city park's lot); `window.scLandmarks` = `{ list, plan, refresh, only, pumps, boom, burning, walks }` (`walks()`: the parks' paths for strollers, see people.md) |
 | snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
+| services | `scLandmarks.sites()` / `vehicle()`, `scResidents.casualties` / `collect` / `visit` / `visitNear` / `visiting` / `addRunner`, `scWalk.addTarget` / `impact`, `scCore.onCity` / `traffic` / `bits` / `smoke` / `audio`; listens to `sc:car-exploded`, `sc:pump-exploded`, `sc:blast`; `window.scServices` (see landmarks.md) |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
 
@@ -35,6 +36,7 @@ More events (CustomEvent on `window`, data in `detail`) – scripts announce, ot
 | `sc:shot` | walk mode | `{ x, y, z, weapon }` every shot of yours (cops respond) |
 | `sc:blast` | walk mode (car explosion, `blastResidents` for rockets), cops (their own cars), meteors (`source: 'meteor'`) | `{ x, y, z, gib, knock, panic }` radii |
 | `sc:crush` | buildings (a building coming down), heli-crane (a crane falling), drive (running officers over) | `{ x0, z0, x1, z1, margin }` something coming down |
+| `sc:hurt` | residents | `{ x, z, id }` a shot that didn't kill (the services' ambulance comes) |
 | `sc:kill` | residents, cops, walk mode (car occupants), nuke (car occupants), heli-crane (pilot) | `{ x, z, cause, who }` every death (bodycount) |
 | `sc:car-exploded` | walk mode (also via `wreck()`), nuke, cops, black hole | `{ x, z }` (cops) |
 | `sc:prop-broken` | walk mode (a bench, fountain, bush or bridge breaking apart) | `{ kind, x, z, radius }` (landmarks drops the walks over a broken bridge) |

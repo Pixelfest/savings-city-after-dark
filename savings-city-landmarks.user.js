@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.5
+// @version      1.6
 // @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks (one for every ten buildings), playgrounds and kiosks in the gaps between the buildings, and with the auto layout a big city park in the centre (a fountain, a pond with a bridge, paths, bushes and trees, people strolling). All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -333,7 +333,7 @@
     const hy = ry + 0.0305;
     b.plate(2.06, 1.2, 2.09, 1.42, WHITE, hy); b.plate(2.21, 1.2, 2.24, 1.42, WHITE, hy); b.plate(2.09, 1.295, 2.21, 1.325, WHITE, hy);
     b.solid(0.5, B0 + 5 * FL, 1.1, 0.8, B0 + 5 * FL + 0.1, 1.4, '#c9ccd1', '#b4b8be', null);
-    b.ambulance(0.55, 0.5);
+    if (window.scServices) b.spot('ambulance', 0.55, 0.5); else b.ambulance(0.55, 0.5);   // (the services script drives it)
     b.tree(0.3, 1.86, 0.8); b.tree(2.7, 1.86, 0.8);
   }
 
@@ -353,7 +353,7 @@
     b.solid(1.32, B0 + 2 * FL, 1.3, 1.64, 1.02, 1.62, wall, roof, { bay: 0.16, fh: 0.3 });
     b.pyramid(1.3, 1.66, 1.28, 1.64, 1.02, 1.14, roof);
     b.spireMass(1.48, 1.46, 0.18, 1.02, 1.14, roof, 2);
-    b.firetruck(0.57, 0.41);
+    if (window.scServices) b.spot('firetruck', 0.57, 0.41); else b.firetruck(0.57, 0.41);
     b.tree(0.3, 1.84, 0.75);
   }
 
@@ -367,7 +367,7 @@
     b.box(0.9, B0, 0.594, 1.1, 0.2, 0.6, '#2f3540');
     b.sign('POLITIE', 0.62, 0.3, 0.588, 1.38, 0.4, 'n', { bg: blue, fg: '#ffffff' });
     b.box(0.86, 0.225, 0.43, 0.9, 0.265, 0.47, '#3d7bff');
-    b.policecar(1.5, 0.43);
+    if (window.scServices) b.spot('police', 1.5, 0.43); else b.policecar(1.5, 0.43);
     b.tree(0.3, 1.84, 0.75); b.tree(1.7, 1.84, 0.75);
   }
 
@@ -710,12 +710,31 @@
     for (const e of [-0.13, 0.1]) for (const t of [-0.059, 0.043]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
     return r.concat(o.extra || []);
   }
+  // the service vehicles: the app's van with other boxes (also driven by the services script)
+  function appFiretruck() {
+    const ladder = [[-0.17, 0.2, -0.035, 0.3, 0.008, 0.006, '#eeeeee'], [-0.17, 0.2, 0.029, 0.3, 0.008, 0.006, '#eeeeee']];
+    for (let k = 0; k < 8; k++) ladder.push([-0.16 + k * 0.038, 0.2, -0.029, 0.006, 0.006, 0.058, '#eeeeee']);
+    return appVan({ box: '#d4372c', cab: '#d4372c', extra: [[-0.181, 0.09, -0.0585, 0.22, 0.012, 0.117, '#eeeeee'], [0.09, 0.16, -0.03, 0.04, 0.015, 0.06, '#3d7bff'], ...ladder] });
+  }
+  const appAmbulance = () => appVan({ box: '#f7f7f2', cab: '#f7f7f2', extra: [[-0.181, 0.1, -0.0585, 0.357, 0.022, 0.117, '#f2c230'], [0.07, 0.16, -0.03, 0.05, 0.015, 0.06, '#3d7bff']] });
+  const appGarbage = () => appVan({ box: '#3f8f4e', cab: '#f2f2f2', extra: [[-0.181, 0.06, -0.0585, 0.222, 0.02, 0.117, '#f2c230'], [-0.19, 0.03, -0.05, 0.012, 0.08, 0.1, '#2b2f38']] });
+  const appTanker = (band = '#e63946') => appVan({ box: null, cab: band, extra: [
+    [-0.18, 0.05, -0.0575, 0.215, 0.11, 0.115, '#dfe2e6'], [-0.18, 0.035, -0.045, 0.215, 0.14, 0.09, '#dfe2e6'], [-0.178, 0.095, -0.0585, 0.211, 0.025, 0.117, band]] });
+  // a vehicle's boxes by kind (scLandmarks.vehicle): [x, y, z, w, h, d, colour], front at +x
+  function vehicleBoxes(kind, color) {
+    if (kind === 'ambulance') return appAmbulance();
+    if (kind === 'firetruck') return appFiretruck();
+    if (kind === 'garbage') return appGarbage();
+    if (kind === 'tanker') return appTanker(color);
+    if (kind === 'van') return appVan({ box: color });
+    return appCar(kind, color || APP_CARS[Math.floor(Math.random() * APP_CARS.length)]);
+  }
   const ASPHALT = '#8d9096', GLASS = '#bfe1ea';
   // a row of parking bays from x0 to x1 (bays `bay` wide, z0…z1 deep), some taken
   function parking(b, x0, x1, z0, z1, bay = 0.25, fill = 0.6) {
     const n = Math.max(1, Math.floor((x1 - x0) / bay));
     for (let i = 0; i <= n; i++) b.plate(x0 + i * bay - 0.006, z0, x0 + i * bay + 0.006, z1, WHITE, 0.0335);
-    for (let i = 0; i < n; i++) if (b.rng() < fill) b.car(x0 + (i + 0.5) * bay, (z0 + z1) / 2);
+    for (let i = 0; i < n; i++) if (b.rng() < fill) b.car(x0 + (i + 0.5) * bay, (z0 + z1) / 2); else b.spot('bay', x0 + (i + 0.5) * bay, (z0 + z1) / 2);
   }
   // a drive-through lane along the right side (x0…x1), from the road to the back, with arrows and a menu board
   function driveThru(b, x0, x1, z0, z1, wallX) {
@@ -906,10 +925,12 @@
     // a tanker filling the tanks (now and then), or a car at a pump
     if (b.rng() < 0.6) {
       // the app's van with a tank in place of the box (rounded: three boxes), the cab in the station's colour
-      b.piece('tanker', [0.75, B0, 1.42], () => b.van(0.75, 1.42, { box: null, cab: band, extra: [
-        [-0.18, 0.05, -0.0575, 0.215, 0.11, 0.115, '#dfe2e6'], [-0.18, 0.035, -0.045, 0.215, 0.14, 0.09, '#dfe2e6'], [-0.178, 0.095, -0.0585, 0.211, 0.025, 0.117, band]] }));
+      b.piece('tanker', [0.75, B0, 1.42], () => b.model(0.75, 1.42, appTanker(band)));
     }
-    b.car(0.85, 0.8);
+    // where cars stop to fill up (the services script drives them in along the islands): between
+    // the islands and in front of the first; without that script a car stands at the pumps
+    if (window.scServices) { b.spot('pump', 0.85, 0.8, { dir: [1, 0] }); b.spot('pump', 0.85, 0.4, { dir: [1, 0] }); }
+    else b.car(0.85, 0.8);
   }
   function watertower(b) {
     b.plate(0, 0, 1, 1, LAWN);
@@ -991,7 +1012,7 @@
     const signs = [];                 // { text, opts, quad: [4 world points], n }
     const pieces = [];                // separate meshes: { kind, at (world pivot), t (triangles), opts }
     let sails = null, tgt = vis;
-    const greens = { trees: [], bushes: [] }, walks = [];
+    const greens = { trees: [], bushes: [] }, walks = [], spots = [], solids = [];
     const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
     const norm = (v) => { const l = Math.hypot(v[0], v[1], v[2]) || 1; return [v[0] / l, v[1] / l, v[2] / l]; };
@@ -1077,7 +1098,7 @@
         pieces.push({ kind, at: P(at), t, opts: opts || {} });
       },
       box: (x0, y0, z0, x1, y1, z1, hex, opts) => box(x0, y0, z0, x1, y1, z1, hex, hex, null, opts && opts.only),
-      solid(x0, y0, z0, x1, y1, z1, wall, roof, win) { box(x0, y0, z0, x1, y1, z1, wall, roof, win); massBox(x0, y0, z0, x1, y1, z1, wall, roof, win); },
+      solid(x0, y0, z0, x1, y1, z1, wall, roof, win) { box(x0, y0, z0, x1, y1, z1, wall, roof, win); massBox(x0, y0, z0, x1, y1, z1, wall, roof, win); if (y0 <= B0 + 0.01 && y1 - y0 > 0.12 && x1 - x0 >= 0.15 && z1 - z0 >= 0.15) solids.push([x0, z0, x1, z1]); },   // (a building, not a post)
       ghost: (x0, y0, z0, x1, y1, z1, wall, roof) => massBox(x0, y0, z0, x1, y1, z1, wall, roof, null),
       // ghost boxes stepping up under a gable roof (the ridge along x or z), so its chunks keep the shape;
       // [a0, a1]: only this part along the ridge (default all of it)
@@ -1258,13 +1279,13 @@
         b.model(x, z, appCar(kind, o.color || pick(b, APP_CARS)), o.yo, o.back ?? b.rng() < 0.5);
       },
       van(x, z, o = {}) { b.model(x, z, appVan(o), o.yo, o.back); },
-      firetruck(x, z) {
-        const ladder = [[-0.17, 0.2, -0.035, 0.3, 0.008, 0.006, '#eeeeee'], [-0.17, 0.2, 0.029, 0.3, 0.008, 0.006, '#eeeeee']];
-        for (let k = 0; k < 8; k++) ladder.push([-0.16 + k * 0.038, 0.2, -0.029, 0.006, 0.006, 0.058, '#eeeeee']);
-        b.van(x, z, { box: '#d4372c', cab: '#d4372c', extra: [[-0.181, 0.09, -0.0585, 0.22, 0.012, 0.117, '#eeeeee'], [0.09, 0.16, -0.03, 0.04, 0.015, 0.06, '#3d7bff'], ...ladder] });
-      },
-      ambulance(x, z) {
-        b.van(x, z, { box: '#f7f7f2', cab: '#f7f7f2', extra: [[-0.181, 0.1, -0.0585, 0.357, 0.022, 0.117, '#f2c230'], [0.07, 0.16, -0.03, 0.05, 0.015, 0.06, '#3d7bff']] });
+      firetruck(x, z) { b.model(x, z, appFiretruck()); },
+      ambulance(x, z) { b.model(x, z, appAmbulance()); },
+      // a place where a vehicle can stop (services script): along z, the front to the road (dir: its
+      // own direction in lot coordinates); kinds pump, bay, ambulance, firetruck, police
+      spot(kind, x, z, o = {}) {
+        const dir = o.dir || [0, -1], q = P([x, 0, z]), n = Nw([dir[0], 0, dir[1]]);
+        spots.push({ kind, x: q[0], z: q[2], h: Math.atan2(n[2], n[0]), lx: x, lz: z });
       },
       policecar(x, z) { b.car(x, z, { kind: 'police', back: false }); },
       // a poster on the front wall: a little picture (no text)
@@ -1289,7 +1310,14 @@
     }
     // the dome: a half sphere on y0, h high
     b.dome = (cx, cz, r, y0, h, n, rings, hex) => b.sphere(cx, y0, cz, r, n, rings, hex, h, 0);
-    return { b, vis, mass, signs, pieces, walks, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
+    // the way in: the front wall of the building nearest the middle of the lot's front (lot coordinates)
+    const entrance = () => {
+      let best = null;
+      for (const r of solids) { const cx = Math.min(Math.max(w / 2, r[0] + 0.05), r[2] - 0.05), sc = r[1] + Math.abs(cx - w / 2) * 0.5; if (!best || sc < best.sc) best = { x: cx, z: r[1], sc }; }
+      return best;
+    };
+    const world = (x, z) => { const q = P([x, 0, z]); return [q[0], q[2]]; };
+    return { b, vis, mass, signs, pieces, walks, spots, entrance, world, get sails() { return sails; }, rect: { x0: gx, z0: gy, x1: gx + W, z1: gy + D }, door: P([w / 2, 0, 0]) };
   }
 
   // little pictures for the cinema's posters
@@ -1579,7 +1607,7 @@
       parts.push({ kind: pc.kind, mesh: m, x: pc.at[0], y: pc.at[1], z: pc.at[2], bb: m.geometry.boundingBox, state: 'ok', hits: 0, t: 0, id });
     }
     root.add(grp); root.add(vis); root.add(extras);
-    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, parts, rect: bl.rect, gone: false, fall: 0, walks: bl.walks.map((wk, i) => ({ id: id + '#' + i, ...wk })) };
+    const e = { id, def: p.def, lot: p.lot, grp, vis, extras, sails, parts, rect: bl.rect, gone: false, fall: 0, walks: bl.walks.map((wk, i) => ({ id: id + '#' + i, ...wk })), spots: bl.spots, world: bl.world, entrance: bl.entrance(), w: p.lot.w, d: p.lot.d };
     built.set(id, e);
     for (const q of parts) if (q.kind === 'pump' || q.kind === 'tanker') pumps.push(q);
     return e;
@@ -1880,6 +1908,18 @@
     pumps: () => pumps.map((p, i) => ({ i, kind: p.kind, x: p.x, z: p.z, state: p.state, hits: p.hits, station: p.id })),
     boom: (i) => { const p = pumps[i]; if (p) boom(p); return !!p; },
     burning: () => burns.length,
+    // what the services script needs for life around the buildings: per standing building its kind,
+    // facing, lot size, world(x, z) (lot → world coordinates; z = 0 is the road line in front, the
+    // sidewalk is at z ≈ 0.205), the entrance (lot coordinates, the front wall; null: no building)
+    // and its spots (where vehicles stop: { kind, x, z, h, lx, lz })
+    sites: () => {
+      const out = [];
+      for (const e of built.values()) if (enabled && !e.gone) out.push({ id: e.id, kind: e.def.kind, f: e.lot.f, w: e.w, d: e.d, world: e.world, entrance: e.entrance, spots: e.spots, rect: e.rect });
+      return out;
+    },
+    // a vehicle's boxes [x, y, z, w, h, d, colour] (front at +x, as the app's car models): sedan,
+    // sport, taxi, police, van, ambulance, firetruck, garbage, tanker
+    vehicle: (kind, color) => vehicleBoxes(kind, color),
     // the parks' walks (world coordinates): { id, pts: [[x, z] or [x, z, y] …], loop, n } – the
     // residents script lets n people stroll along each; a walk over a bridge that broke is left out
     walks: () => {
