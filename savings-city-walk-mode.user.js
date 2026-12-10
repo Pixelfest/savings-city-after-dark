@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.51
+// @version      1.52
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -2450,7 +2450,7 @@
   }
 
   // ---------- 6. on-screen UI ----------
-  // A status bar at the bottom like an old shooter (weapon, health, face, weapon slots, kills) and a
+  // A status bar at the bottom like an old shooter (weapon, health, face, weapon slots, FTE bespaard) and a
   // help screen with every key, shown and hidden with I. Health comes from another script
   // (scWalk.setHealth, the cops); without one it stays at 100 %.
   const FACE = `<svg viewBox="0 0 40 46"><path class="skin" d="M8 6 13 2h14l5 4 3 10v12l-3 9-6 6h-12l-6-6-3-9V16z"/><path class="hair" d="M8 6 13 2h14l5 4 1 6-5-3-8 2-8-2-5 3z"/>
@@ -2527,7 +2527,7 @@
           <div class="hp"><span class="big">100%</span><span class="lbl">Gezondheid</span></div>
           <div class="face ok">${FACE}</div>
           <div class="slots"><div class="grid"></div><span class="lbl">Wapens</span></div>
-          <div class="kills"><span class="big">0</span><span class="lbl">Doden</span></div>
+          <div class="kills"><span class="big">0</span><span class="lbl">FTE bespaard</span></div>
           <button class="keyhint" type="button">I: toetsen</button>
         </div>
         <div class="help"></div>`;

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – bodycount
 // @namespace    savings-city-tweaks
-// @version      1.1
+// @version      1.2
 // @description  Counts the dead (shot, run over, blown up, buried under collapsing buildings, officers too) as "FTE bespaard".
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -17,7 +17,7 @@
  */
 (function () {
   'use strict';
-  let dead = 0, cops = 0, el = null;
+  let dead = 0, el = null;
 
   function build() {
     if (el || !document.body) return;
@@ -37,16 +37,15 @@
         @keyframes sc-bc-pop{0%{transform:scale(1.5);color:#ff5a5a}100%{transform:scale(1)}}
       </style>
       <span class="d"><svg viewBox="0 0 24 24" fill="#f2f2f2"><path d="M12 2C6.9 2 3 5.7 3 10.5c0 2.8 1.3 5 3.5 6.3V20a1 1 0 0 0 1 1h1.5v-2h2v2h2v-2h2v2h1.5a1 1 0 0 0 1-1v-3.2c2.2-1.3 3.5-3.5 3.5-6.3C21 5.7 17.1 2 12 2zm-3.5 12a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6zm7 0a2.3 2.3 0 1 1 0-4.6 2.3 2.3 0 0 1 0 4.6z"/></svg><b>0</b><i>FTE bespaard</i></span>`;
-    el.addEventListener('click', () => { dead = cops = 0; draw(); el.style.display = 'none'; });
+    el.addEventListener('click', () => { dead = 0; draw(); el.style.display = 'none'; });
     document.body.appendChild(el);
   }
   function draw(pop) {
     build(); if (!el) return;
     el.style.display = dead ? 'flex' : 'none';
     el.querySelector('.d b').textContent = dead;
-    el.querySelector('.d i').textContent = 'FTE bespaard' + (cops ? ` (${cops} agent${cops === 1 ? '' : 'en'})` : '');
     if (pop) { const b = el.querySelector(pop + ' b'); b.classList.remove('pop'); void b.offsetWidth; b.classList.add('pop'); }
   }
-  window.addEventListener('sc:kill', (e) => { dead++; if (e.detail && e.detail.who === 'cop') cops++; draw('.d'); });
-  window.scBodycount = { get dead() { return dead; }, get cops() { return cops; } };
+  window.addEventListener('sc:kill', () => { dead++; draw('.d'); });
+  window.scBodycount = { get dead() { return dead; } };
 })();
