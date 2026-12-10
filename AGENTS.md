@@ -26,7 +26,8 @@ copy of that app to test them on. Before changing a script, read the index in `C
 - `app/` is the anonymised real app: never edit its bundles. Replace them only when a developer hands
   you new app files: follow `docs/updating-app.md`.
 - New shared needs (hooks, traps, borrowed classes) go into the core, not into each script.
-- Keep `README.md` (script table) and the `docs/context/` files current.
+- Keep `README.md` (script table) and the `docs/context/` files current, but minimal: a short line
+  per change, only what the next agent can't read from the code. No release-history prose.
 
 ## Releases
 
@@ -53,7 +54,8 @@ node local/test-run.js --plugins core,walk-mode,residents,cops --walk 7,1.6 --lo
   the same thing, stop and ask the user.
 - Headless Chromium won't start? Open the same URL in the in-app browser, show its pane (a hidden
   page gets no frames: waits hang) and set up with `await scTest.walk(x, z, [lx, ly, lz])`.
-- Read state with JavaScript first; take a screenshot to judge a look, at `scale: 0.5`.
+- Read state with JavaScript first. Screenshots are costly: take one only to judge a look that
+  numbers can't show, at `scale: 0.5`, and as few as possible (one per look, not per tweak).
 - The full city (`/`, or `/big-test-city` with 4×) only for what the test city can't show:
   performance, highways, water, auto layout. One check.
 - Finish by asking the user to test in their own browser: say exactly what to try and what they
