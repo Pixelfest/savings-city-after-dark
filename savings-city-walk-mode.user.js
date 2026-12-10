@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.49
+// @version      1.50
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -271,7 +271,11 @@
     grid = { x0: gx0, z0: gz0, w, h, cells };
   }
 
+  // the mountains around the city (savings-city-mountains): terrain height, 0 without them
+  const hill = (x, z) => (window.scMountains ? window.scMountains.heightAt(x, z) : 0);
+
   function blocked(x, z) {
+    if (hill(x, z) > 0.05) return true;
     if (!grid) return false;
     const r = Math.ceil(RADIUS / CELL);
     const ci = Math.floor((x - grid.x0) / CELL), cj = Math.floor((z - grid.z0) / CELL);
@@ -356,13 +360,16 @@
     const dz = (-Math.cos(yaw) * f - Math.sin(yaw) * s) * sp;
     // slide along walls: try each axis separately (landed inside a wall: free until you're out)
     const px = pos.x, pz = pos.z;
-    const free = flying || blocked(pos.x, pos.z);
-    if (free || !blocked(pos.x + dx, pos.z)) pos.x += dx;
-    if (free || !blocked(pos.x, pos.z + dz)) pos.z += dz;
+    const stuck = !flying && blocked(pos.x, pos.z);
+    const can = (x, z) => (flying ? hill(x, z) < eye - 0.05 : stuck || !blocked(x, z));
+    if (can(pos.x + dx, pos.z)) pos.x += dx;
+    if (can(pos.x, pos.z + dz)) pos.z += dz;
     gunMotion.dt = dt; gunMotion.moved = Math.hypot(pos.x - px, pos.z - pz);
     const climb = (0.4 + CLIMB_RATE * eye) * dt;
     if (keys.has('KeyR')) eye = Math.min(MAX_EYE, eye + climb);
     if (keys.has('KeyF')) eye = Math.max(topDown ? 0.5 : 0.03, eye - climb);
+    const ground = hill(pos.x, pos.z);
+    if (ground > 0) eye = Math.max(eye, ground + 0.1);
 
     const el = renderer.domElement;
     cam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);

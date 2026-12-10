@@ -147,6 +147,9 @@ things by their shape/strings.
   cached per variant (`sedan:0..5`, `taxi`, `police`, `sport`). Parked cars on parking lots are clones
   of it baked into the lot ground mesh (`clone → rotateY → translate(x, 0.03, z)`).
   New in Nov 2026: barrel roll, exhaust particles, speeding tickets.
+- **Ground:** a `PlaneGeometry(4000, 4000)` at y 0, Lambert `#c4e2a6` (winter snow comes from the
+  app's shader patch, not this colour), and a blue one (`#23557e`) at y −0.3 under it (water shows
+  through where the ground's shader cuts it out). Scene fog (app view: near ≈ 139, far ≈ 492).
 - **Trees:** on open land = 3 `InstancedMesh`es side by side (trunk Box `0.045×0.12×0.045`, crown
   Icosahedron r 0.11, top Icosahedron r 0.075), one instance per tree. On lots/squares = merged:
   brown trunk box `#8a5a3b` + two green icosahedron balls. Christmas trees (winter) are cones.
