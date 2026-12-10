@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.54
+// @version      1.55
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -111,6 +111,9 @@
   const CLIMB_RATE = 0.8;         // R/F: height changes by (0.4 + this × height) tiles per second, so going up high doesn't take ages
   const TOP_DOWN_HEIGHT = 5;      // V (top-down flight) lifts you to at least this height (≈ 100 m)
   const SUN_DISC = true;          // the sun as a disc in the sky, where the light comes from
+  const RADAR_RANGE = 4;          // tiles shown on the radar (1 tile ≈ 20 m: 80 m), top left, turning with your view
+  const RADAR_SIZE = 150;         // px across
+  const RADAR_ARROWS = 30;        // enemies further than the radar but within this many tiles: an arrow on the screen's edge
   const SUN_SIZE = 0.53;          // its apparent diameter in degrees (the real sun: 0.53°)
   const SUN_GLOW = 7;             // a soft glow around it, this many times its radius (0 = none)
   // ---------------------------------------------------------------------------------------------
@@ -338,6 +341,7 @@
     if (DESTRUCTIBLE_PROPS && now - propsAt > 3000) { propsAt = now; try { scanProps(); } catch (e) { console.warn('[walk] trees/lamps', e); } }
     stepBullets(dt);
     if (SHOOTING) stepWeapons(dt);
+    if (now - radarAt > 50) { radarAt = now; try { drawRadar(); } catch (e) { if (!drawRadar.warned) { drawRadar.warned = true; console.warn('[walk] radar', e); } } }
 
     // someone else moves you (a car): it says where you are and where the camera looks from
     if (driver) {
@@ -1619,6 +1623,8 @@
     moveTo(x, z) { pos.x = x; pos.z = z; },
     lookAt(x, y, z) { const dx = x - pos.x, dz = z - pos.z; yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(y - eye, Math.hypot(dx, dz)); },
     blocked: (x, z) => blocked(x, z),
+    // radar blips: fn() → [{ x, z, kind: 'cop' | 'enemy' (red) | 'car' (blue) }], called 20× a second while walking
+    addRadar(fn) { if (typeof fn === 'function' && !radarSources.includes(fn)) radarSources.push(fn); },
     addTarget(t) { if (t && typeof t.hit === 'function' && typeof t.onHit === 'function') targets.push(t); },
     hitTargets: (o, d, max) => hitTargets(o, d, max),
     tracer: (start, end, onArrive) => fire(start, end, onArrive || (() => {})),
@@ -2659,6 +2665,69 @@
     <path class="brow" d="M10 14l8 1M22 15l8-1"/><path class="nose" d="M19 20v6h3"/>
     <path class="m-ok" d="M14 33q6 4 12 0"/><path class="m-hurt" d="M14 34h12"/><path class="m-bad" d="M14 35q6-4 12 0"/><rect class="m-ouch" x="15" y="31" width="10" height="6" rx="2"/>
     <g class="blood"><path d="M9 22c2 3 0 8 2 12M30 9c-1 3 1 5 0 8"/><circle cx="31" cy="29" r="1.6"/></g></svg>`;
+  // ---------- radar: enemies near you (other scripts add them: addRadar(fn → [{ x, z, kind }])) ----------
+  // kind 'cop' / 'enemy' red, 'car' blue. Up is where you look. Further than RADAR_RANGE: an arrow on
+  // the edge of the screen pointing to each (up to RADAR_ARROWS), bigger and brighter the closer.
+  const radarSources = [];
+  let radarAt = 0, radarCv = null, arrowCv = null;
+  function radarBlips() {
+    const out = [];
+    for (const fn of radarSources) { try { const l = fn(); if (Array.isArray(l)) for (const b of l) if (b && Number.isFinite(b.x) && Number.isFinite(b.z)) out.push(b); } catch (e) { /* a source failing: skipped */ } }
+    return out;
+  }
+  function drawRadar() {
+    if (!ui || !radarCv) return;
+    const blips = radarSources.length ? radarBlips() : [];
+    const show = radarSources.length > 0;
+    radarCv.style.display = show ? '' : 'none';
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    // the radar
+    const S = RADAR_SIZE, g = radarCv.getContext('2d');
+    if (radarCv.width !== S * dpr) { radarCv.width = radarCv.height = S * dpr; radarCv.style.width = radarCv.style.height = S + 'px'; }
+    g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, S, S);
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw), rx = Math.cos(yaw), rz = -Math.sin(yaw), c = S / 2, R = S / 2 - 3, k = R / RADAR_RANGE;
+    const rel = (b) => { const dx = b.x - pos.x, dz = b.z - pos.z; return { side: dx * rx + dz * rz, fwd: dx * fx + dz * fz, d: Math.hypot(dx, dz) }; };
+    const col = (b) => (b.kind === 'car' ? '#4aa3ff' : '#ff3b30');
+    if (show) {
+      g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.fillStyle = 'rgba(12,20,14,.62)'; g.fill();
+      g.lineWidth = 2; g.strokeStyle = 'rgba(120,255,150,.55)'; g.stroke();
+      g.lineWidth = 1; g.strokeStyle = 'rgba(120,255,150,.22)';
+      for (const f of [1 / 3, 2 / 3]) { g.beginPath(); g.arc(c, c, R * f, 0, Math.PI * 2); g.stroke(); }
+      g.beginPath(); g.moveTo(c, c - R); g.lineTo(c, c + R); g.moveTo(c - R, c); g.lineTo(c + R, c); g.stroke();
+      // your field of view
+      g.beginPath(); g.moveTo(c, c); g.arc(c, c, R, -Math.PI / 2 - 0.55, -Math.PI / 2 + 0.55); g.closePath(); g.fillStyle = 'rgba(120,255,150,.08)'; g.fill();
+      // the sweep
+      const a = (performance.now() / 1000) * 2.4 % (Math.PI * 2);
+      g.beginPath(); g.moveTo(c, c); g.arc(c, c, R, a - 0.5, a); g.closePath(); g.fillStyle = 'rgba(120,255,150,.13)'; g.fill();
+      for (const b of blips) {
+        const p = rel(b);
+        if (p.d > RADAR_RANGE) continue;
+        const x = c + p.side * k, y = c - p.fwd * k;
+        g.beginPath();
+        if (b.kind === 'car') g.rect(x - 4, y - 4, 8, 8); else g.arc(x, y, 4, 0, Math.PI * 2);
+        g.fillStyle = col(b); g.shadowColor = col(b); g.shadowBlur = 6; g.fill(); g.shadowBlur = 0;
+      }
+      g.beginPath(); g.moveTo(c, c - 7); g.lineTo(c - 5, c + 5); g.lineTo(c + 5, c + 5); g.closePath(); g.fillStyle = '#fff'; g.fill();   // you
+    }
+    // arrows on the edge for those further away
+    const W2 = window.innerWidth, H2 = window.innerHeight;
+    if (arrowCv.width !== Math.round(W2 * dpr) || arrowCv.height !== Math.round(H2 * dpr)) { arrowCv.width = Math.round(W2 * dpr); arrowCv.height = Math.round(H2 * dpr); }
+    const a2 = arrowCv.getContext('2d');
+    a2.setTransform(dpr, 0, 0, dpr, 0, 0); a2.clearRect(0, 0, W2, H2);
+    if (!show) return;
+    const top = 26, bottom = H2 - 140, left = 26, right = W2 - 26, cx = W2 / 2, cy = (top + bottom) / 2;
+    for (const b of blips) {
+      const p = rel(b);
+      if (p.d <= RADAR_RANGE || p.d > RADAR_ARROWS) continue;
+      const ang = Math.atan2(p.side, p.fwd), dx = Math.sin(ang), dy = -Math.cos(ang);
+      const t = Math.min(dx > 0 ? (right - cx) / dx : dx < 0 ? (left - cx) / dx : Infinity, dy > 0 ? (bottom - cy) / dy : dy < 0 ? (top - cy) / dy : Infinity);
+      const x = cx + dx * t, y = cy + dy * t, near = 1 - (p.d - RADAR_RANGE) / (RADAR_ARROWS - RADAR_RANGE), sz = 9 + 7 * near;
+      a2.save(); a2.translate(x, y); a2.rotate(ang);
+      a2.beginPath(); a2.moveTo(0, -sz); a2.lineTo(sz * 0.75, sz * 0.55); a2.lineTo(0, sz * 0.2); a2.lineTo(-sz * 0.75, sz * 0.55); a2.closePath();
+      a2.globalAlpha = 0.45 + 0.5 * near; a2.fillStyle = col(b); a2.fill(); a2.lineWidth = 1.5; a2.strokeStyle = 'rgba(0,0,0,.7)'; a2.stroke();
+      a2.restore();
+    }
+  }
   function showUi(on) {
     if (!ui) {
       ui = document.createElement('div');
@@ -2667,6 +2736,8 @@
         <style>
           #sc-walk-ui{position:fixed;inset:0;pointer-events:none;z-index:9999;font:600 14px/1.4 system-ui,sans-serif;color:#fff}
           html.sc-walking #sc-bodycount{display:none!important}
+          #sc-walk-ui .radar{position:absolute;left:16px;top:16px;border-radius:50%;box-shadow:0 2px 10px rgba(0,0,0,.45)}
+          #sc-walk-ui .arrows{position:absolute;inset:0;width:100%;height:100%}
           #sc-walk-ui .cross{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;opacity:.8}
           #sc-walk-ui.fire .cross{animation:sc-kick .15s ease-out}
           @keyframes sc-kick{0%{transform:scale(1.8);opacity:1}100%{transform:scale(1);opacity:.8}}
@@ -2719,6 +2790,8 @@
           #sc-walk-ui .help kbd{display:inline-block;padding:1px 6px;border-radius:4px;background:#e9e4d8;color:#222;font:700 12px/1.3 system-ui,sans-serif;box-shadow:0 2px 0 #8b8577}
           #sc-walk-ui .help .close{display:block;margin-top:4px;font-size:12px;opacity:.7;column-span:all;text-align:center}
         </style>
+        <canvas class="arrows"></canvas>
+        <canvas class="radar"></canvas>
         <div class="cross"></div>
         <button class="stop" type="button">Stoppen met lopen</button>
         <div class="sc-note"></div>
@@ -2733,6 +2806,7 @@
         </div>
         <div class="help"></div>`;
       ui.querySelector('.stop').addEventListener('click', leave);
+      radarCv = ui.querySelector('.radar'); arrowCv = ui.querySelector('.arrows');
       ui.querySelector('.keyhint').addEventListener('click', () => toggleHelp());
       ui.querySelector('.help').addEventListener('click', () => toggleHelp(false));
       flashEl = ui.querySelector('.sc-note');

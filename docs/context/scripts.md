@@ -60,7 +60,7 @@ height restored), `onKey(fn(code, e) → handled)` sees keys first (not Escape),
 `note(text, ms)` (the small notice), `parkedCars()`.
 Walk mode 1.51: status bar + help screen (I). `setHelp` now only feeds the help screen; `addHelp(text)`
 adds keys to it ('key: action · key: action'); `setHealth(value, max)` (null = none) drives the
-bar's health and face – cops call it and hide their hearts when it exists. *FTE bespaard* = every `sc:kill`, officers included. Bar font: Bahnschrift (Windows), DIN, Roboto Condensed …, 104 px high (walk mode 1.54).
+bar's health and face – cops call it and hide their hearts when it exists. *FTE bespaard* = every `sc:kill`, officers included. Radar (walk mode 1.55): `scWalk.addRadar(fn)`, fn() → `[{ x, z, kind }]` ('cop' / 'enemy' red dot, 'car' blue square), polled 20× a second in `stepWalk` (`drawRadar`: a canvas top left, `RADAR_RANGE` 4 tiles, up = your view; further, up to `RADAR_ARROWS` 30 tiles: arrows on a full-screen canvas at the screen's edge). The cops add standing officers and their cars. Bar font: Bahnschrift (Windows), DIN, Roboto Condensed …, 104 px high (walk mode 1.54).
 Traffic `car.parked` is a countdown in seconds
 (Infinity = held for good); a car stands still while it's set.
 Traffic avoids a car by its street, not its position: it queues behind cars on the same

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.21
+// @version      1.22
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -853,6 +853,14 @@
     const w = W();
     if (!w || !w.addTarget || register.done) return;
     register.done = true;
+    // the radar (walk mode 1.55+): officers on their feet, and police cars on their way or with officers
+    if (w.addRadar) w.addRadar(() => {
+      if (!enabled()) return [];
+      const out = [];
+      for (const c of cops) if (c.state !== 'down' && c.state !== 'gone' && c.state !== 'frozen') out.push({ x: c.x, z: c.z, kind: 'cop' });
+      for (const u of cars) if (u.car && !u.car.wreck && Number.isFinite(u.car.x)) out.push({ x: u.car.x, z: u.car.z, kind: 'car' });
+      return out;
+    });
     w.addTarget({
       hit(o, d, maxT) {
         const R = 0.022, a = d.x * d.x + d.z * d.z;
