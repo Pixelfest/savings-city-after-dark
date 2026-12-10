@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.14
+// @version      1.15
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -34,6 +34,8 @@
  * - classes(): three.js constructors borrowed from objects in the scene (there is no global THREE).
  * - city / onCity(fn): the /api/city data the app reads (every Response.json() is watched).
  * - traffic(): the app's list of traffic cars, revealed by its traffic.cars.forEach(...) call.
+ *   No car drives faster than MAX_KMH (fleeing, on a call, on the highway): each car's speed is
+ *   capped where the app sets it. maxSpeed() gives that limit in tiles per second for other scripts.
  * - sound: out(ctx) gives a gain node that follows the app's sound button (mute + volume);
  *   audio() one shared AudioContext.
  * - onFrame(fn): one requestAnimationFrame loop for everyone; fn(dt, now), dt in seconds (at most
@@ -198,6 +200,20 @@
   };
 
   // ---------- traffic ----------
+  const MAX_KMH = 80;              // no vehicle drives faster (1 tile ≈ 20 m, so 1 tile/s ≈ 72 km/h)
+  const MAX_SPEED = MAX_KMH / 72;
+  // the cap: the app writes car.speed every frame (speed += …, then s += speed × dt), so a setter
+  // that clamps it keeps every car under the limit, whatever its cruise speed or boost
+  function capSpeed(car) {
+    if (!car || typeof car !== 'object' || car.scCapped) return;
+    const d = Object.getOwnPropertyDescriptor(car, 'speed');
+    if (d && !d.configurable) return;
+    let v = Math.min(MAX_SPEED, Number(car.speed) || 0);
+    try {
+      Object.defineProperty(car, 'speed', { get: () => v, set: (x) => { v = x > MAX_SPEED ? MAX_SPEED : x; }, enumerable: true, configurable: true });
+      Object.defineProperty(car, 'scCapped', { value: true });
+    } catch { /* fine: left as is */ }
+  }
   let trafficCars = null;
   const origForEach = Array.prototype.forEach;
   Array.prototype.forEach = function () {
@@ -205,6 +221,7 @@
       const c = this[0];
       if (c && typeof c === 'object' && typeof c.base === 'number' && typeof c.heading === 'number' && 'from' in c && 'to' in c) trafficCars = this;
     }
+    if (this === trafficCars) for (let i = 0; i < this.length; i++) if (this[i] && !this[i].scCapped) capSpeed(this[i]);
     return origForEach.apply(this, arguments);
   };
 
@@ -1237,7 +1254,7 @@
     get cityVersion() { return cityVersion; },
     onCity(fn) { if (typeof fn === 'function') { cityFns.push(fn); if (city) try { fn(city); } catch (e) { console.warn('[core] city', e); } } },
     traffic: () => trafficCars,
-    out, audio, onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
+    maxSpeed: () => MAX_SPEED, out, audio, onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
     view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id),
     settings, detail, blood, openSettings, menu,
   };

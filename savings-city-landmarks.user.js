@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – public buildings (town hall, church, stadium, …)
 // @namespace    savings-city-tweaks
-// @version      1.6
+// @version      1.7
 // @description  Fills open spaces in the city with public buildings in the app's own style: a town hall, a church, a mosque, a library, a cinema, a small football stadium, a hospital, a fire station, a police station, a school, a windmill, two statues, a glass-topped tower in the centre (the tallest building + 10 m), a sports hall, two supermarkets and a discount supermarket, a furniture warehouse, a burger place, a fried-chicken place and a classic hamburger restaurant (no names or logos), a car park, a market, a pool, two petrol stations whose pumps blow up in a giant fireball, a water tower, and shops, cafés, parks (one for every ten buildings), playgrounds and kiosks in the gaps between the buildings, and with the auto layout a big city park in the centre (a fountain, a pond with a bridge, paths, bushes and trees, people strolling). All of them can be destroyed like the app's buildings. Needs the core and buildings scripts.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -723,11 +723,15 @@
   // a vehicle's boxes by kind (scLandmarks.vehicle): [x, y, z, w, h, d, colour], front at +x
   // a hearse: the app's car stretched, black, a long dark rear compartment with a chrome strip
   function appHearse() {
-    const B = '#16161a', r = [[-0.15, 0.022, -0.0525, 0.3, 0.045, 0.105, B], [0.01, 0.067, -0.0445, 0.07, 0.04, 0.089, CAR_GLASS],
-      [-0.145, 0.067, -0.0475, 0.155, 0.048, 0.095, B], [-0.12, 0.075, -0.0485, 0.12, 0.026, 0.097, '#3a3a44'], [-0.145, 0.115, -0.0445, 0.225, 0.008, 0.089, B],
-      [-0.15, 0.062, -0.0535, 0.3, 0.004, 0.107, '#c9ccd2'],
-      [0.146, 0.035, -0.0405, 0.006, 0.014, 0.02, HEAD], [0.146, 0.035, 0.0205, 0.006, 0.014, 0.02, HEAD], [-0.152, 0.035, -0.0405, 0.006, 0.014, 0.02, TAIL], [-0.152, 0.035, 0.0205, 0.006, 0.014, 0.02, TAIL]];
-    for (const e of [-0.095, 0.095]) for (const t of [-0.054, 0.038]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
+    // 0.36 long (the app's car: 0.22); the windscreen reaches the roof, which runs over the whole back
+    const B = '#16161a', r = [[-0.18, 0.022, -0.0525, 0.36, 0.045, 0.105, B],
+      [0.03, 0.067, -0.0445, 0.07, 0.048, 0.089, CAR_GLASS],                           // windscreen and front side windows, up to the roof
+      [-0.175, 0.067, -0.0475, 0.205, 0.048, 0.095, B],                                // the long rear compartment
+      [-0.15, 0.075, -0.0485, 0.16, 0.028, 0.097, '#3a3a44'],                          // its dark side windows
+      [-0.175, 0.115, -0.0475, 0.28, 0.008, 0.095, B],                                 // roof, windscreen to the back
+      [-0.18, 0.062, -0.0535, 0.36, 0.004, 0.107, '#c9ccd2'],                          // chrome strip
+      [0.176, 0.035, -0.0405, 0.006, 0.014, 0.02, HEAD], [0.176, 0.035, 0.0205, 0.006, 0.014, 0.02, HEAD], [-0.182, 0.035, -0.0405, 0.006, 0.014, 0.02, TAIL], [-0.182, 0.035, 0.0205, 0.006, 0.014, 0.02, TAIL]];
+    for (const e of [-0.12, 0.115]) for (const t of [-0.054, 0.038]) r.push([e - 0.022, 0, t, 0.044, 0.04, 0.016, TYRE]);
     return r;
   }
   function vehicleBoxes(kind, color) {

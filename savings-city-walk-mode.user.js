@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.53
+// @version      1.54
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -2675,20 +2675,21 @@
           #sc-walk-ui .cross:after{top:6px;left:0;height:2px;width:14px}
           #sc-walk-ui .stop{position:absolute;right:16px;top:16px;pointer-events:auto;border:0;border-radius:10px;padding:8px 14px;font:inherit;background:#fff;color:#223;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.3)}
           #sc-walk-ui .sc-note{position:absolute;left:50%;top:calc(50% + 22px);transform:translateX(-50%);white-space:nowrap;font:500 11px/1.3 system-ui,sans-serif;color:rgba(255,255,255,.9);background:rgba(20,30,45,.3);padding:1px 6px;border-radius:4px;text-shadow:0 1px 1px rgba(0,0,0,.6);opacity:0;transition:opacity .4s}
-          #sc-walk-ui .pad{position:absolute;left:24px;bottom:104px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.5);pointer-events:auto;touch-action:none;display:none}
+          #sc-walk-ui .pad{position:absolute;left:24px;bottom:130px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.5);pointer-events:auto;touch-action:none;display:none}
           #sc-walk-ui .pad i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:rgba(255,255,255,.7)}
           #sc-walk-ui.touch .pad{display:block}
-          #sc-walk-ui .bar{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(100vw,920px);height:78px;display:flex;gap:4px;padding:5px;box-sizing:border-box;
+          #sc-walk-ui .bar{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(100vw,1180px);height:104px;display:flex;gap:5px;padding:6px;box-sizing:border-box;
             background:repeating-linear-gradient(45deg,#4b4740 0 3px,#433f39 3px 6px),#47433c;border-top:3px solid #6d675d;box-shadow:0 -2px 10px rgba(0,0,0,.5);
-            font:900 12px/1 Impact,'Arial Black','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#c9c2b4}
+            font:600 15px/1 Bahnschrift,'DIN Alternate','DIN Condensed','Roboto Condensed','Segoe UI',system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#c9c2b4}
+          #sc-walk-ui .bar .lbl{white-space:nowrap}
           #sc-walk-ui .bar>div{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 10px;
             background:#2e2b27;border:2px solid;border-color:#1c1a17 #6d675d #6d675d #1c1a17;min-width:0}
-          #sc-walk-ui .bar .big{font-size:36px;line-height:1;color:#d2241b;text-shadow:2px 2px 0 #000,0 0 6px rgba(255,40,20,.35);letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
-          #sc-walk-ui .bar .wpn{flex:1.6}#sc-walk-ui .bar .wpn .big{font-size:22px;color:#e8c33a;text-shadow:2px 2px 0 #000;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+          #sc-walk-ui .bar .big{font-size:50px;font-weight:700;line-height:1;color:#d2241b;text-shadow:2px 2px 0 #000,0 0 6px rgba(255,40,20,.35);letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+          #sc-walk-ui .bar .wpn{flex:1.6}#sc-walk-ui .bar .wpn .big{font-size:30px;color:#e8c33a;text-shadow:2px 2px 0 #000;max-width:100%;overflow:hidden;text-overflow:ellipsis}
           #sc-walk-ui .bar .hp{flex:1}#sc-walk-ui .bar .hp.low .big{animation:sc-hp-blink .6s steps(2) infinite}
           @keyframes sc-hp-blink{50%{color:#ff6a4a}}
-          #sc-walk-ui .bar .face{flex:0 0 62px;padding:0;background:#1d1b18}
-          #sc-walk-ui .face svg{width:52px;height:60px}
+          #sc-walk-ui .bar .face{flex:0 0 82px;padding:0;background:#1d1b18}
+          #sc-walk-ui .face svg{width:70px;height:81px}
           #sc-walk-ui .face .skin{fill:#c88a5e;stroke:#3a2517;stroke-width:1}#sc-walk-ui .face .hair{fill:#5a3a22}
           #sc-walk-ui .face .eyes rect{fill:#fff}#sc-walk-ui .face .eyes .pupil{fill:#2a1a10;animation:sc-glance 5s steps(1) infinite}
           @keyframes sc-glance{0%{transform:none}40%{transform:translateX(-2px)}50%{transform:none}80%{transform:translateX(2px)}90%{transform:none}}
@@ -2702,16 +2703,16 @@
           #sc-walk-ui .face.dead .eyes{display:none}#sc-walk-ui .face.dead .x{display:inline}
           #sc-walk-ui .face.ouch .brow{transform:translateY(-2px)}#sc-walk-ui .face.ouch .eyes rect{height:5px}
           #sc-walk-ui .bar .slots{flex:1.2}
-          #sc-walk-ui .slots .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:3px 9px;font-size:17px;color:#6a6358}
+          #sc-walk-ui .slots .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px 12px;font-size:22px;font-weight:700;color:#6a6358}
           #sc-walk-ui .slots .grid .has{color:#e8c33a}#sc-walk-ui .slots .grid .on{color:#fff;text-shadow:0 0 6px #ffd84a}
-          #sc-walk-ui .bar .kills{flex:.9}
-          #sc-walk-ui .bar .keyhint{position:absolute;right:6px;top:-26px;padding:3px 8px;border:0;border-radius:6px;pointer-events:auto;cursor:pointer;
+          #sc-walk-ui .bar .kills{flex:1.3}
+          #sc-walk-ui .bar .keyhint{position:absolute;right:6px;top:-30px;padding:3px 8px;border:0;border-radius:6px;pointer-events:auto;cursor:pointer;
             background:rgba(20,22,30,.6);color:#fff;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:0;text-transform:none}
           #sc-walk-ui .help{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,760px);max-height:calc(100vh - 140px);overflow:auto;box-sizing:border-box;
             padding:18px 22px;background:rgba(20,22,30,.88);border:2px solid #6d675d;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;pointer-events:auto;
             columns:2 300px;column-gap:28px}
           #sc-walk-ui.help-open .help{display:block}
-          #sc-walk-ui .help h3{margin:0 0 6px;font:900 15px/1.2 Impact,'Arial Black',sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#e8c33a;break-after:avoid}
+          #sc-walk-ui .help h3{margin:0 0 6px;font:700 16px/1.2 Bahnschrift,'DIN Alternate','DIN Condensed','Roboto Condensed','Segoe UI',system-ui,sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#e8c33a;break-after:avoid}
           #sc-walk-ui .help section{break-inside:avoid;margin-bottom:14px}
           #sc-walk-ui .help .row{display:flex;gap:10px;align-items:baseline;padding:2px 0;font-weight:500;font-size:13px}
           #sc-walk-ui .help .k{flex:0 0 118px;text-align:right}

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – drive a car (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.8
+// @version      1.9
 // @description  In walk mode, walk up to a car and press E: the driver runs off and you drive it (W/S gas and brake, A/D steer, Shift handbrake, Space the Tesla jump (a barrel roll on rocket thrusters, like the app's selected car), E to get out; the camera follows behind the car). Bump into other cars, run people over; buildings, trees, lamps and fountains stop you.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -47,8 +47,9 @@
 
   // ---- settings (tiles, seconds; 1 tile ≈ 20 m, so 1 tile/s ≈ 72 km/h) ----
   const ENTER_DISTANCE = 0.2;      // how close you must be to a car's body to get in (any side, front or back)
-  const MAX_SPEED = 80 / 72;       // top speed: 80 km/h (a slider in the core's settings: 40 … 200)
-  const maxSpeed = () => ((window.scCore && window.scCore.settings && window.scCore.settings.get('carTopSpeed')) || 80) / 72;
+  const MAX_SPEED = 80 / 72;       // top speed: 80 km/h (a slider in the core's settings: 40 … 80, the limit for every vehicle)
+  const maxSpeed = () => Math.min(80, (window.scCore && window.scCore.settings && window.scCore.settings.get('carTopSpeed')) || 80) / 72;
+  const NO_STEAL = new Set(['police', 'ambulance', 'firetruck', 'hearse']);   // the app's kinds you can't get into
   const MAX_REVERSE = 25 / 72;     // 25 km/h backwards
   const ENGINE = 0.8;              // acceleration from standstill (less and less towards top speed: 0–80 in about 4 s)
   const BRAKE = 1.6;               // braking with S (80 → 0 in about 0.7 s)
@@ -85,7 +86,7 @@
   // ---------- roads (ground height) ----------
   let segs = null;                 // per tile: road lines [ax, az, bx, bz]
   whenCore((c) => c.onCity((d) => { try { buildRoads(d.roads); } catch (e) { console.warn('[drive] roads', e); } }));
-  whenCore((c) => c.settings && c.settings.define({ id: 'carTopSpeed', label: 'Topsnelheid auto (zelf rijden)', min: 40, max: 200, step: 10, value: 80, format: (v) => `${v} km/u` }));
+  whenCore((c) => c.settings && c.settings.define({ id: 'carTopSpeed', label: 'Topsnelheid auto (zelf rijden)', min: 40, max: 80, step: 10, value: 80, format: (v) => `${v} km/u` }));
   function buildRoads(keys) {
     segs = new Map();
     for (const k of keys) {
@@ -229,6 +230,7 @@
       if (!c || c.scTaken || c.scBurst || c.scFlat || !Number.isFinite(c.x)) return;
       const proxy = proxies.get(i); if (!proxy) return;
       const kind = proxy.userData.car && proxy.userData.car.kind;
+      if (NO_STEAL.has(kind)) return;                             // police cars can't be stolen (the services' ambulance, hearse … aren't offered at all)
       out.push({ d: gap(c.x, c.z, c.heading), traffic: c, index: i, proxy, police: kind === 'police' });
     });
     // your own cars (wherever they stand: road, sidewalk, grass) go first, before traffic passing by
@@ -443,7 +445,7 @@
     if (!speedEl) {
       speedEl = document.createElement('div');
       speedEl.id = 'sc-drive-speed';
-      speedEl.style.cssText = 'position:fixed;right:18px;bottom:118px;z-index:10000;pointer-events:none;font:700 22px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);text-align:right';
+      speedEl.style.cssText = 'position:fixed;right:18px;bottom:146px;z-index:10000;pointer-events:none;font:700 22px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);text-align:right';
       document.body.appendChild(speedEl);
     }
     speedEl.style.display = v === null ? 'none' : '';

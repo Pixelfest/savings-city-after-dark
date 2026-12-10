@@ -10,7 +10,7 @@
 | residents | `window.scResidents` = `{ hit, knockDown, behead, gib, gibAround, alarm, blast, people, ignite, igniteAround, burning, skin, … }`. Since 2.0 `people` = the app's pedestrians + ours (a fresh array), and every call that takes a person accepts the **object or the id** (`hit().index` is the id, stable over time; see "People" below) |
 | drive | uses `scWalk.setDriver` / `onKey` / `setHelp` / `note` / `parkedCars`; takes traffic cars (`car.scTaken = true`, held and proxy hidden); `window.scDrive` = `{ driving, car, getIn, getOut, place }` (camera always behind the car; `car.jumping` during the Tesla jump: Space, the app's barrel roll – `startBarrelRoll`, 1.2 s, 0.16 up, one roll around the length – redone on our own car mesh; Shift is the handbrake) |
 | billboard | shootable via `scWalk.addTarget`, listens to `sc:blast`; `window.scBillboard` = `{ tilesLeft, postsLeft, center }` |
-| cops | `window.scCops` = `{ hearts, dead, officers, cars, spawnCar, hurt, burgers, skin, freeze, placeAt, ignite }` |
+| cops | `window.scCops` = `{ hearts, dead, officers, cars, spawnCar, hurt(n), burgers, skin, freeze, placeAt, ignite }`. Hearts are fractional (cops 1.21): a bullet 1, a car hitting you (`carHits`, traffic and the services' vehicles) `CAR_HURT` 15–40 % by speed, an `sc:blast` up to `BLAST_HURT` 50 % falling off to `BLAST_REACH` × knock |
 | flamethrower | registers weapon `flamethrower` (`auto: true`, fires every 0.05 s while held); its fire blobs are one InstancedMesh (unlit); sets residents in a cone along the stream alight (`scResidents.ignite`) |
 | rocket launcher | registers weapon `rocket` with walk mode; every explosion is `scCore.damage({ kind: 'blast', … })`; while it's the selected weapon (`scWalk.weapon`), cuts the building under the crosshair ahead (`scBuildings.prepare` / `expect(p, r, { dir, prio: 'aim' })`), and again when it fires (`prio: 'fire'`) |
 | black hole | registers weapon `blackhole` (key 7); takes people via `scResidents.skin(p, 'blackhole')` / `scCops.skin(i, 'blackhole')`, traffic cars (`scBurst`, proxy hidden, moved off the map like drive's `hideGhost`), props via `scWalk.takeProp`; buildings via `scBuildings.well`; `window.scBlackhole` test hooks |
@@ -60,7 +60,7 @@ height restored), `onKey(fn(code, e) → handled)` sees keys first (not Escape),
 `note(text, ms)` (the small notice), `parkedCars()`.
 Walk mode 1.51: status bar + help screen (I). `setHelp` now only feeds the help screen; `addHelp(text)`
 adds keys to it ('key: action · key: action'); `setHealth(value, max)` (null = none) drives the
-bar's health and face – cops call it and hide their hearts when it exists. *FTE bespaard* = every `sc:kill`, officers included.
+bar's health and face – cops call it and hide their hearts when it exists. *FTE bespaard* = every `sc:kill`, officers included. Bar font: Bahnschrift (Windows), DIN, Roboto Condensed …, 104 px high (walk mode 1.54).
 Traffic `car.parked` is a countdown in seconds
 (Infinity = held for good); a car stands still while it's set.
 Traffic avoids a car by its street, not its position: it queues behind cars on the same

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – services
 // @namespace    savings-city-tweaks
-// @version      1.0
+// @version      1.1
 // @description  Life around the public buildings: cars come and go at the petrol stations and car parks, people walk in and out. Ambulances, fire engines, a police patrol and a refuse lorry drive round the city; wound someone and an ambulance comes with its siren on and takes them away; now and then a hearse fetches the dead.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -36,8 +36,8 @@
   // ---------- settings ----------
   const LANE = 0.075;             // right-hand lane: this far right of the road line (the app's lane offset)
   const ROAD_Y = 0.04;            // vehicles stand on the asphalt
-  const SPEED = 1.1;              // tiles per second, normal driving (the app's cars about 1–2)
-  const SPEED_SIREN = 2.0;        // with the siren on
+  const SPEED = 0.95;             // tiles per second, normal driving (1 tile/s ≈ 72 km/h)
+  const SPEED_SIREN = 80 / 72;    // with the siren on: the limit for every vehicle, 80 km/h (the core's maxSpeed)
   const SPEED_LOT = 0.35;         // on a lot, in and out of a bay
   const ACCEL = 1.0, BRAKE = 2.5; // tiles/s²
   const KEEP_GAP = 0.32;          // brakes for a car this far ahead in its lane (car length 0.22)
@@ -244,7 +244,7 @@
     return lightG;
   }
   // the vehicle's size (half length, height, half width) for hit tests and braking
-  const sizeOf = (kind) => kind === 'hearse' ? [0.155, 0.13, 0.055] : (kind === 'ambulance' || kind === 'firetruck' || kind === 'garbage' || kind === 'van' || kind === 'tanker' ? [0.19, 0.22, 0.06] : [0.115, 0.13, 0.055]);
+  const sizeOf = (kind) => kind === 'hearse' ? [0.185, 0.13, 0.055] : (kind === 'ambulance' || kind === 'firetruck' || kind === 'garbage' || kind === 'van' || kind === 'tanker' ? [0.19, 0.22, 0.06] : [0.115, 0.13, 0.055]);
 
   // ---------- vehicles ----------
   // { id, kind, role ('visitor' | 'ambulance' | 'fire' | 'police' | 'garbage'), mesh, x, z, h, speed,
@@ -342,6 +342,7 @@
         if (v.offWant > 0 && oncoming) want = Math.min(want, 0.1); // half out, something coming: hold
       }
     } else v.offWant = 0;
+    want = Math.min(want, SPEED_SIREN);                             // 80 km/h at most
     if (v.speed < want) v.speed = Math.min(want, v.speed + ACCEL * dt); else v.speed = Math.max(want, v.speed - BRAKE * 1.6 * dt);
     let step = v.speed * dt;
     while (step > 0 && lg.i < lg.pts.length) {
@@ -608,7 +609,7 @@
     const ok = run(v, st, () => v.tasks.push({ type: 'call', fn: () => {
       if (role !== 'ambulance') { v.siren = false; v.flash = false; }
       const away = v.at && legsAway(v.at); if (!away) { removeVehicle(v); return; }
-      if (speed || v.siren) for (const lg of away) lg.max = v.siren ? SPEED_SIREN : speed;
+      if (speed || v.siren) for (const lg of away) lg.max = v.siren ? SPEED_SIREN : speed;   // (never above SPEED_SIREN)
       v.tasks.unshift({ type: 'drive', legs: away }, { type: 'call', fn: () => removeVehicle(v) });
     } }));
     if (!ok) { removeVehicle(v); return false; }

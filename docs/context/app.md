@@ -94,6 +94,9 @@ things by their shape/strings.
 - **Traffic cars** (in the core, `traffic()`): the app moves cars with `traffic.cars.forEach(...)` every frame; hooking
   `Array.prototype.forEach` reveals the array (objects with `base`, `heading`, `from`, `to`, `speed`,
   `boost`, `parked`, `x`, `z`, `s`). Setting `car.parked = Infinity; car.speed = 0` stops one.
+  Its cruise speed is `1.29 × boost` (or `base`), up to 2× on highways; the core (1.15) caps every car at
+  80 km/h (`MAX_KMH`; 1 tile ≈ 20 m, 1 tile/s ≈ 72 km/h) with a clamping setter on `car.speed` (`capSpeed`,
+  `car.scCapped`); `scCore.maxSpeed()` is the limit in tiles/s (services, drive use it too).
   Car i's 3D proxy is the object with `userData.car.index === i` (its `matrixWorld` is copied into
   the car batch every frame; scaling the proxy hides/squashes the car). Batches: `InstancedMesh`
   with `userData.cars` (array of car indices).

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.20
+// @version      1.21
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -44,6 +44,11 @@
 
   // ---- settings (tiles; 1 tile ≈ 20 m) ----
   const HEARTS = 10;
+  // Health is HEARTS (a bullet takes one: 10 %); cars and explosions take a share of it, never all of it at once:
+  const CAR_HURT = [0.15, 0.4];   // hit by a car: 15 % (walking pace) … 40 % (80 km/h)
+  const CAR_HURT_GAP = 1.2;       // seconds before the same car can hurt you again
+  const BLAST_HURT = 0.5;         // an explosion right next to you: 50 %, less further away…
+  const BLAST_REACH = 1.6;        // …down to nothing at this × its knock-down reach (at least 0.5 tiles)
   const SHOTS_TO_KILL = 3;         // body shots an officer takes (a head shot: one)
   const FLINCH = 0.8;              // seconds an officer's next shot waits after being hit
   const CAR_HITS = 5;              // bullets before a police car is dead (stops) …
@@ -637,9 +642,11 @@
     heartEls.forEach((el, i) => el.classList.toggle('lost', i >= hearts));
     ui.querySelector('.hearts').style.display = w && w.walking && enabled() && !w.setHealth ? 'flex' : 'none';
   }
-  function hurt() {
-    if (dead || !W().walking || !enabled()) return;
-    hearts = Math.max(0, hearts - 1);
+  // n hearts (1 = a bullet); fractions for cars and explosions (the status bar shows a percentage)
+  function hurt(n = 1) {
+    if (dead || !W().walking || !enabled() || !(n > 0)) return;
+    hearts = Math.max(0, Math.round((hearts - n) * 100) / 100);
+    if (hearts < 0.05) hearts = 0;
     buildUi(); drawHearts();
     hurtEl.style.transition = 'none'; hurtEl.style.opacity = '1';
     requestAnimationFrame(() => { hurtEl.style.transition = 'opacity .45s'; hurtEl.style.opacity = '0'; });
@@ -650,7 +657,7 @@
   function heal() {
     hearts = Math.min(HEARTS, hearts + 1);
     drawHearts();
-    const el = heartEls[hearts - 1];
+    const el = heartEls[Math.ceil(hearts) - 1];
     if (el) { el.classList.remove('gained'); void el.offsetWidth; el.classList.add('gained'); }
     chomp();
   }
@@ -910,6 +917,36 @@
     drawHearts();
   });
 
+  // ---------- cars and explosions hurt you (a share of your health, never all of it at once) ----------
+  const carHitAt = new Map();      // car (or 'sv' + id for the services' vehicles) → when it last hurt you
+  function carHits(pl, now) {
+    if (window.scDrive && window.scDrive.driving) return;          // in a car yourself
+    const list = [];
+    const c = window.scCore, tr = c && c.traffic ? c.traffic() : null;
+    if (Array.isArray(tr)) for (const car of tr) if (car && Number.isFinite(car.x) && !car.scTaken) list.push({ key: car, x: car.x, z: car.z, h: car.heading, v: Math.abs(car.speed || 0), hl: 0.12, hw: 0.06 });
+    const sv = window.scServices;
+    if (sv) for (const v of sv.vehicles) if (!v.dead) list.push({ key: 'sv' + v.id, x: v.x, z: v.z, h: v.h, v: v.speed, hl: v.kind === 'hearse' ? 0.2 : 0.19, hw: 0.065 });
+    for (const o of list) {
+      if (o.v < 0.12) continue;                                    // standing or creeping: no harm
+      if (carHitAt.size > 400) carHitAt.clear();
+      const dx = pl.x - o.x, dz = pl.z - o.z, f = dx * Math.cos(o.h) + dz * Math.sin(o.h), side = -dx * Math.sin(o.h) + dz * Math.cos(o.h);
+      if (Math.abs(f) > o.hl + 0.03 || Math.abs(side) > o.hw + 0.03) continue;
+      const last = carHitAt.get(o.key);
+      if (last && now - last < CAR_HURT_GAP * 1000) continue;
+      carHitAt.set(o.key, now);
+      const share = CAR_HURT[0] + (CAR_HURT[1] - CAR_HURT[0]) * Math.min(1, o.v / (80 / 72));
+      hurt(share * HEARTS);
+    }
+  }
+  window.addEventListener('sc:blast', (e) => {
+    const b = e.detail || {}, w = W();
+    if (!w || !w.walking || dead || !enabled() || !Number.isFinite(b.x) || !Number.isFinite(b.z) || b.source === 'yuletide') return;
+    const reach = Math.max(0.5, (Number(b.knock) || 0) * BLAST_REACH), d = Math.hypot(w.player.x - b.x, w.player.z - b.z);
+    if (d >= reach) return;
+    const share = BLAST_HURT * (1 - d / reach) ** 1.5;
+    if (share >= 0.02) hurt(share * HEARTS);
+  });
+
   // ---------- loop ----------
   function frame(dt) {
     const w = W();
@@ -918,6 +955,7 @@
     if (lastPl && dt > 0) plSpeed = plSpeed * 0.8 + 0.2 * Math.hypot(pl.x - lastPl.x, pl.z - lastPl.z) / dt;
     lastPl = { x: pl.x, z: pl.z };
     try { step(dt, performance.now()); } catch (e) { warnOnce('[cops]', e); }
+    try { carHits(pl, performance.now()); } catch (e) { warnOnce('[cops] cars', e); }
     try { stepBurgers(dt); } catch (e) { warnOnce('[cops] burgers', e); }
   }
   // the loop runs every frame: a repeating error is logged once, not 60 times a second
@@ -931,7 +969,7 @@
   whenCore((c) => c.onFrame(frame));
   window.scCops = { get hearts() { return hearts; }, get dead() { return dead; }, officers: () => cops.map((c) => ({ x: c.x, z: c.z, state: c.state, head: !!c.head, burning: !!c.burn })),
     cars: () => cars.map((c) => ({ own: !!c.car.own, driving: !!c.driving, x: c.car.x, z: c.car.z, wreck: !!c.car.wreck })), spawnCar: () => spawnCar(),
-    hurt: () => hurt(), skin: (i, cause) => skinOfficer(i, cause), freeze: (i) => freezeOfficer(i), placeAt: (x, z, h) => placeOfficer(x, z, h),
+    hurt: (n) => hurt(n), skin: (i, cause) => skinOfficer(i, cause), freeze: (i) => freezeOfficer(i), placeAt: (x, z, h) => placeOfficer(x, z, h),
     // set officer i (as in officers()) on fire; the fire came from (fromX, fromZ)
     ignite: (i, fromX, fromZ) => ignite(cops[i], fromX, fromZ),
     burgers: () => burgers.map((b) => ({ x: b.x, z: b.z })) };
