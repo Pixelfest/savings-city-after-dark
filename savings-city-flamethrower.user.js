@@ -39,7 +39,7 @@
   const CONE = [0.03, 0.12];       // radius of the cone that sets people alight: at the nozzle, at full range
   const IGNITE_CHANCE = 0.6;       // per shot, for someone in the cone
   const CAR_HEAT = 0.5;            // seconds of flame on a car before it catches fire (it explodes a few seconds later)
-  const TREE_HEAT = 0.4;           // seconds of flame on a tree's crown before it catches fire (walk mode 1.50: igniteProp)
+  const TREE_HEAT = 0.4;           // seconds of flame on a tree's crown before it catches fire (walk mode 1.53: igniteProp)
   const MAX_BLOBS = 600;
   const SMOKE = true;              // black smoke from the end of the stream
   const VOLUME = 0.5;

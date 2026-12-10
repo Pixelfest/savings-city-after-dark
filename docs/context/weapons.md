@@ -193,7 +193,7 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   `pop()`, `balloons` (t, position, feet height, R), `heaps`. A real headless click with the weapon
   selected (`keyboard.press('Digit9')`) fires too.
 
-## Bullet counts, burning and exploding trees (walk mode 1.50, cops 1.19, flamethrower 1.5)
+## Bullet counts, burning and exploding trees (walk mode 1.53, cops 1.20, flamethrower 1.5)
 
 - **Cars** (`damageCar(car, hits)`): hits 1 … `CAR_HITS` − 1 make a traffic car flee (boost). Hit
   `CAR_HITS` (5) kills it: `st.dead`, `parked = Infinity`, steam from the bonnet for 20 s, the people

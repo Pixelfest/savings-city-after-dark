@@ -2,7 +2,7 @@
 
 How the app works inside (no source code: everything comes from its minified bundles) and how the
 scripts hook into it. One file per topic in `docs/context/`; read the ones your change touches.
-Add new findings to the matching file and keep it current.
+Add new findings to the matching file, briefly, and keep it current.
 
 | File | Read it when you… |
 |---|---|

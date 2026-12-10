@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.13
+// @version      1.14
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -59,6 +59,8 @@
  *   'hideAppUi': the app's own panels on the left (totals, project list) and at the bottom (new
  *   project, roads, water) are gone, clicking a building opens no details (view.callbacks.onSelect
  *   is wrapped) and the keys 1–9 (the bottom bar's tools) do nothing outside walk mode.
+ *   'stadstour' (on by default; off after a reload): the app's Stadstour (its tour button at the top
+ *   right, the T key, "Vanzelf starten" and the /stadstour address) is gone – see "the Stadstour" below.
  * - menu: one "Rampen" button in the app's menu for the disasters (monster, meteors, nuke):
  *   menu.add({ id, label: string | () → string, icon: '<svg …>', active: () → bool, order, onClick }),
  *   menu.update() after a script's state changed (labels, the red "something's going on" colour).
@@ -659,6 +661,9 @@
   // the app's own menus left and bottom off (see applyAppUi below)
   settings.define({ id: 'hideAppUi', label: 'Menu\'s van de app verbergen', type: 'toggle', value: false,
     help: 'Geen projectenlijst en totalen links, geen knoppen Nieuw project, Wegen en Water onder. Klikken op een gebouw opent dan geen details en de toetsen 1, 2 en 3 doen niets.' });
+  // the app's Stadstour (a guided tour of the city); the guard is further down, next to the app UI code
+  settings.define({ id: 'stadstour', label: 'Stadstour', type: 'toggle', value: true, reload: true,
+    help: 'Aan: de Stadstour-knop rechtsboven, de T-toets en "Vanzelf starten" werken zoals de app ze geeft. Uit: die zijn weg (ook het adres /stadstour doet niets). Geldt na het opnieuw laden van de pagina.' });
 
   // Where each setting goes in the popup: tabs, each with two columns of sections, in this order.
   // Settings that aren't listed go under their own `group` (or "Overig") at the end of the second
@@ -672,7 +677,7 @@
        ['Nevel (zonnestralen)', ['hazeTop', 'hazeThick', 'hazeDim', 'hazeGlow', 'hazeColor', 'hazeTint', 'hazeWind']]],
     ]],
     ['Overig', [
-      [['Scherm', ['hideAppUi']],
+      [['Scherm', ['hideAppUi', 'stadstour']],
        ['Stad', ['residents', 'cops', 'carTopSpeed']]],
       [['Vernielen', ['detail', 'buildingModel', 'hitsToCollapse', 'blood']]],
     ]],
@@ -1018,6 +1023,55 @@
   // the view turns up once the city is drawn: look for it until then (cheap), then apply
   const lookForView = setInterval(() => { if (findView()) { clearInterval(lookForView); applyAppUi(); } }, 500);
   applyAppUi(true);
+
+  // ---------- the Stadstour off (setting 'stadstour') ----------
+  // The app's tour is a route (/stadstour, reached by go('tour') from the tour button, the T key and
+  // "Vanzelf starten" after idle minutes). Off: the button and its panel are hidden with CSS; the
+  // T key is stopped before the app's listener (on window, bubbling) sees it; the tour's stored
+  // settings (localStorage 'citysaver:tour') read back with auto start off – the stored value stays
+  // as it was, so turning the setting on again brings it back; every pushState/replaceState to a
+  // /stadstour address is turned into the city's address, and a page loaded on one starts in the city.
+  // Runs at document-start, before the app reads the address and its settings.
+  const tourOff = () => settings.get('stadstour') === false;
+  const TOUR_KEY = 'citysaver:tour', TOUR_ROUTE = 'stadstour';
+  const cityAddress = (url) => {
+    if (url == null || !tourOff()) return url;
+    let u;
+    try { u = new URL(String(url), location.href); } catch { return url; }
+    const parts = u.pathname.replace(/\/$/, '').split('/');
+    if (parts[parts.length - 1] !== TOUR_ROUTE) return url;
+    parts.pop();
+    u.pathname = parts.join('/') + '/';
+    if (u.hash === '#/' + TOUR_ROUTE) u.hash = '';
+    return u.pathname + u.search + u.hash;
+  };
+  {
+    const getItem = Storage.prototype.getItem;
+    Storage.prototype.getItem = function (key) {
+      const v = getItem.call(this, key);
+      if (key !== TOUR_KEY || !tourOff()) return v;
+      let o = null;
+      try { o = JSON.parse(v); } catch {}
+      return JSON.stringify(Object.assign({}, o && typeof o === 'object' ? o : {}, { auto: false }));
+    };
+    const pushState = history.pushState, replaceState = history.replaceState;
+    history.pushState = function (state, title, url) { return pushState.call(this, state, title, cityAddress(url)); };
+    history.replaceState = function (state, title, url) { return replaceState.call(this, state, title, cityAddress(url)); };
+    const here = location.pathname + location.search + location.hash;
+    if (tourOff() && cityAddress(here) !== here) replaceState.call(history, history.state, '', cityAddress(here));
+  }
+  if (tourOff()) {
+    const style = document.createElement('style');
+    style.id = 'sc-hide-stadstour';
+    style.textContent = '.tour-control:has(> [aria-controls="tour-panel"]) { display: none !important; }';
+    (document.head || document.documentElement).appendChild(style);
+  }
+  window.addEventListener('keydown', (e) => {
+    if (!tourOff() || e.ctrlKey || e.metaKey || e.altKey || !/^t$/i.test(e.key)) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    e.stopPropagation();
+  }, true);
 
   // ---------- small shared helpers ----------
   const isFacade = (m) => !!(m && m.map && typeof m.customProgramCacheKey === 'function' && m.customProgramCacheKey() === 'facade');

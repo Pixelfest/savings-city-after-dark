@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.50
-// @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, Esc to stop.
+// @version      1.53
+// @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -283,7 +283,11 @@
     grid = { x0: gx0, z0: gz0, w, h, cells };
   }
 
+  // the mountains around the city (savings-city-mountains): terrain height, 0 without them
+  const hill = (x, z) => (window.scMountains ? window.scMountains.heightAt(x, z) : 0);
+
   function blocked(x, z) {
+    if (hill(x, z) > 0.05) return true;
     if (!grid) return false;
     const r = Math.ceil(RADIUS / CELL);
     const ci = Math.floor((x - grid.x0) / CELL), cj = Math.floor((z - grid.z0) / CELL);
@@ -368,13 +372,16 @@
     const dz = (-Math.cos(yaw) * f - Math.sin(yaw) * s) * sp;
     // slide along walls: try each axis separately (landed inside a wall: free until you're out)
     const px = pos.x, pz = pos.z;
-    const free = flying || blocked(pos.x, pos.z);
-    if (free || !blocked(pos.x + dx, pos.z)) pos.x += dx;
-    if (free || !blocked(pos.x, pos.z + dz)) pos.z += dz;
+    const stuck = !flying && blocked(pos.x, pos.z);
+    const can = (x, z) => (flying ? hill(x, z) < eye - 0.05 : stuck || !blocked(x, z));
+    if (can(pos.x + dx, pos.z)) pos.x += dx;
+    if (can(pos.x, pos.z + dz)) pos.z += dz;
     gunMotion.dt = dt; gunMotion.moved = Math.hypot(pos.x - px, pos.z - pz);
     const climb = (0.4 + CLIMB_RATE * eye) * dt;
     if (keys.has('KeyR')) eye = Math.min(MAX_EYE, eye + climb);
     if (keys.has('KeyF')) eye = Math.max(topDown ? 0.5 : 0.03, eye - climb);
+    const ground = hill(pos.x, pos.z);
+    if (ground > 0) eye = Math.max(eye, ground + 0.1);
 
     const el = renderer.domElement;
     cam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
@@ -714,6 +721,7 @@
     walking = true;
     window.dispatchEvent(new CustomEvent('sc:walk', { detail: { walking: true } }));
     showUi(true);
+    flash('Druk op I voor alle toetsen', 3000);
     if (usingMouse) lockMouse();
   }
 
@@ -751,6 +759,10 @@
   let drag = null;   // touch: look by dragging
   let wheelAcc = 0, wheelAt = 0;
   let driver = null;                     // { step(dt, keys, look) → { x, z, eye, yaw, pitch, roll?, cam? } } – see setDriver
+  // on-screen UI (section 6)
+  let ui = null, flashEl = null, flashTimer = 0, helpOpen = false, driveHelp = null, kills = 0;
+  const health = { value: null, max: 100, ouchUntil: 0 };
+  const extraHelp = [];
   const driverLook = { x: 0, y: 0 };     // mouse movement since the driver's last step
   let walkEye = 0;                       // eye height on foot, kept while driving
   const keyHooks = [];
@@ -778,6 +790,7 @@
     if (!walking) return;
     if (e.code !== 'Escape' && keyHooks.some((fn) => { try { return fn(e.code, e); } catch (err) { console.warn('[walk] key', err); return false; } })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.code === 'Escape') leave();
+    else if (e.code === 'KeyI') { if (!e.repeat) toggleHelp(); }
     else if (driver) keys.add(e.code);                                     // driving: the keys are the car's
     else if (SHOOTING && WEAPON_KEYS[e.code]) selectWeapon(WEAPON_KEYS[e.code]);
     else if (SHOOTING && e.code === 'KeyQ' && !e.repeat) cycleWeapon(1);
@@ -1564,6 +1577,7 @@
       muzzle: def.muzzle || [0, 0, -0.3], kick: def.kick ?? 1, plugin: def };
     if (def.key) WEAPON_KEYS[def.key] = def.id;
     gun = null;                                                   // build the models again, with this one
+    updateHud();
   }
   const pluginShot = {};
   function firePlugin(id) {
@@ -1618,11 +1632,21 @@
       d = d && typeof d.step === 'function' ? d : null;
       if (d && !driver) walkEye = eye; else if (!d && driver && walkEye) { eye = walkEye; pitch = 0; }   // back on your feet
       driver = d; trigger = false; keys.clear(); driverLook.x = driverLook.y = 0;
+      updateHud(); if (helpOpen) renderHelp();
     },
     get driving() { return !!driver; },
     // fn(code, event) → true when the key was used (then walk mode ignores it); not for Escape
     onKey(fn) { if (typeof fn === 'function') keyHooks.push(fn); },
-    setHelp(text) { const h = ui && ui.querySelector('.help'); if (h) { if (!h.dataset.walk) h.dataset.walk = h.textContent; h.textContent = text || h.dataset.walk; } },
+    // the keys for the help screen (I) while another script drives: 'key: action · key: action', null = walking again
+    setHelp(text) { driveHelp = text || null; if (helpOpen) renderHelp(); },
+    // extra keys another script adds to the help screen, same format
+    addHelp(text) { if (text && !extraHelp.includes(text)) extraHelp.push(text); if (helpOpen) renderHelp(); },
+    // health for the status bar (value of max; null = no health, shown as 100 %); a drop shows the hurt face
+    setHealth(value, max = 100) {
+      const v = value == null ? null : Number(value);
+      if (v != null && health.value != null && v < health.value) { health.ouchUntil = Date.now() + 700; setTimeout(updateHud, 750); }
+      health.value = v; health.max = Number(max) || 100; updateHud();
+    },
     note: (text, ms) => flash(text, ms),
     parkedCars: () => [...parkedCars.values()],
     get scene() { return appScene; },
@@ -1665,6 +1689,7 @@
     if (!WEAPONS[w] || w === weapon) return;
     weapon = w;
     flash(WEAPONS[w].name);
+    updateHud();
   }
   function cycleWeapon(step) {
     const ids = Object.keys(WEAPONS);
@@ -2625,7 +2650,15 @@
   }
 
   // ---------- 6. on-screen UI ----------
-  let ui = null, flashEl = null, flashTimer = 0;
+  // A status bar at the bottom like an old shooter (weapon, health, face, weapon slots, FTE bespaard) and a
+  // help screen with every key, shown and hidden with I. Health comes from another script
+  // (scWalk.setHealth, the cops); without one it stays at 100 %.
+  const FACE = `<svg viewBox="0 0 40 46"><path class="skin" d="M8 6 13 2h14l5 4 3 10v12l-3 9-6 6h-12l-6-6-3-9V16z"/><path class="hair" d="M8 6 13 2h14l5 4 1 6-5-3-8 2-8-2-5 3z"/>
+    <g class="eyes"><rect x="11" y="16" width="7" height="4"/><rect x="22" y="16" width="7" height="4"/><rect class="pupil" x="13" y="16.5" width="3" height="3"/><rect class="pupil" x="24" y="16.5" width="3" height="3"/></g>
+    <g class="x"><path d="M11 15l6 6M17 15l-6 6M23 15l6 6M29 15l-6 6"/></g>
+    <path class="brow" d="M10 14l8 1M22 15l8-1"/><path class="nose" d="M19 20v6h3"/>
+    <path class="m-ok" d="M14 33q6 4 12 0"/><path class="m-hurt" d="M14 34h12"/><path class="m-bad" d="M14 35q6-4 12 0"/><rect class="m-ouch" x="15" y="31" width="10" height="6" rx="2"/>
+    <g class="blood"><path d="M9 22c2 3 0 8 2 12M30 9c-1 3 1 5 0 8"/><circle cx="31" cy="29" r="1.6"/></g></svg>`;
   function showUi(on) {
     if (!ui) {
       ui = document.createElement('div');
@@ -2633,25 +2666,74 @@
       ui.innerHTML = `
         <style>
           #sc-walk-ui{position:fixed;inset:0;pointer-events:none;z-index:9999;font:600 14px/1.4 system-ui,sans-serif;color:#fff}
+          html.sc-walking #sc-bodycount{display:none!important}
           #sc-walk-ui .cross{position:absolute;left:50%;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;opacity:.8}
           #sc-walk-ui.fire .cross{animation:sc-kick .15s ease-out}
           @keyframes sc-kick{0%{transform:scale(1.8);opacity:1}100%{transform:scale(1);opacity:.8}}
           #sc-walk-ui .cross:before,#sc-walk-ui .cross:after{content:"";position:absolute;background:#fff;box-shadow:0 0 2px #000}
           #sc-walk-ui .cross:before{left:6px;top:0;width:2px;height:14px}
           #sc-walk-ui .cross:after{top:6px;left:0;height:2px;width:14px}
-          #sc-walk-ui .help{position:absolute;left:16px;bottom:16px;background:rgba(20,30,45,.6);padding:8px 12px;border-radius:10px;text-shadow:0 1px 2px #000}
           #sc-walk-ui .stop{position:absolute;right:16px;top:16px;pointer-events:auto;border:0;border-radius:10px;padding:8px 14px;font:inherit;background:#fff;color:#223;cursor:pointer;box-shadow:0 2px 6px rgba(0,0,0,.3)}
           #sc-walk-ui .sc-note{position:absolute;left:50%;top:calc(50% + 22px);transform:translateX(-50%);white-space:nowrap;font:500 11px/1.3 system-ui,sans-serif;color:rgba(255,255,255,.9);background:rgba(20,30,45,.3);padding:1px 6px;border-radius:4px;text-shadow:0 1px 1px rgba(0,0,0,.6);opacity:0;transition:opacity .4s}
-          #sc-walk-ui .pad{position:absolute;left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.5);pointer-events:auto;touch-action:none;display:none}
+          #sc-walk-ui .pad{position:absolute;left:24px;bottom:104px;width:120px;height:120px;border-radius:50%;background:rgba(255,255,255,.18);border:2px solid rgba(255,255,255,.5);pointer-events:auto;touch-action:none;display:none}
           #sc-walk-ui .pad i{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;background:rgba(255,255,255,.7)}
-          #sc-walk-ui.touch .pad{display:block}#sc-walk-ui.touch .help{display:none}
+          #sc-walk-ui.touch .pad{display:block}
+          #sc-walk-ui .bar{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:min(100vw,920px);height:78px;display:flex;gap:4px;padding:5px;box-sizing:border-box;
+            background:repeating-linear-gradient(45deg,#4b4740 0 3px,#433f39 3px 6px),#47433c;border-top:3px solid #6d675d;box-shadow:0 -2px 10px rgba(0,0,0,.5);
+            font:900 12px/1 Impact,'Arial Black','Arial Narrow',sans-serif;letter-spacing:.06em;text-transform:uppercase;color:#c9c2b4}
+          #sc-walk-ui .bar>div{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:0 10px;
+            background:#2e2b27;border:2px solid;border-color:#1c1a17 #6d675d #6d675d #1c1a17;min-width:0}
+          #sc-walk-ui .bar .big{font-size:36px;line-height:1;color:#d2241b;text-shadow:2px 2px 0 #000,0 0 6px rgba(255,40,20,.35);letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+          #sc-walk-ui .bar .wpn{flex:1.6}#sc-walk-ui .bar .wpn .big{font-size:22px;color:#e8c33a;text-shadow:2px 2px 0 #000;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+          #sc-walk-ui .bar .hp{flex:1}#sc-walk-ui .bar .hp.low .big{animation:sc-hp-blink .6s steps(2) infinite}
+          @keyframes sc-hp-blink{50%{color:#ff6a4a}}
+          #sc-walk-ui .bar .face{flex:0 0 62px;padding:0;background:#1d1b18}
+          #sc-walk-ui .face svg{width:52px;height:60px}
+          #sc-walk-ui .face .skin{fill:#c88a5e;stroke:#3a2517;stroke-width:1}#sc-walk-ui .face .hair{fill:#5a3a22}
+          #sc-walk-ui .face .eyes rect{fill:#fff}#sc-walk-ui .face .eyes .pupil{fill:#2a1a10;animation:sc-glance 5s steps(1) infinite}
+          @keyframes sc-glance{0%{transform:none}40%{transform:translateX(-2px)}50%{transform:none}80%{transform:translateX(2px)}90%{transform:none}}
+          #sc-walk-ui .face path{fill:none;stroke:#3a2517;stroke-width:1.6;stroke-linecap:round}#sc-walk-ui .face .x path{stroke:#2a1a10;stroke-width:2}
+          #sc-walk-ui .face .blood path{stroke:#b3120c;stroke-width:2}#sc-walk-ui .face .blood circle{fill:#b3120c}
+          #sc-walk-ui .face .m-ouch{fill:#5a0e0a;stroke:#3a2517}
+          #sc-walk-ui .face .x,#sc-walk-ui .face .blood,#sc-walk-ui .face [class^=m-]{display:none}
+          #sc-walk-ui .face.ok .m-ok,#sc-walk-ui .face.hurt .m-hurt,#sc-walk-ui .face.bad .m-bad,#sc-walk-ui .face.ouch .m-ouch,#sc-walk-ui .face.dead .m-bad{display:inline}
+          #sc-walk-ui .face.hurt .blood,#sc-walk-ui .face.bad .blood,#sc-walk-ui .face.dead .blood{display:inline}
+          #sc-walk-ui .face.bad .skin{fill:#b0745a}#sc-walk-ui .face.dead .skin{fill:#8d7a6a}
+          #sc-walk-ui .face.dead .eyes{display:none}#sc-walk-ui .face.dead .x{display:inline}
+          #sc-walk-ui .face.ouch .brow{transform:translateY(-2px)}#sc-walk-ui .face.ouch .eyes rect{height:5px}
+          #sc-walk-ui .bar .slots{flex:1.2}
+          #sc-walk-ui .slots .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:3px 9px;font-size:17px;color:#6a6358}
+          #sc-walk-ui .slots .grid .has{color:#e8c33a}#sc-walk-ui .slots .grid .on{color:#fff;text-shadow:0 0 6px #ffd84a}
+          #sc-walk-ui .bar .kills{flex:.9}
+          #sc-walk-ui .bar .keyhint{position:absolute;right:6px;top:-26px;padding:3px 8px;border:0;border-radius:6px;pointer-events:auto;cursor:pointer;
+            background:rgba(20,22,30,.6);color:#fff;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:0;text-transform:none}
+          #sc-walk-ui .help{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:min(92vw,760px);max-height:calc(100vh - 140px);overflow:auto;box-sizing:border-box;
+            padding:18px 22px;background:rgba(20,22,30,.88);border:2px solid #6d675d;border-radius:12px;box-shadow:0 8px 30px rgba(0,0,0,.6);display:none;pointer-events:auto;
+            columns:2 300px;column-gap:28px}
+          #sc-walk-ui.help-open .help{display:block}
+          #sc-walk-ui .help h3{margin:0 0 6px;font:900 15px/1.2 Impact,'Arial Black',sans-serif;letter-spacing:.08em;text-transform:uppercase;color:#e8c33a;break-after:avoid}
+          #sc-walk-ui .help section{break-inside:avoid;margin-bottom:14px}
+          #sc-walk-ui .help .row{display:flex;gap:10px;align-items:baseline;padding:2px 0;font-weight:500;font-size:13px}
+          #sc-walk-ui .help .k{flex:0 0 118px;text-align:right}
+          #sc-walk-ui .help kbd{display:inline-block;padding:1px 6px;border-radius:4px;background:#e9e4d8;color:#222;font:700 12px/1.3 system-ui,sans-serif;box-shadow:0 2px 0 #8b8577}
+          #sc-walk-ui .help .close{display:block;margin-top:4px;font-size:12px;opacity:.7;column-span:all;text-align:center}
         </style>
         <div class="cross"></div>
-        <div class="help">WASD / pijltjes: lopen · muis: kijken · Shift: rennen · klik: schieten (minigun, vlammenwerper, vriesstraal: ingedrukt houden) · scrollwiel / Q / 0–9: wapen · komma / punt: langzamer / sneller · R/F: hoger/lager (tot 500 m) · V: bovenaanzicht · Esc: stoppen</div>
         <button class="stop" type="button">Stoppen met lopen</button>
         <div class="sc-note"></div>
-        <div class="pad"><i></i></div>`;
+        <div class="pad"><i></i></div>
+        <div class="bar">
+          <div class="wpn"><span class="big">–</span><span class="lbl">Wapen</span></div>
+          <div class="hp"><span class="big">100%</span><span class="lbl">Gezondheid</span></div>
+          <div class="face ok">${FACE}</div>
+          <div class="slots"><div class="grid"></div><span class="lbl">Wapens</span></div>
+          <div class="kills"><span class="big">0</span><span class="lbl">FTE bespaard</span></div>
+          <button class="keyhint" type="button">I: toetsen</button>
+        </div>
+        <div class="help"></div>`;
       ui.querySelector('.stop').addEventListener('click', leave);
+      ui.querySelector('.keyhint').addEventListener('click', () => toggleHelp());
+      ui.querySelector('.help').addEventListener('click', () => toggleHelp(false));
       flashEl = ui.querySelector('.sc-note');
       // touch joystick
       const pad = ui.querySelector('.pad'), knob = pad.querySelector('i');
@@ -2671,6 +2753,56 @@
     }
     ui.style.display = on ? '' : 'none';
     ui.classList.toggle('touch', !usingMouse);
+    document.documentElement.classList.toggle('sc-walking', !!on);
+    if (!on) toggleHelp(false);
+    updateHud();
+  }
+
+  const slotOf = (code) => (/^Digit[1-9]$/.test(code) ? Number(code.slice(5)) : 0);
+  function updateHud() {
+    if (!ui) return;
+    const q = (s) => ui.querySelector(s);
+    q('.wpn .big').textContent = driver ? 'Auto' : (WEAPONS[weapon] ? WEAPONS[weapon].name : '–');
+    const slots = new Map();
+    for (const [code, id] of Object.entries(WEAPON_KEYS)) if (slotOf(code)) slots.set(slotOf(code), id);
+    q('.slots .grid').innerHTML = Array.from({ length: 9 }, (_, i) => {
+      const id = slots.get(i + 1), cls = !id ? '' : id === weapon && !driver ? 'has on' : 'has';
+      return `<span class="${cls}" title="${id && WEAPONS[id] ? WEAPONS[id].name : ''}">${i + 1}</span>`;
+    }).join('');
+    const pct = health.value == null ? 100 : Math.max(0, Math.round((health.value / health.max) * 100));
+    q('.hp .big').textContent = pct + '%';
+    q('.hp').classList.toggle('low', pct > 0 && pct <= 25);
+    const mood = pct <= 0 ? 'dead' : Date.now() < health.ouchUntil ? 'ouch' : pct >= 70 ? 'ok' : pct >= 40 ? 'hurt' : 'bad';
+    q('.face').className = 'face ' + mood;
+    q('.kills .big').textContent = kills;
+  }
+  window.addEventListener('sc:kill', () => { kills++; updateHud(); });
+
+  // "key: action · key: action" → rows
+  const helpRows = (text) => text.split(' · ').map((part) => {
+    const i = part.indexOf(': ');
+    return i < 0 ? ['', part] : [part.slice(0, i), part.slice(i + 2)];
+  });
+  const WALK_HELP = 'WASD / pijltjes: lopen · muis: rondkijken · Shift: rennen · komma / punt: langzamer / sneller · R / F: hoger / lager (tot 500 m) · V: bovenaanzicht · I: toetsen tonen / verbergen · Esc: stoppen';
+  function renderHelp() {
+    const esc = (t) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+    const keyHtml = (k) => k.split(/ \/ /).map((x) => `<kbd>${esc(x)}</kbd>`).join(' / ');
+    const section = (title, rows) => `<section><h3>${esc(title)}</h3>${rows.map(([k, a]) => `<div class="row"><span class="k">${k ? keyHtml(k) : ''}</span><span>${esc(a)}</span></div>`).join('')}</section>`;
+    let html = driveHelp ? section('Rijden', helpRows(driveHelp)) : section('Lopen', helpRows(WALK_HELP));
+    if (SHOOTING && !driver) {
+      const rows = [['klik', 'schieten (minigun, vlammenwerper, vriesstraal: ingedrukt houden)'], ['scrollwiel / Q', 'volgend wapen'], ['0', 'geen wapen']];
+      Object.entries(WEAPON_KEYS).filter(([c]) => slotOf(c)).sort((a, b) => slotOf(a[0]) - slotOf(b[0]))
+        .forEach(([c, id]) => rows.push([String(slotOf(c)), WEAPONS[id] ? WEAPONS[id].name : id]));
+      html += section('Wapens', rows);
+    }
+    if (extraHelp.length) html += section('Overig', extraHelp.flatMap(helpRows));
+    ui.querySelector('.help').innerHTML = html + '<span class="close">I of klik: sluiten</span>';
+  }
+  function toggleHelp(on = !helpOpen) {
+    helpOpen = !!on;
+    if (!ui) return;
+    if (helpOpen) renderHelp();
+    ui.classList.toggle('help-open', helpOpen);
   }
   function flash(text, ms = 900) {
     if (!flashEl) return;

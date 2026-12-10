@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – drive a car (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.7
+// @version      1.8
 // @description  In walk mode, walk up to a car and press E: the driver runs off and you drive it (W/S gas and brake, A/D steer, Shift handbrake, Space the Tesla jump (a barrel roll on rocket thrusters, like the app's selected car), E to get out; the camera follows behind the car). Bump into other cars, run people over; buildings, trees, lamps and fountains stop you.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -443,7 +443,7 @@
     if (!speedEl) {
       speedEl = document.createElement('div');
       speedEl.id = 'sc-drive-speed';
-      speedEl.style.cssText = 'position:fixed;right:18px;bottom:78px;z-index:10000;pointer-events:none;font:700 22px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);text-align:right';
+      speedEl.style.cssText = 'position:fixed;right:18px;bottom:118px;z-index:10000;pointer-events:none;font:700 22px/1 system-ui,sans-serif;color:#fff;text-shadow:0 1px 3px rgba(0,0,0,.7);text-align:right';
       document.body.appendChild(speedEl);
     }
     speedEl.style.display = v === null ? 'none' : '';
@@ -465,6 +465,7 @@
     const w = W();
     if (hook.done || !w || !w.onKey || !w.setDriver) return;
     hook.done = true;
+    if (w.addHelp) w.addHelp('E: in een auto stappen (sta ernaast)');
     w.onKey((code, e) => {
       if (code === 'KeyE') { if (!e.repeat) { if (car) getOut(); else getIn(); } return true; }
       if (!car) return false;

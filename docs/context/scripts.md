@@ -22,6 +22,7 @@
 | landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`, `scAutoLayout.park` (the city park's lot); `window.scLandmarks` = `{ list, plan, refresh, only, pumps, boom, burning, walks }` (`walks()`: the parks' paths for strollers, see people.md) |
 | snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
 | services | `scLandmarks.sites()` / `vehicle()`, `scResidents.casualties` / `collect` / `visit` / `visitNear` / `visiting` / `addRunner`, `scWalk.addTarget` / `impact`, `scCore.onCity` / `traffic` / `bits` / `smoke` / `audio`; listens to `sc:car-exploded`, `sc:pump-exploded`, `sc:blast`; `window.scServices` (see landmarks.md) |
+| mountains | one `Mesh` (`name 'sc-mountains'`, `raycast` a no-op, Lambert with cache key `sc-mountains`, so graphics leaves it alone) added to `scCore.scene`; city bounds from `scCore.view()` (`placed`, `roads`, `water` + the welcome sign); `window.scMountains` = `{ heightAt(x, z), bounds, mesh, rebuild() }`. Walk mode 1.50 reads `heightAt`: `blocked(x, z)` is true where it's over 0.05 (so cops, drive, cryo, … stop there too), flying needs `eye > heightAt + 0.05`, and the eye stays 0.1 above the slope |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
 
@@ -56,7 +57,11 @@ other kinds (fire, debris, sparks…) are still small cube meshes. Walk mode 1.2
 Walk mode 1.26: `scWalk.setDriver({ step(dt, keysHeld, mouseMove) → { x, z, eye, yaw, pitch, roll?, cam? } })`
 hands moving and the camera to another script (null gives it back; the weapon is put away, eye
 height restored), `onKey(fn(code, e) → handled)` sees keys first (not Escape), `setHelp(text|null)`,
-`note(text, ms)` (the small notice), `parkedCars()`. Traffic `car.parked` is a countdown in seconds
+`note(text, ms)` (the small notice), `parkedCars()`.
+Walk mode 1.51: status bar + help screen (I). `setHelp` now only feeds the help screen; `addHelp(text)`
+adds keys to it ('key: action · key: action'); `setHealth(value, max)` (null = none) drives the
+bar's health and face – cops call it and hide their hearts when it exists. *FTE bespaard* = every `sc:kill`, officers included.
+Traffic `car.parked` is a countdown in seconds
 (Infinity = held for good); a car stands still while it's set.
 Traffic avoids a car by its street, not its position: it queues behind cars on the same
 `from>to` street (or the next one) with a larger `s`, and overtakes parked ones when it can. `place()`
