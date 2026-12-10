@@ -55,7 +55,10 @@ other kinds (fire, debris, sparks…) are still small cube meshes. Walk mode 1.2
 Walk mode 1.26: `scWalk.setDriver({ step(dt, keysHeld, mouseMove) → { x, z, eye, yaw, pitch, roll?, cam? } })`
 hands moving and the camera to another script (null gives it back; the weapon is put away, eye
 height restored), `onKey(fn(code, e) → handled)` sees keys first (not Escape), `setHelp(text|null)`,
-`note(text, ms)` (the small notice), `parkedCars()`. Traffic `car.parked` is a countdown in seconds
+`note(text, ms)` (the small notice), `parkedCars()`.
+Walk mode 1.51: status bar + help screen (I). `setHelp` now only feeds the help screen; `addHelp(text)`
+adds keys to it ('key: action · key: action'); `setHealth(value, max)` (null = none) drives the
+bar's health and face – cops call it and hide their hearts when it exists. Kills = `sc:kill` count. Traffic `car.parked` is a countdown in seconds
 (Infinity = held for good); a car stands still while it's set.
 Traffic avoids a car by its street, not its position: it queues behind cars on the same
 `from>to` street (or the next one) with a larger `s`, and overtakes parked ones when it can. `place()`

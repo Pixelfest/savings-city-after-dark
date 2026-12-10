@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.18
+// @version      1.19
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -626,9 +626,11 @@
     diedEl.querySelector('button').addEventListener('click', () => { diedEl.style.display = 'none'; dead = false; hearts = HEARTS; drawHearts(); });
   }
   function drawHearts() {
+    const w = W();
+    if (w && w.setHealth) w.setHealth(enabled() ? hearts : null, HEARTS);   // walk mode 1.51+ shows health in its status bar
     if (!ui) return;
     heartEls.forEach((el, i) => el.classList.toggle('lost', i >= hearts));
-    ui.querySelector('.hearts').style.display = W() && W().walking && enabled() ? 'flex' : 'none';
+    ui.querySelector('.hearts').style.display = w && w.walking && enabled() && !w.setHealth ? 'flex' : 'none';
   }
   function hurt() {
     if (dead || !W().walking || !enabled()) return;
