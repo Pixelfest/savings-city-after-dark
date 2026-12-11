@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – skinner (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.10
+// @version      1.11
 // @description  Adds a sci-fi skinner to walk mode (key 5, click): whoever it hits – a resident or a police officer – loses their skin in a flash of energy: it is ripped off and sucked into the gun. The insides and bones are visible for a second, then all the parts fall in a heap on the floor, as if the skin was the only thing holding them together.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -594,4 +594,6 @@
       p.mesh.instanceMatrix.needsUpdate = true;
     }
   }
+  // compiled at load, not at the first use (core 1.16): its pools
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? [] : null)));
 })();

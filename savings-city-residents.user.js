@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.13
+// @version      2.14
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1651,6 +1651,9 @@
     return true;
   }
 
+  // compiled at load, not at the first one handed over (core 1.16): figures, blood, flames
+  whenCore((c) => c.warm && c.warm(() => (built && group ? [group] : null)));
+
   // ---------- loop ----------
   let seenVersion = 0;
   function frame(dt, t) {
@@ -1865,7 +1868,7 @@
     if (vol < 0.01) return;
     lastScream = now;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       if (audio.state === 'suspended') audio.resume();
       const a = audio, t = a.currentTime + delay;
       const f0 = p.voice || (p.voice = Math.random() < 0.55 ? rnd(780, 1150) : rnd(430, 680));

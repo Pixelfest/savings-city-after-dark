@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – solid buildings
 // @namespace    savings-city-tweaks
-// @version      1.14
+// @version      1.15
 // @description  Shared building destruction for the Savings City scripts: buildings turn into solid chunks (facade outside, concrete inside) that can be blasted into craters, collapse from an impact or be pushed over. Used by the rocket launcher, the monster and the nuke. Needs the core script.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -732,6 +732,20 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
   const plainBoxes = (boxes) => boxes.map((b) => ({ x0: b.x0, x1: b.x1, y0: b.y0, y1: b.y1, z0: b.z0, z1: b.z1, roof: b.roof, wallColor: b.wallColor,
     walls: b.walls.map((w) => ({ ax: w.ax, along: w.along, sign: w.sign, at: w.at, s0: w.s0, s1: w.s1, y0: w.y0, y1: w.y1, c: w.c, ua: w.ua, sa: w.sa, du: w.du, va: w.va, ya: w.ya, dv: w.dv })) }));
   const PRIO = { aim: 1, fire: 2 };                                // what the cutter does first: what a rocket is about to hit
+  // compiled at load, not at the first crater (core 1.16): a one-piece chunk set of a facade,
+  // its shadow material too (stand-ins take onBeforeShadow)
+  const whenCore = (fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn));
+  whenCore((c) => c.warm && c.warm(() => {
+    const bd = classes() && list()[0]; if (!bd || !scene()) return null;
+    const g = new K.Geometry();
+    g.setAttribute('position', new K.Attr(new Float32Array([0, 0, 0, 0.1, 0, 0, 0, 0.1, 0]), 3));
+    g.setAttribute('normal', new K.Attr(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), 3));
+    g.setAttribute('color', new K.Attr(new Float32Array(9).fill(1), 3));
+    g.setAttribute('uv', new K.Attr(new Float32Array(6), 2));
+    const set = addSet(g, [{ start: 0, count: 3, pivot: [0, 0, 0], state: 'still' }], facadeMat(bd), { parent: new K.Object3D() });
+    sets.delete(set);
+    return set.mesh;
+  }));
   const facadeMat = (bd) => (Array.isArray(bd.mesh.material) ? bd.mesh.material[0] : bd.mesh.material);
   // hits and collapses that waited for the cut
   function runPending(st) {

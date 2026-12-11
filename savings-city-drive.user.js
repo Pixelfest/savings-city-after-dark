@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – drive a car (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.9
+// @version      1.10
 // @description  In walk mode, walk up to a car and press E: the driver runs off and you drive it (W/S gas and brake, A/D steer, Shift handbrake, Space the Tesla jump (a barrel roll on rocket thrusters, like the app's selected car), E to get out; the camera follows behind the car). Bump into other cars, run people over; buildings, trees, lamps and fountains stop you.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -488,7 +488,15 @@
 
   // ---------- sounds (synthesised) ----------
   let audio = null, eng = null;
-  function ctx() { audio = audio || new AudioContext(); if (audio.state === 'suspended') audio.resume(); return audio; }
+  // noise made once per kind (core.noise), not at every bump
+  function driveNoise(a, key, len, shape) {
+    const c = window.scCore;
+    if (c && c.noise) return c.noise(key, len, shape);
+    const buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
+    for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (shape ? shape(i / ch.length) : 1);
+    return buf;
+  }
+  function ctx() { audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext()); if (audio.state === 'suspended') audio.resume(); return audio; }
   function engine(on) {
     if (!SOUND) return;
     try {
@@ -523,8 +531,7 @@
       o.type = 'sine'; o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(45, t + 0.18);
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25 + level * 0.4, t + 0.01); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.25);
       o.connect(g); g.connect(out(a)); o.start(t); o.stop(t + 0.27);
-      const n = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * 0.15, a.sampleRate), ch = buf.getChannelData(0);
-      for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** 3;
+      const n = a.createBufferSource(), buf = driveNoise(a, 'drive-bump', 0.15, (x) => (1 - x) ** 3);
       const ng = a.createGain(); ng.gain.value = 0.15 + level * 0.3; n.buffer = buf; n.connect(ng); ng.connect(out(a)); n.start(t);
     } catch {}
   }
@@ -532,8 +539,7 @@
   function jumpSound() {
     if (!SOUND) return;
     try {
-      const a = ctx(), t = a.currentTime, n = a.createBufferSource(), buf = a.createBuffer(1, a.sampleRate * JUMP_TIME, a.sampleRate), ch = buf.getChannelData(0);
-      for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
+      const a = ctx(), t = a.currentTime, n = a.createBufferSource(), buf = driveNoise(a, 'drive-jump', JUMP_TIME, null);
       const f = a.createBiquadFilter(), g = a.createGain();
       f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(500, t + JUMP_TIME);
       g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.3, t + 0.06); g.gain.exponentialRampToValueAtTime(0.06, t + JUMP_TIME * 0.5);

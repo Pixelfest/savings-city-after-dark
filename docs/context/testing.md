@@ -62,10 +62,12 @@ finished buildings facing north (gx 1, 5, 10; hours saved 12 / 40 / 130 → abou
   js, then `--do` js right after `reseed()`, screenshots at `--at` game seconds, `report.json`
   (events `sc:shot`, `sc:kill`, `sc:blast`, `sc:car-exploded`, deaths, the action's result).
 - Measured (core, walk mode, residents, cops; headless): ready at frame ~25 (a few seconds). A
-  `scResidents.blast(5, 0.2, 0.6, 2.5, 8, 0.3)` at the north row after `reseed()`: 4 deaths on every
-  run with seed 1 (6 runs), the same positions 1 s later in about two runs out of three – some
+  `scResidents.blast(5, 0.2, 0.6, 2.5, 8, 0.3)` at the north row after `reseed()`: 5 deaths on every
+  run with seed 1 (4 before core 1.16: cached sound noise draws no `Math.random` now), the same positions 1 s later in about two runs out of three – some
   per-frame randomness still depends on timing (not found yet: no `Math.random` calls outside
   frames are left, and `performance.now` is a counter). Compare counts and events, not pixels.
+  Core's shader warm-up runs ~3 s after ready (≈15–25 s in SwiftShader): an action before it may
+  still compile mid-run; `scCore.warmStats()` shows whether it ran.
 
 **The big test city (`/big-test-city`, since 9 Dec 2026)** – `local/big-city.js` builds, once at
 server start, four copies of the main city (`--city`) in a 2 × 2 grid: each copy shifted by the

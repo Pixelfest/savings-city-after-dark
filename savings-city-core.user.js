@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.15
+// @version      1.16
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -37,7 +37,11 @@
  *   No car drives faster than MAX_KMH (fleeing, on a call, on the highway): each car's speed is
  *   capped where the app sets it. maxSpeed() gives that limit in tiles per second for other scripts.
  * - sound: out(ctx) gives a gain node that follows the app's sound button (mute + volume);
- *   audio() one shared AudioContext.
+ *   audio() one shared AudioContext (made at the first click or key press; onAudio(fn(ctx)) runs
+ *   then), noise(key, seconds, shape) a white-noise buffer kept per key.
+ * - compile(root, camera, lightsScene): compiles what's in root for the screen and for render targets.
+ * - warm(fn(K) → objects | null): what a script will draw later, compiled a few seconds after
+ *   load so the first bang doesn't wait for the GPU driver (null: not ready, asked again later).
  * - onFrame(fn): one requestAnimationFrame loop for everyone; fn(dt, now), dt in seconds (at most
  *   0.1). Errors are caught per callback (and reported once).
  * - smoke(kind, x, y, z, opts): smoke and dust ('dust', 'blacksmoke', 'smoke') as solid low-poly
@@ -243,13 +247,147 @@
     }
     return g;
   }
+  // The shared AudioContext is made on the first click or key press (a browser only lets sound
+  // start after one; walk mode starts with a click), so the first bang doesn't pay for it. Then the
+  // onAudio(fn(ctx)) callbacks run: scripts build their noise buffers there.
   let audioCtx = null;
+  const audioFns = [];
   function audio() {
-    audioCtx = audioCtx || new AudioContext();
+    if (!audioCtx) {
+      audioCtx = new AudioContext();
+      for (const fn of audioFns) { try { fn(audioCtx); } catch (e) { console.warn('[core] audio', e); } }
+    }
     if (audioCtx.state === 'suspended') audioCtx.resume();
     return audioCtx;
   }
+  function onAudio(fn) { if (typeof fn !== 'function') return; audioFns.push(fn); if (audioCtx) try { fn(audioCtx); } catch (e) { console.warn('[core] audio', e); } }
+  for (const ev of ['pointerdown', 'keydown', 'touchstart']) {
+    window.addEventListener(ev, function first() {
+      for (const e of ['pointerdown', 'keydown', 'touchstart']) window.removeEventListener(e, first, true);
+      try { audio(); } catch (e) { /* no sound */ }
+    }, true);
+  }
+  // noise(key, seconds, shape): white noise of that length, times shape(x) (x 0…1 along it) – or
+  // shape = { fill(samples) } for other noise – made
+  // once per key and kept (building one costs a few ms each bang)
+  const noiseBufs = new Map();
+  function noise(key, seconds, shape) {
+    const a = audio();
+    let b = noiseBufs.get(key);
+    if (b && b.sampleRate === a.sampleRate) return b;
+    b = a.createBuffer(1, Math.max(1, Math.floor(a.sampleRate * seconds)), a.sampleRate);
+    const ch = b.getChannelData(0), n = ch.length;
+    if (shape && shape.fill) shape.fill(ch);                   // { fill(samples) }: made by the caller (brown noise, …)
+    else for (let i = 0; i < n; i++) ch[i] = (Math.random() * 2 - 1) * (shape ? shape(i / n) : 1);
+    noiseBufs.set(key, b);
+    return b;
+  }
 
+  // ---------- shader warm-up ----------
+  // three.js compiles a shader the first time something is drawn with it: the first rocket, car
+  // fire or blood froze the game while the GPU driver compiled. warm(fn(K) → objects) registers
+  // what a script will draw later (its pools, models, with their real materials); a few seconds
+  // after the city is there, stand-ins of those (same geometry and material, shrunk to nothing, in
+  // one group at the camera) are compiled for the screen and for render targets (graphics' post
+  // chain and probe), then drawn for WARM_FRAMES frames with a light-only burst, so the sun's and
+  // the explosion light's shadow passes compile theirs too. Warmers registered later run later.
+  const WARM_DELAY = 3000;         // ms after the scene's classes are there
+  const WARM_FRAMES = 20;
+  const WARM_RETRY = 2000;         // ms between runs (a warmer that isn't ready yet: 30 tries)
+  const warmFns = [];
+  const warmStats = { runs: 0, objects: 0, programs: 0, ms: 0, failed: 0 };
+  let warmBusy = false, warmReadyAt = 0, warmTried = 0;
+  function warm(fn) { if (typeof fn === 'function') warmFns.push({ fn, tries: 0 }); }
+  function warmStandIns(objs, group) {
+    const n0 = group.children.length;
+    for (const root of objs) {
+      if (!root || !root.isObject3D) continue;
+      root.traverse((o) => {
+        if (!(o.isMesh || o.isPoints || o.isLine || o.isSprite) || o.isSkinnedMesh || !o.material || !o.geometry || !o.geometry.attributes.position) return;
+        const p = o.isInstancedMesh ? new o.constructor(o.geometry, o.material, 1) : new o.constructor(o.geometry, o.material);
+        if (o.isInstancedMesh && o.instanceColor) p.setColorAt(0, new K.Color('#ffffff'));
+        p.castShadow = o.castShadow; p.receiveShadow = o.receiveShadow;
+        p.customDepthMaterial = o.customDepthMaterial; p.customDistanceMaterial = o.customDistanceMaterial;
+        if (o.onBeforeShadow) p.onBeforeShadow = o.onBeforeShadow;   // (buildings' chunks set their shadow material there)
+        p.userData.scWarmOf = o;
+        p.frustumCulled = false; p.name = 'sc-warm';
+        group.add(p);
+      });
+    }
+    return group.children.length - n0;
+  }
+  // compile(objects, camera, lightsScene): every shader of what's in there, for the screen and for
+  // render targets (graphics' post chain draws the scene into one), at once (a gun scene, …)
+  function compileFor(root, cam, lightsScene, rtOnly) {
+    const r = renderer; if (!r || !root || !cam) return;
+    const stub = { isXRRenderTarget: false, texture: {} }, getRT = r.getRenderTarget;
+    try {
+      r.getRenderTarget = () => stub;                          // as if for a render target (linear, no tone mapping)
+      r.compile(root, cam, lightsScene || root);
+    } finally { r.getRenderTarget = getRT; }
+    if (!rtOnly) r.compile(root, cam, lightsScene || root);
+  }
+  function warmStep() {
+    if (warmBusy || !renderer || !scene || !camera || !city || !classes()) return;
+    const now = performance.now();
+    if (!warmReadyAt) warmReadyAt = now;
+    if (now - warmReadyAt < WARM_DELAY || now - warmTried < WARM_RETRY || !warmFns.some((w) => !w.done)) return;
+    warmTried = now;
+    const r = renderer, t0 = now, before = r.info.programs ? r.info.programs.length : 0;
+    const group = new K.Object3D(); group.name = 'sc-warm'; group.userData.scWarm = true;
+    for (const w of warmFns) {
+      if (w.done) continue;
+      let objs = null;
+      try { objs = w.fn(K); } catch (e) { console.warn('[core] warm', e); }
+      if (objs || ++w.tries > 30) w.done = true;             // null: not ready yet, asked again WARM_RETRY later
+      if (objs) warmStandIns([].concat(objs), group);
+    }
+    // and the meshes the warmers (or anyone) put in the scene that were never drawn yet: pools that
+    // are still empty, hidden models. Not the app's own shader materials: one samples a target the
+    // app draws into, and drawn there it's a feedback loop (WebGL refuses it)
+    const fresh = [];
+    scene.traverse((o) => {
+      if (!o.isMesh || !o.material || group === o.parent) return;
+      for (const m of [].concat(o.material)) {
+        if (m.isShaderMaterial) return;
+        const pr = r.properties.get(m); if (!pr || !pr.programs || !pr.programs.size) { fresh.push(o); return; }
+      }
+    });
+    if (fresh.length) warmStandIns(fresh, group);
+    if (!group.children.length) return;
+    warmBusy = true;
+    camera.updateMatrixWorld();
+    camera.getWorldPosition(group.position);
+    group.scale.setScalar(1e-5);
+    scene.add(group);
+    // (the whole scene for render targets: graphics' post chain, off until the first explosion's
+    // rays, then draws the city into one – what's compiled already costs a lookup)
+    try { compileFor(scene, camera, scene, true); } catch (e) { warmStats.failed++; console.warn('[core] warm', e); }
+    const burst = { x: group.position.x, y: group.position.y + 30, z: group.position.z, radius: 0.05, reach: 80, strength: 0.021, lightOnly: true, source: 'warm' };   // high up, faint, reaching the whole city: every caster's shadow shader
+    const lights = window.scLightBursts = window.scLightBursts || new Set();
+    const done = () => {
+      lights.delete(burst);
+      group.removeFromParent();
+      for (const p of group.children) p.userData.scWarmOf = null;
+      warmStats.runs++; warmStats.objects += group.children.length;
+      warmStats.programs += (r.info.programs ? r.info.programs.length : 0) - before;
+      warmStats.ms += Math.round(performance.now() - t0);
+      warmBusy = false;
+      console.info(`[core] warm: ${group.children.length} objects, ${(r.info.programs ? r.info.programs.length : 0) - before} new shaders`);
+    };
+    const hold = () => {
+      lights.add(burst);
+      let n = 0;
+      const fn = () => {
+        for (const p of group.children) { const o = p.userData.scWarmOf; p.customDepthMaterial = o.customDepthMaterial; p.customDistanceMaterial = o.customDistanceMaterial; }
+        if (++n >= WARM_FRAMES) { frameFns.delete(fn); done(); }
+      };
+      frameFns.add(fn);
+    };
+    const parallel = r.compileAsync && r.extensions && r.extensions.has && r.extensions.has('KHR_parallel_shader_compile');
+    Promise.resolve(parallel ? r.compileAsync(scene, camera, scene) : r.compile(scene, camera, scene))
+      .catch((e) => { warmStats.failed++; console.warn('[core] warm', e); }).then(hold);
+  }
   // ---------- one frame loop ----------
   const frameFns = new Set(), warned = new Set();
   let last = 0;
@@ -262,6 +400,16 @@
   }
   requestAnimationFrame(frame);
   function onFrame(fn) { frameFns.add(fn); return () => frameFns.delete(fn); }
+
+  frameFns.add(warmStep);
+  // core's own: smoke and dust, bits (sparks, debris, leaves)
+  warm(() => {
+    const out = [];
+    for (const k of Object.keys(SMOKE_KINDS)) { const sk = smokeKind(k); if (!sk) return null; out.push(sk.mesh); }
+    for (const k of Object.keys(BITS_CAP)) { const bk = bitKind(k); if (!bk) return null; out.push(bk.mesh); }
+    return out;
+  });
+
 
   // ---------- smoke and dust: solid puffs, one InstancedMesh per kind ----------
   // Every puff is one instance of a low-poly ball (icosahedron): position, size, rotation and
@@ -1254,7 +1402,7 @@
     get cityVersion() { return cityVersion; },
     onCity(fn) { if (typeof fn === 'function') { cityFns.push(fn); if (city) try { fn(city); } catch (e) { console.warn('[core] city', e); } } },
     traffic: () => trafficCars,
-    maxSpeed: () => MAX_SPEED, out, audio, onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
+    maxSpeed: () => MAX_SPEED, out, audio, onAudio, noise, warm, compile: compileFor, warmStats: () => ({ ...warmStats, pending: warmFns.filter((w) => !w.done).length }), onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
     view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id),
     settings, detail, blood, openSettings, menu,
   };

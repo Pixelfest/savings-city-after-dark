@@ -172,6 +172,16 @@ kept knocking down everyone within its radius every frame, so the death toll kep
 - GPU uploads: use `attribute.addUpdateRange(...)` + `needsUpdate`, **never `clearUpdateRanges()`
   before adding** (if a frame isn't rendered in between, earlier changes are lost).
 
+## Shader warm-up and sound (core 1.16)
+
+`scCore.warm(fn(K) → objects | null)`: what a script draws later; null = not ready, asked again
+(30 tries). ~3 s after ready core compiles stand-ins of those (plus never-drawn meshes in the scene,
+not ShaderMaterials) for screen and render targets, then draws them tiny for 20 frames under a faint
+point light (shadow shaders). `scCore.compile(root, cam)` for own scenes (the gun). A "write nothing"
+shadow material must be Basic: a Lambert samples the shadow map it's drawn into (WebGL feedback loop).
+`scCore.audio()` is the one AudioContext (made at the first click/key); `onAudio(fn)` runs once it
+exists; `noise(key, seconds, shape)` caches a noise buffer.
+
 ## Bits: small flying pieces (core 1.13, walk mode 1.48, black hole 1.1)
 
 `scCore.bits(x, y, z, opts)` – chips, debris, sparks, leaves, blood mist. Like the smoke: one

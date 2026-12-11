@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – black hole grenade (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.1
+// @version      1.2
 // @description  Adds a black hole grenade to walk mode (key 7, click to throw): a dark marble that rolls to a stop and opens into a black hole with a glowing accretion disk. It pulls in people, police officers, cars, trees, lamps, benches and building chunks on a growing spiral – people stretch into long strands as they cross the horizon – and after a few seconds it collapses and spits everything back out, mangled.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -930,4 +930,6 @@
     get bodies() { return bodies.length; },
     bodyInfo: () => bodies.map((b) => ({ kind: b.kind, d: +Math.hypot(b.p[0] - b.h.x, b.p[1] - b.h.y, b.p[2] - b.h.z).toFixed(3), y: +b.p[1].toFixed(3), v: +Math.hypot(...b.v).toFixed(2) })), get gore() { return gore.length; }, get flung() { return flung.length; },
   };
+  // compiled at load, not at the first use (core 1.16): its pools, the disk, the horizon and its glow
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? [ball('#000000'), ball('#c8561a', true, 0.75)] : null)));
 })();

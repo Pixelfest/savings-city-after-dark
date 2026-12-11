@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – meteor shower
 // @namespace    savings-city-tweaks
-// @version      1.3
+// @version      1.4
 // @description  ☄ in the disasters menu: a shower of 10–40 burning meteors falls on the city at one angle. They smash through whatever is in their way, leave burning craters, and badly damaged buildings collapse. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -389,7 +389,7 @@
     };
     // the fireball lights up the city as it comes down (graphics' explosion lights, with shadows);
     // the rock doesn't block its own light (an empty distance material for point-light shadows)
-    rock.customDistanceMaterial = noLightShadow || (noLightShadow = new K.Lambert({ colorWrite: false, depthWrite: false }));
+    rock.customDistanceMaterial = noLightShadow || (noLightShadow = new K.Basic({ colorWrite: false, depthWrite: false }));
     const lights = window.scLightBursts = window.scLightBursts || new Set();
     m.light = { x: m.x, y: m.y, z: m.z, radius: size, reach: lerp(FLIGHT_REACH[0], FLIGHT_REACH[1], clamp01(m.energy)), strength: FLIGHT_LIGHT, color: [1, 0.62, 0.3], source: 'meteor-flight', lightOnly: true };
     lights.add(m.light);
@@ -669,7 +669,7 @@
   // ---------- sound ----------
   let audio = null, noiseBuf = null, roars = 0;
   function ctx() {
-    audio = audio || new AudioContext();
+    audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
     if (!noiseBuf) {
       noiseBuf = audio.createBuffer(1, audio.sampleRate * 2, audio.sampleRate);
       const ch = noiseBuf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
@@ -747,4 +747,6 @@
     damage: (id) => damageOf.get(id) || 0,
     get fires() { return fires.map((f) => ({ x: f.x, z: f.z, r: f.r, left: f.life - f.t })); },
   };
+  // compiled at load, not at the first use (core 1.16): its pools, the rock and its fire shell
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? (() => { const rock = new K.Mesh(rockGeos[0], noSnow(new K.Lambert({ vertexColors: true, emissive: '#ff5a10', emissiveIntensity: 0.55 }))); rock.castShadow = true; rock.customDistanceMaterial = noLightShadow || (noLightShadow = new K.Basic({ colorWrite: false, depthWrite: false })); return [rock, new K.Mesh(shellGeo, shellMats[0])]; })() : null)));
 })();

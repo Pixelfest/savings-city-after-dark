@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – yuletide grenade (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.2
+// @version      1.3
 // @description  Adds a yuletide grenade to walk mode (key 6, click to throw): a little Christmas tree that goes off the moment it hits the ground, throwing out a ring of green sprinkles that shows how far it reaches. A Christmas tree grows out of everyone within 10 m and tears them apart: their organs hang in it as baubles, their bowels are the garland, their head goes on top, and the blood splatters on the ground.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -696,4 +696,6 @@
   // throw(start, dir) throws one as the weapon does ({ x, y, z }, a unit direction)
   window.scYuletide = { detonate: (x, z) => { if (ensure()) detonate({ x, y: FLOOR, z }); }, throw: (start, d) => throwTree(start, d),
     get trees() { return trees.length; }, get flying() { return grenades.length; } };
+  // compiled at load, not at the first use (core 1.16): its pools and the thrown tree
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? [grenadeMesh()] : null)));
 })();

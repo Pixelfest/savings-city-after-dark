@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – alien invasion
 // @namespace    savings-city-tweaks
-// @version      1.1
+// @version      1.2
 // @description  👽 in the disasters menu: retro flying saucers come over the city and attack for 10 seconds. Green laser beams blast holes in the buildings (at most 4 per building), thin red beams vaporize half of the people into rising, shrinking particles in their own colours. Then the saucers fly off. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -605,4 +605,6 @@
     get state() { return inv ? { t: inv.t, shotsLeft: inv.shots.length, people: inv.people || 0, killed, ufos: ufos.length } : { t: null, killed, ufos: 0 }; },
     get ufos() { return ufos.map((u) => ({ x: u.x, y: u.y, z: u.z })); },
   };
+  // compiled at load, not at the first use (core 1.16): its pools and a saucer
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? (() => { const h = new K.Mesh(hullGeo, hullMat); h.castShadow = true; return [h, new K.Mesh(domeGeo, domeMat), new K.Mesh(emitGeo, emitMat), new K.Mesh(lightGeo, lightOff)]; })() : null)));
 })();

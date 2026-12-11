@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – the snap
 // @namespace    savings-city-tweaks
-// @version      1.3
+// @version      1.4
 // @description  🫰 in the disasters menu: a snap of the fingers and a flash – over the next 20 seconds half of the people slowly crumble into brown dust that drifts on a soft wind, sinks to the ground and disappears. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -363,8 +363,9 @@
   // ---------- sound ----------
   function actx() { const c = C(); return c && c.audio ? c.audio() : null; }
   function noise(a, seconds) {
-    const buf = a.createBuffer(1, Math.ceil(a.sampleRate * seconds), a.sampleRate), d = buf.getChannelData(0);
-    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    const c = C();                                                 // white noise, made once per length (core.noise)
+    let buf = c && c.noise ? c.noise('snap-' + seconds, seconds) : null;
+    if (!buf) { buf = a.createBuffer(1, Math.ceil(a.sampleRate * seconds), a.sampleRate); const d = buf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
     const src = a.createBufferSource(); src.buffer = buf;
     return src;
   }
@@ -430,4 +431,6 @@
     },
     get wind() { return { x: wind.x, z: wind.z, speed: windSpeed() }; },
   };
+  // compiled at load, not at the first use (core 1.16): the dust
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? [] : null)));
 })();

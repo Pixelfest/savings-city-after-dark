@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – Balloonator (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.0
+// @version      1.1
 // @description  Adds the Balloonator to walk mode (key 9, click): a dart gun that shoots small ampoules. Whoever is hit bloats up into a sphere with a puffy head, floats up into the sky, and about 8 m up, 10 seconds later, bursts – their insides and a lot of blood rain down on the street below.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -795,4 +795,6 @@
     get balloons() { return balloons.map((b) => ({ t: +b.t.toFixed(2), x: +b.x.toFixed(3), z: +b.z.toFixed(3), y: b.pos ? +b.pos[1].toFixed(3) : null, feet: b.pos ? +(shape(b).alt).toFixed(3) : null, R: +b.R.toFixed(4) })); },
     get heaps() { return heaps.map((h) => ({ t: +h.t.toFixed(2), parts: h.parts.length, settled: h.parts.filter((p) => p.settled).length })); },
   };
+  // compiled at load, not at the first use (core 1.16): its pools and the dart
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? (() => { const m = new K.Mesh(dartGeo, dartMat); m.castShadow = true; return [m]; })() : null)));
 })();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cryo gun (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.0
+// @version      1.1
 // @description  Adds a freeze ray to walk mode (key 8, hold the mouse button): a frosty blue beam that freezes people solid in mid-step – ice statues in their own colours – while the people around them panic. Shoot a statue, drive into it or bump into it and it shatters into chunks of ice with red inside that slide across the street and melt into pink puddles. Cars in the beam ice over, lose grip and slide into whatever is ahead. Frozen officers keep their guns raised.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -789,4 +789,6 @@
     get chunks() { return { n: chunks.length, landed: chunks.filter((c) => c.landed).length, melting: chunks.filter((c) => c.m > 0).length, puddles: chunks.filter((c) => c.puddle >= 0).length }; },
     get cars() { return iceCars.map((c) => ({ x: +c.x.toFixed(3), z: +c.z.toFixed(3), speed: +Math.hypot(c.vx, c.vz).toFixed(3) })); },
   };
+  // compiled at load, not at the first use (core 1.16): ice, shells, puddles, the beam, flakes
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (ensure() ? [] : null)));
 })();

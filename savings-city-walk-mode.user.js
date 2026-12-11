@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.57
+// @version      1.58
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1342,6 +1342,10 @@
     particles.push({ m, kind, vx: o.vx || 0, vy: o.vy || 0, vz: o.vz || 0, g: o.g || 0, size: o.size, grow: o.grow || (o.fade ? 3 : 1), life: o.life, age: 0, land: o.land, spin: o.spin });
   }
 
+  // compiled at load, not at the first shot (core 1.16): bullets, holes and the fire cubes (one
+  // unlit material, one shader)
+  whenCore((c) => c.warm && c.warm(() => (appScene && bulletParts() ? [new MeshClass(bulletGeo, bulletMat)] : null)));
+
   let effectsOn = false, lastFx = 0;
   function startEffects() { if (!effectsOn) { effectsOn = true; lastFx = 0; requestAnimationFrame(effects); } }
   function effects(t) {
@@ -1708,7 +1712,7 @@
     get scene() { return appScene; },
     classes() {
       if (!appScene || !bulletParts()) return null;
-      return { Mesh: MeshClass, Geometry, Attr, Basic: FlatMaterial, Color: findColorClass(), M4: appCamera.matrixWorld.constructor, V3: cam.position.constructor, Q: cam.quaternion.constructor };
+      return { Mesh: MeshClass, Geometry, Attr, Basic: FlatMaterial, Color: findColorClass(), M4: appCamera.matrixWorld.constructor, V3: appCamera.position.constructor, Q: appCamera.quaternion.constructor };
     },
     rayBuildings: (o, d, max) => rayBuildings(o, d, max),
     hitCar: (o, d, max) => (SHOOT_CARS ? hitCar(o, d, max) : null),
@@ -1996,7 +2000,16 @@
   function drawGun(render) {
     if (!SHOW_GUN || !SHOOTING || gunFailed || driver) return;
     try {
-      if (!gun) { gun = makeGun(); if (!gun) return; }
+      if (!gun) {
+        gun = makeGun(); if (!gun) return;
+        // every weapon and muzzle flash compiled now, not at its first shot (core 1.16)
+        const c = window.scCore, hidden = [];
+        if (c && c.compile) {
+          gun.scene.traverse((o) => { if (!o.visible) { hidden.push(o); o.visible = true; } });
+          try { c.compile(gun.scene, gun.cam); } catch (e) { console.warn('[walk] weapons warm', e); }
+          for (const o of hidden) o.visible = false;
+        }
+      }
       updateGun();
       const ac = renderer.autoClear;
       renderer.autoClear = false;
@@ -2020,7 +2033,7 @@
   function whir(level) {
     if (!SOUND || (!whirNodes && level <= 0)) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       if (!whirNodes) {
         const osc = audio.createOscillator(), f = audio.createBiquadFilter(), g = audio.createGain();
         osc.type = 'sawtooth'; f.type = 'lowpass'; f.frequency.value = 900; g.gain.value = 0;
@@ -2637,16 +2650,38 @@
   }
 
   let audio = null;
+  // noise bursts: [seconds, shape along it (x 0…1)], made once (the core's noise(): kept per key,
+  // built at the first click) instead of at every shot
+  const NOISE = {
+    mg: [0.06, (x) => (1 - x) ** 2],
+    shot: [0.12, (x) => (1 - x) ** 3],
+    rocket: [0.7, (x) => (x < 0.05 ? 1 : (1 - x) ** 1.5 * 0.6)],
+    crack: [0.25, (x) => (1 - x) ** 4 * (Math.random() < 0.02 ? 3 : 1)],
+    glass: [0.4, (x) => (1 - x) ** 2],
+    boom: [1.6, (x) => (1 - x) ** 2.5],
+  };
+  const noiseCache = new Map();
+  function noiseBuf(a, kind) {
+    const [len, shape] = NOISE[kind], c = window.scCore;
+    if (c && c.noise) return c.noise('walk-' + kind, len, shape);
+    let b = noiseCache.get(kind);
+    if (!b) {
+      b = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate);
+      const ch = b.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * shape(i / ch.length);
+      noiseCache.set(kind, b);
+    }
+    return b;
+  }
+  whenCore((c) => c.onAudio && c.onAudio(() => { for (const k of Object.keys(NOISE)) c.noise('walk-' + k, NOISE[k][0], NOISE[k][1]); }));
   function sound(kind) {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, g = a.createGain();
       g.connect(out(a));
       if (kind === 'mg') {
         // shorter, deeper crack; quieter, as there are twenty a second
-        const buf = a.createBuffer(1, Math.floor(a.sampleRate * 0.06), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** 2;
+        const buf = noiseBuf(a, 'mg');
         const src = a.createBufferSource(), f = a.createBiquadFilter();
         f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 0.7;
         src.buffer = buf; src.connect(f); f.connect(g);
@@ -2654,8 +2689,7 @@
         src.start(t);
       } else if (kind === 'shot') {
         // short noise burst: a toy "pop"
-        const buf = a.createBuffer(1, Math.floor(a.sampleRate * 0.12), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** 3;
+        const buf = noiseBuf(a, 'shot');
         const src = a.createBufferSource(), f = a.createBiquadFilter();
         f.type = 'bandpass'; f.frequency.value = 1400; f.Q.value = 0.8;
         src.buffer = buf; src.connect(f); f.connect(g);
@@ -2663,8 +2697,7 @@
         src.start(t);
       } else if (kind === 'rocket') {
         // launch: a thump and a rushing hiss
-        const len = 0.7, buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) { const x = i / ch.length; ch[i] = (Math.random() * 2 - 1) * (x < 0.05 ? 1 : (1 - x) ** 1.5 * 0.6); }
+        const len = NOISE.rocket[0], buf = noiseBuf(a, 'rocket');
         const src = a.createBufferSource(), f = a.createBiquadFilter();
         f.type = 'bandpass'; f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(2400, t + len); f.Q.value = 0.6;
         src.buffer = buf; src.connect(f); f.connect(g);
@@ -2672,8 +2705,7 @@
         src.start(t);
       } else if (kind === 'crack' || kind === 'glass') {
         // wood snapping / a lamp's glass breaking: a short bright noise burst
-        const len = kind === 'crack' ? 0.25 : 0.4, buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** (kind === 'crack' ? 4 : 2) * (kind === 'crack' && Math.random() < 0.02 ? 3 : 1);
+        const buf = noiseBuf(a, kind);
         const src = a.createBufferSource(), f = a.createBiquadFilter();
         f.type = kind === 'crack' ? 'bandpass' : 'highpass'; f.frequency.value = kind === 'crack' ? 900 : 3000;
         src.buffer = buf; src.connect(f); f.connect(g);
@@ -2681,8 +2713,7 @@
         src.start(t);
       } else if (kind === 'boom') {
         // explosion: long low noise burst
-        const len = 1.6, buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * (1 - i / ch.length) ** 2.5;
+        const len = NOISE.boom[0], buf = noiseBuf(a, 'boom');
         const src = a.createBufferSource(), f = a.createBiquadFilter();
         f.type = 'lowpass'; f.frequency.setValueAtTime(900, t); f.frequency.exponentialRampToValueAtTime(120, t + len);
         src.buffer = buf; src.connect(f); f.connect(g);

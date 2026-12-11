@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.12
+// @version      1.13
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -552,6 +552,16 @@
       quadScene.add(quad);
       return true;
     }
+    // compiled at load (core 1.16), not when the first explosion turns the rays on: every pass, for
+    // the screen and for render targets (they draw full-screen, so not through the core's stand-ins)
+    whenCore((c) => c.warm && c.warm(() => {
+      if (!quad && !setup(c)) return null;
+      if (!c.camera || !c.compile) return [];
+      const was = quad.material;
+      for (const m of [aoMat, shaftMat, burstMat, outMat]) { quad.material = m; c.compile(quadScene, c.camera); }
+      quad.material = was;
+      return [];
+    }));
 
     // Bursts: anyone can put a light source in window.scLightBursts (a Set; load order doesn't
     // matter) – { x, y, z, radius, strength, color: [r, g, b] } in world units, changed every frame by

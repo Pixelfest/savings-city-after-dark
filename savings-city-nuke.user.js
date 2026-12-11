@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – nuke
 // @namespace    savings-city-tweaks
-// @version      4.3
+// @version      4.4
 // @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -1008,7 +1008,7 @@
       cloud.frustumCulled = false; cloud.castShadow = true;
       // the cloud shadows the sun, but not the fireball's own light (graphics' explosion lights are
       // point lights; their shadow pass uses customDistanceMaterial – this one writes nothing)
-      cloud.customDistanceMaterial = new K.Lambert({ colorWrite: false, depthWrite: false });
+      cloud.customDistanceMaterial = new K.Basic({ colorWrite: false, depthWrite: false });
       for (let i = 0; i < CLOUD_PUFFS; i++) cloud.setColorAt(i, new K.Color('#ffffff'));
       fireball = new K.Mesh(icosa(), lam({ color: '#000000', emissive: '#fff1b8', emissiveIntensity: 1.6 }));
       shell = new K.Mesh(dome(), lam({ color: '#ffffff', emissive: '#fff4e0', emissiveIntensity: 0.6, transparent: true, opacity: 0.3, depthWrite: false, side: 2 }));
@@ -1099,11 +1099,20 @@
   }
 
   // ---------- sound ----------
+  // the noise of the boom and the plane, made once (core.noise: at the first click)
+  const BOOM_FILL = { fill(ch) { let last = 0; for (let i = 0; i < ch.length; i++) { last = last * 0.96 + (Math.random() * 2 - 1) * 0.04; ch[i] = last * 6 * Math.pow(1 - i / ch.length, 1.6); } } };
+  const RUMBLE_FILL = { fill(ch) { let last = 0; for (let i = 0; i < ch.length; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; ch[i] = last * 8; } } };
+  function nukeNoise(a, key, len, fill) {
+    const c = window.scCore;
+    if (c && c.noise) return c.noise(key, len, fill);
+    const buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate); fill.fill(buf.getChannelData(0)); return buf;
+  }
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.onAudio && c.onAudio(() => { c.noise('nuke-boom', 9, BOOM_FILL); c.noise('nuke-rumble', 8, RUMBLE_FILL); }));
   let audio = null;
   function tone(freq, dur, vol) {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, o = a.createOscillator(), g = a.createGain();
       o.frequency.value = freq; o.connect(g); g.connect(out(a));
       g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
@@ -1113,11 +1122,9 @@
   function boom() {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, len = 9;
-      const buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < ch.length; i++) { last = last * 0.96 + (Math.random() * 2 - 1) * 0.04; ch[i] = last * 6 * Math.pow(1 - i / ch.length, 1.6); }
+      const buf = nukeNoise(a, 'nuke-boom', len, BOOM_FILL);
       const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
       f.type = 'lowpass'; f.frequency.setValueAtTime(1200, t); f.frequency.exponentialRampToValueAtTime(70, t + 4);
       src.buffer = buf; src.connect(f); f.connect(g); g.connect(out(a));
@@ -1397,9 +1404,8 @@
   function rumble() {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
-      const a = audio, t = a.currentTime, len = 8, buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-      let last = 0; for (let i = 0; i < ch.length; i++) { last = last * 0.97 + (Math.random() * 2 - 1) * 0.03; ch[i] = last * 8; }
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
+      const a = audio, t = a.currentTime, len = 8, buf = nukeNoise(a, 'nuke-rumble', len, RUMBLE_FILL);
       const src = a.createBufferSource(), f = a.createBiquadFilter(), g = a.createGain();
       f.type = 'lowpass'; f.frequency.setValueAtTime(300, t); f.frequency.linearRampToValueAtTime(900, t + 4); f.frequency.linearRampToValueAtTime(250, t + len);
       g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.5, t + 4); g.gain.exponentialRampToValueAtTime(0.001, t + len);
@@ -1409,7 +1415,7 @@
   function whistle() {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, o = a.createOscillator(), g = a.createGain();
       o.type = 'sine'; o.frequency.setValueAtTime(1700, t); o.frequency.exponentialRampToValueAtTime(380, t + BOMB_FALL);
       g.gain.setValueAtTime(0.001, t); g.gain.exponentialRampToValueAtTime(0.12, t + 0.4); g.gain.setValueAtTime(0.12, t + BOMB_FALL - 0.2); g.gain.exponentialRampToValueAtTime(0.001, t + BOMB_FALL);
@@ -1429,7 +1435,7 @@
   }
   function startCountdown() {
     if (!scene || !classes()) { alert('De 3D-stad is nog niet geladen.'); return; }
-    try { audio = audio || new AudioContext(); } catch {}
+    try { audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext()); } catch {}
     if (counting) { stopCountdown(); return; }                   // click again: cancel
     const blast = pending = makeBlast(target, yieldTons);
     blast.prepareInBackground(() => {});                         // start working out the destruction right away
@@ -1486,4 +1492,6 @@
       blast.prepareInBackground(() => { blast.detonate(); blasts.push(blast); updateButton(); });
       return true;
     } };
+  // compiled at load, not at the first use (core 1.16): the cloud, the fireball, the shock shell
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (scene && classes() ? (() => { const cl = new K.Instanced(icosa(), new K.Lambert({ color: '#ffffff', emissive: '#ff7a2a' }), 1); cl.setColorAt(0, new K.Color('#ffffff')); cl.castShadow = true; cl.customDistanceMaterial = new K.Basic({ colorWrite: false, depthWrite: false }); return [cl, new K.Mesh(icosa(), new K.Lambert({ color: '#000000', emissive: '#fff1b8' })), new K.Mesh(dome(), new K.Lambert({ color: '#ffffff', emissive: '#fff4e0', transparent: true, opacity: 0.3, depthWrite: false, side: 2 }))]; })() : null)));
 })();

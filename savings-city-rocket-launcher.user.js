@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.14
+// @version      1.15
 // @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -569,6 +569,9 @@
     }
     return balls.length || embers.length || columns.length || bursts.length || shakeAmp > 0;
   }
+  // compiled at load, not at the first shot (core 1.16): the rocket with its flame, the fireball
+  const whenCore = (fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn));
+  whenCore((c) => c.warm && c.warm(() => (classes() && fireBall() ? [rocketModel(), fireMesh] : null)));
   window.scRockets = { fire: (start, d) => launch(start, d), bang: (x, y, z, n, o) => bigBang(x, y, z, n || null, o || {}), stats: () => ({ balls: balls.length, embers: embers.length, columns: columns.length }) };
 
 })();

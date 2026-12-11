@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – flamethrower (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.5
+// @version      1.6
 // @description  Adds a flamethrower to walk mode (key 4, hold the mouse button): a roaring stream of fire that sets residents alight – they run screaming, fall and writhe, and burn to death (a charred body stays), setting others on fire.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -268,4 +268,6 @@
       stopTimer = setTimeout(() => { if (snd) snd.gain.gain.setTargetAtTime(0.0001, snd.a.currentTime, 0.08); }, INTERVAL * 1000 * 2.5);
     } catch (e) { /* no sound */ }
   }
+  // compiled at load, not at the first use (core 1.16): the flame blobs
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (setup() ? [] : null)));
 })();

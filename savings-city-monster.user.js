@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – giant monster
 // @namespace    savings-city-tweaks
-// @version      1.5
+// @version      1.6
 // @description  👾 in the disasters menu releases a giant green monster with round glasses that walks into the city and smashes buildings into solid chunks. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -429,14 +429,15 @@
   function sound(kind) {
     if (!SOUND) return;
     try {
-      audio = audio || new AudioContext();
+      audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, g = a.createGain(); g.connect(out(a));
       if (kind === 'stomp') {
         const o = a.createOscillator(); o.type = 'sine'; o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.35);
         g.gain.setValueAtTime(0.7, t); g.gain.exponentialRampToValueAtTime(0.001, t + 0.4); o.connect(g); o.start(t); o.stop(t + 0.45);
       } else if (kind === 'crash') {
-        const len = 2.2, buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate), ch = buf.getChannelData(0);
-        for (let i = 0; i < ch.length; i++) { const x = i / ch.length; ch[i] = (Math.random() * 2 - 1) * (1 - x) ** 1.5 * (0.6 + 0.4 * Math.sin(x * 90) ** 2); }
+        const len = 2.2, shape = (x) => (1 - x) ** 1.5 * (0.6 + 0.4 * Math.sin(x * 90) ** 2), c = window.scCore;
+        let buf = c && c.noise ? c.noise('monster-crash', len, shape) : null;
+        if (!buf) { buf = a.createBuffer(1, Math.floor(a.sampleRate * len), a.sampleRate); const ch = buf.getChannelData(0); for (let i = 0; i < ch.length; i++) ch[i] = (Math.random() * 2 - 1) * shape(i / ch.length); }
         const src = a.createBufferSource(), f = a.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(1800, t); f.frequency.exponentialRampToValueAtTime(200, t + len);
         src.buffer = buf; src.connect(f); f.connect(g); g.gain.setValueAtTime(0.8, t); src.start(t);
       } else if (kind === 'roar') {
@@ -460,6 +461,6 @@
     id: 'monster', order: 10, icon: ICON,
     label: () => (mon ? 'Monster wegsturen' : 'Monster loslaten'),
     active: () => !!mon,
-    onClick: () => { try { audio = audio || new AudioContext(); } catch {} if (mon) sendAway(); else release(); },
+    onClick: () => { try { audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext()); } catch {} if (mon) sendAway(); else release(); },
   }));
 })();

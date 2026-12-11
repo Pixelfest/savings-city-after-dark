@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.23
+// @version      1.24
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -985,7 +985,7 @@
 
   // ---------- sounds (synthesised) ----------
   let audio = null;
-  function ctx() { audio = audio || new AudioContext(); if (audio.state === 'suspended') audio.resume(); return audio; }
+  function ctx() { audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext()); if (audio.state === 'suspended') audio.resume(); return audio; }
   function ouch() {
     try {
       const a = ctx(), t = a.currentTime, o = a.createOscillator(), g = a.createGain(), f = a.createBiquadFilter();
@@ -1025,4 +1025,6 @@
       });
     } catch {}
   }
+  // compiled at load, not at the first use (core 1.16): an officer and a police car
+  ((fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn)))((c) => c.warm && c.warm(() => (W() && model() ? (() => { const m = new K.Mesh(geo, mat); m.castShadow = true; let car = null; try { car = carMesh(); } catch (e) { /* later */ } return car ? [m, car] : [m]; })() : null)));
 })();
