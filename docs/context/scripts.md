@@ -42,6 +42,7 @@ More events (CustomEvent on `window`, data in `detail`) – scripts announce, ot
 | `sc:car-exploded` | walk mode (also via `wreck()`), nuke, cops, black hole | `{ x, z }` (cops) |
 | `sc:prop-broken` | walk mode (a bench, fountain, bush or bridge breaking apart) | `{ kind, x, z, radius }` (landmarks drops the walks over a broken bridge) |
 | `sc:damage` | core (every `scCore.damage(ev)`) | the damage event: `{ kind: 'blast' \| 'impact' \| 'push' \| 'crush' \| 'meteor', x, y, z, radius, power, dir, n, source }` (buildings ignore `meteor`: the meteor script breaks buildings itself) |
+| `sc:god` | walk mode (IDDQD, or `scWalk.god = …`) | `{ on }`; while `scWalk.god` scripts that hurt you skip it (cops refills your health when it goes on) |
 
 Walk mode 1.20 also gives `scWalk.player` (x, y = eye, z, yaw, pitch), `leave()`, `blocked(x, z)`,
 `tracer(start, end, cb)`, `addTarget({ hit(o, d, max), onHit(h, d, weapon) })` (things you can

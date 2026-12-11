@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.22
+// @version      1.23
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -644,7 +644,7 @@
   }
   // n hearts (1 = a bullet); fractions for cars and explosions (the status bar shows a percentage)
   function hurt(n = 1) {
-    if (dead || !W().walking || !enabled() || !(n > 0)) return;
+    if (dead || !W().walking || W().god || !enabled() || !(n > 0)) return;
     hearts = Math.max(0, Math.round((hearts - n) * 100) / 100);
     if (hearts < 0.05) hearts = 0;
     buildUi(); drawHearts();
@@ -654,6 +654,7 @@
     if (hearts <= 0) die();
     else dropBurgers();
   }
+  window.addEventListener('sc:god', (e) => { if (e.detail && e.detail.on && !dead) { hearts = HEARTS; drawHearts(); } });   // IDDQD: full health
   function heal() {
     hearts = Math.min(HEARTS, hearts + 1);
     drawHearts();

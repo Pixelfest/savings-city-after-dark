@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.55
+// @version      1.56
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -766,6 +766,7 @@
   // on-screen UI (section 6)
   let ui = null, flashEl = null, flashTimer = 0, helpOpen = false, driveHelp = null, kills = 0;
   const health = { value: null, max: 100, ouchUntil: 0 };
+  let god = false, cheat = '', cheatUndo = null;   // IDDQD: no damage (scWalk.god, sc:god), gold eyes in the status bar
   const extraHelp = [];
   const driverLook = { x: 0, y: 0 };     // mouse movement since the driver's last step
   let walkEye = 0;                       // eye height on foot, kept while driving
@@ -792,6 +793,7 @@
 
   window.addEventListener('keydown', (e) => {
     if (!walking) return;
+    if (!e.repeat && cheatKey(e.code)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.code !== 'Escape' && keyHooks.some((fn) => { try { return fn(e.code, e); } catch (err) { console.warn('[walk] key', err); return false; } })) { e.preventDefault(); e.stopImmediatePropagation(); return; }
     if (e.code === 'Escape') leave();
     else if (e.code === 'KeyI') { if (!e.repeat) toggleHelp(); }
@@ -837,6 +839,28 @@
       }
       e.preventDefault(); e.stopImmediatePropagation();
     }, { capture: true, passive: false });
+  }
+
+  // typing IDDQD toggles god mode; what its I (help) and Q (weapon) did is undone
+  function cheatKey(code) {
+    const m = /^Key([A-Z])$/.exec(code);
+    if (!m) { cheat = ''; return false; }
+    if (m[1] === 'I') cheatUndo = { help: helpOpen, weapon };
+    cheat = (cheat + m[1]).slice(-5);
+    if (cheat !== 'IDDQD') return false;
+    cheat = ''; keys.clear();
+    if (cheatUndo) {
+      if (helpOpen !== cheatUndo.help) toggleHelp(cheatUndo.help);
+      if (SHOOTING && !driver && weapon !== cheatUndo.weapon) selectWeapon(cheatUndo.weapon);
+    }
+    setGod(!god);
+    return true;
+  }
+  function setGod(on) {
+    god = !!on;
+    flash(god ? 'Onsterfelijk' : 'Weer sterfelijk', 1500);
+    window.dispatchEvent(new CustomEvent('sc:god', { detail: { on: god } }));
+    updateHud();
   }
 
   // Esc releases the mouse (the browser does that itself) – and then ends walk mode.
@@ -1631,6 +1655,9 @@
     blackSmoke: (x, y, z, o) => blackSmoke(x, y, z, o || {}),
     blastEvent: (x, z, gib, knock, panic, y) => blastEvent(x, z, gib, knock, panic, y),
     get walking() { return walking; },
+    // god mode (IDDQD): scripts that hurt you skip it; sc:god { on } when it changes
+    get god() { return god; },
+    set god(on) { if (!!on !== god) setGod(on); },
     get weapon() { return weapon; },                               // the selected weapon's id ('none', 'pistol', 'minigun', 'rocket', …)
     // another script moves you and the camera (a car); null gives control back. While set, the
     // weapon is put away, WASD and the mouse go to driver.step(dt, keysHeld, mouseMovement).
@@ -2763,6 +2790,7 @@
           #sc-walk-ui .face svg{width:70px;height:81px}
           #sc-walk-ui .face .skin{fill:#c88a5e;stroke:#3a2517;stroke-width:1}#sc-walk-ui .face .hair{fill:#5a3a22}
           #sc-walk-ui .face .eyes rect{fill:#fff}#sc-walk-ui .face .eyes .pupil{fill:#2a1a10;animation:sc-glance 5s steps(1) infinite}
+          #sc-walk-ui .face.god .eyes rect{fill:#ffc61a}#sc-walk-ui .face.god .eyes .pupil{fill:#9a6a00}
           @keyframes sc-glance{0%{transform:none}40%{transform:translateX(-2px)}50%{transform:none}80%{transform:translateX(2px)}90%{transform:none}}
           #sc-walk-ui .face path{fill:none;stroke:#3a2517;stroke-width:1.6;stroke-linecap:round}#sc-walk-ui .face .x path{stroke:#2a1a10;stroke-width:2}
           #sc-walk-ui .face .blood path{stroke:#b3120c;stroke-width:2}#sc-walk-ui .face .blood circle{fill:#b3120c}
@@ -2848,7 +2876,7 @@
     q('.hp .big').textContent = pct + '%';
     q('.hp').classList.toggle('low', pct > 0 && pct <= 25);
     const mood = pct <= 0 ? 'dead' : Date.now() < health.ouchUntil ? 'ouch' : pct >= 70 ? 'ok' : pct >= 40 ? 'hurt' : 'bad';
-    q('.face').className = 'face ' + mood;
+    q('.face').className = 'face ' + mood + (god ? ' god' : '');
     q('.kills .big').textContent = kills;
   }
   window.addEventListener('sc:kill', () => { kills++; updateHud(); });
