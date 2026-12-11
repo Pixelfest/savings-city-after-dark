@@ -135,6 +135,13 @@ Sound gotcha: never name a local variable `out` in a script that uses the shared
 residents' scream did (`const out = a.createGain()`), `out(a)` threw inside a try and fleeing
 people were silent from the sound-button change until residents 1.18.
 
+Walk mode 1.57 – `sc:geometry-changed` no longer re-reads the whole city: `buildColliders` keeps the wall
+cells per geometry (`wallCells`, key: matrix, attribute ids and versions, draw range, grid; cleared when the
+set of building groups changes) and `scanProps` keeps what each merged mesh holds (`meshProps`, same key,
+and `noProps` for indexed meshes). Measured on the full city (headless): a collapse had three main-thread
+freezes of 300–420 ms (prop rescan, walls + rescan, residents' top-up and `nearestEdge`); now ≤ 100 ms
+(three.js drawing the new chunks). How: Playwright + CDP `Profiler` on `/?fps=0` (real time), rAF callbacks timed; ignore `(program)` (SwiftShader).
+
 Performance of chunks: every flying chunk's vertices are recomputed on the CPU and uploaded each
 frame, so the vertex count is the cost. The nuke keeps its whole city under ~60k vertices
 (measured ~140 vertices per volume ÷ size³, ruin columns 0.8 × chunk size wide) and 1500 rubble

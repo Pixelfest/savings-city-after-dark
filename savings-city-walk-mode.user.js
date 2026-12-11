@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.56
+// @version      1.57
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -229,10 +229,23 @@
     }
   }
 
+  let wallCells = new WeakMap();     // geometry → { sig, cells }, reused when sc:geometry-changed forces a rebuild
+  let lastGroupsSig = '';
+  // a mesh as placed, and its attributes' versions (three counts every needsUpdate: changes in place show)
+  const attrIds = new WeakMap();
+  let attrNo = 0;
+  const attrSig = (b) => { if (!b) return '-'; let id = attrIds.get(b); if (!id) attrIds.set(b, id = ++attrNo); return id + 'v' + b.version; };
+  const meshSig = (o, mw) => {
+    const g = o.geometry, a = g.attributes;
+    return mw.elements.join() + '|' + attrSig(a.position) + ',' + attrSig(a.color) + ',' + attrSig(g.index) + ',' + (g.drawRange ? g.drawRange.start + ':' + g.drawRange.count : '');
+  };
+
   function buildColliders(force) {
     const groups = buildingGroups();
     const sig = signature(groups);
     if (!force && sig === gridSig) return;
+    if (sig !== lastGroupsSig) wallCells = new WeakMap();      // buildings came or went (the city loading): all read again
+    lastGroupsSig = sig;
     gridSig = sig;
     const V = appCamera.position.constructor;      // three's Vector3
     const v = new V(), A = new V(), B = new V(), C = new V();
@@ -259,17 +272,25 @@
     const gx1 = Math.ceil(Math.max(...boxes.map((b) => b[2]))) + 2, gz1 = Math.ceil(Math.max(...boxes.map((b) => b[3]))) + 2;
     const w = Math.ceil((gx1 - gx0) / CELL), h = Math.ceil((gz1 - gz0) / CELL);
     if (w * h > 16e6) { grid = null; return; }
-    const cells = new Uint8Array(w * h);
+    const cells = new Uint8Array(w * h), stamp = new Uint32Array(w * h);
     const knee = eye * STEP_FACTOR, head = eye;
+    const gridKey = [gx0, gz0, w, h, knee, head].join();
+    let mine = null, meshNo = 0;
     const mark = (x, z) => {
       const i = Math.floor((x - gx0) / CELL), j = Math.floor((z - gz0) / CELL);
-      if (i >= 0 && j >= 0 && i < w && j < h) cells[j * w + i] = 1;
+      if (i >= 0 && j >= 0 && i < w && j < h) { const c = j * w + i; cells[c] = 1; if (mine && stamp[c] !== meshNo) { stamp[c] = meshNo; mine.push(c); } }
     };
     const line = (p, q) => {
       const n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.z - p.z) / (CELL * 0.5)));
       for (let k = 0; k <= n; k++) { const t = k / n; mark(p.x + (q.x - p.x) * t, p.z + (q.z - p.z) * t); }
     };
+    // the cells a mesh marks are kept per geometry (with its place, attributes and the grid):
+    // after one building changed, only that one is read again
     eachMesh(groups, (o, mw) => {
+      const sig = o.isInstancedMesh ? null : gridKey + '|' + meshSig(o, mw);
+      const kept = sig && wallCells.get(o.geometry);
+      if (kept && kept.sig === sig) { for (const c of kept.cells) cells[c] = 1; return; }
+      meshNo++; mine = sig ? [] : null;
       const pos = o.geometry.attributes.position, idx = o.geometry.index;
       const nTri = (idx ? idx.count : pos.count) / 3;
       for (let t = 0; t < nTri; t++) {
@@ -282,6 +303,8 @@
         if (hi - lo < 0.01) continue;                    // flat: floors and roofs don't block, walls do
         line(A, B); line(B, C); line(C, A);
       }
+      if (sig) wallCells.set(o.geometry, { sig, cells: Uint32Array.from(mine) });
+      mine = null;
     });
     grid = { x0: gx0, z0: gz0, w, h, cells };
   }
@@ -2029,6 +2052,8 @@
   const props = new Map();          // key → prop
   const fallen = new Map();         // key → { axis, angle } of props that went down (to redo after a rebuild)
   let propSig = '', propsAt = 0;
+  const meshProps = new WeakMap();  // geometry → { msig, found: [{ key, make, tris }] }
+  const noProps = new WeakMap();    // indexed geometry → attribute versions when it held no props
   const propKey = (kind, x, z) => kind + ':' + Math.round(x * 50) + ',' + Math.round(z * 50);
   const isOurs = (o) => { for (let p = o; p; p = p.parent) if ((p.userData && (p.userData.scProp || p.userData.scNuke || p.userData.scServices)) || p.name === 'sc-residents' || p.name === 'sc-nuke' || p.name === 'sc-services') return true; return false; };
 
@@ -2056,7 +2081,11 @@
       if (!o.isMesh || !o.geometry || !o.geometry.attributes.color || !o.geometry.attributes.position) return;
       // merged road-side meshes (the highways' lamps) are indexed: flatten those that hold props, so
       // their triangles can be read and cut like the rest (other indexed meshes, e.g. buildings, stay as they are)
-      if (o.geometry.index) { if (!holdsProps(o.geometry)) return; const old = o.geometry; o.geometry = old.toNonIndexed(); old.dispose(); }
+      if (o.geometry.index) {
+        const g = o.geometry, v = g.index.version + ',' + g.attributes.color.version;
+        if (noProps.get(g) === v) return;
+        if (!holdsProps(g)) { noProps.set(g, v); return; }
+        const old = o.geometry; o.geometry = old.toNonIndexed(); old.dispose(); }
       meshes.push(o);
     });
     const lampView = window.scCore && typeof window.scCore.view === 'function' ? window.scCore.view() : null;
@@ -2068,10 +2097,20 @@
     const old = props; const next = new Map();
     const add =(key, make) => { let p = next.get(key); if (!p) { const before = old.get(key); p = make(); if (before) { p.hits = before.hits; p.copy = before.copy; p.state = before.state; p.fall = before.fall; p.wobble = before.wobble; p.fire = before.fire; p.burnK = before.burnK; p.burnA = before.burnA; p.burnt = before.burnt; p.burnGeo = before.burnGeo; if (before.fire) burningTrees.delete(before); } next.set(key, p); } return p; };
 
-    // --- merged trees and lamps ---
+    // --- merged trees and lamps --- (what a mesh holds is kept per geometry, its place and its
+    // attributes' versions: a rescan reads only the meshes that are new, moved or changed)
     for (const mesh of meshes) {
-      const g = mesh.geometry, pos = g.attributes.position, col = g.attributes.color, n = Math.floor(pos.count / 3);
       mesh.updateWorldMatrix(true, false);
+      const msig = meshSig(mesh, mesh.matrixWorld);
+      let c = meshProps.get(mesh.geometry);
+      if (!c || c.msig !== msig) { c = { msig, found: readProps(mesh) }; meshProps.set(mesh.geometry, c); }
+      if (!c.found.length) continue;
+      let shown = true; for (let q = mesh; q; q = q.parent) if (!q.visible) shown = false;
+      for (const f of c.found) add(f.key, f.make).sources.push({ mesh, tris: f.tris, shown });
+    }
+    function readProps(mesh) {
+      const found = [];
+      const g = mesh.geometry, pos = g.attributes.position, col = g.attributes.color, n = Math.floor(pos.count / 3);
       const e = mesh.matrixWorld.elements;
       const W = (i) => [e[0] * pos.getX(i) + e[4] * pos.getY(i) + e[8] * pos.getZ(i) + e[12], e[1] * pos.getX(i) + e[5] * pos.getY(i) + e[9] * pos.getZ(i) + e[13], e[2] * pos.getX(i) + e[6] * pos.getY(i) + e[10] * pos.getZ(i) + e[14]];
       const same = (i, c) => Math.abs(col.getX(i) - c[0]) < 0.003 && Math.abs(col.getY(i) - c[1]) < 0.003 && Math.abs(col.getZ(i) - c[2]) < 0.003;
@@ -2104,17 +2143,15 @@
         else if (BUSH.some((c) => same(i, c) && same(i + 2, c))) clusterTouch(bushes, k, 0.004);
         else if ((same(i, DECK) && same(i + 2, DECK)) || (same(i, RAIL) && same(i + 2, RAIL))) clusterTouch(bridges, k, 0.01);
       }
-      if (!poles.length && !trunks.length && !woods.length && !basins.length && !bushes.length && !bridges.length) continue;
-      let shown = true; for (let q = mesh; q; q = q.parent) if (!q.visible) shown = false;
+      if (!poles.length && !trunks.length && !woods.length && !basins.length && !bushes.length && !bridges.length) return found;
       const centroid = (k) => { const a = W(k * 3), b = W(k * 3 + 1), c = W(k * 3 + 2); return [(a[0] + b[0] + c[0]) / 3, (a[1] + b[1] + c[1]) / 3, (a[2] + b[2] + c[2]) / 3]; };
       for (const p of poles) {
         const w = Math.max(p.hi[0] - p.lo[0], p.hi[2] - p.lo[2]), h = p.hi[1] - p.lo[1];
         if (w > 0.04 || h < 0.2 || h > 0.45) continue;
         const x = (p.lo[0] + p.hi[0]) / 2, z = (p.lo[2] + p.hi[2]) / 2, top = p.hi[1];
         const head = heads.filter((k) => { const c = centroid(k); return Math.abs(c[0] - x) < 0.045 && Math.abs(c[2] - z) < 0.045 && c[1] > top - 0.01 && c[1] < top + 0.07; });
-        const prop = add(propKey('lamp', x, z), () => ({ kind: 'lamp', key: propKey('lamp', x, z), x, z, y0: p.lo[1], sources: [], hits: 0, state: 'up',
-          parts: [{ cyl: true, r: 0.018, y0: p.lo[1], y1: top }, { c: [x, top + 0.015, z], r: 0.042 }], hc: top + 0.015 - p.lo[1], rc: 0.03 }));
-        prop.sources.push({ mesh, tris: [...p.tris, ...head], shown });
+        found.push({ key: propKey('lamp', x, z), make: () => ({ kind: 'lamp', key: propKey('lamp', x, z), x, z, y0: p.lo[1], sources: [], hits: 0, state: 'up',
+          parts: [{ cyl: true, r: 0.018, y0: p.lo[1], y1: top }, { c: [x, top + 0.015, z], r: 0.042 }], hc: top + 0.015 - p.lo[1], rc: 0.03 }), tris: [...p.tris, ...head] });
       }
       for (const b of woods) {
         // a bench: the seat + back (0.16 × 0.06), with the grey legs underneath
@@ -2122,27 +2159,24 @@
         if (w > 0.22 || b.lo[1] < 0.04 || b.hi[1] > 0.14) continue;
         const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2;
         const legs = lowPoles.filter((k) => { const c = centroid(k); return c[1] < 0.065 && Math.abs(c[0] - x) < 0.1 && Math.abs(c[2] - z) < 0.1; });
-        const prop = add(propKey('bench', x, z), () => ({ kind: 'bench', key: propKey('bench', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
-          parts: [{ c: [x, 0.075, z], r: 0.085 }], hc: 0.08, rc: 0.08, radius: 0.08, colors: ['#a0703c', '#8a5f33', '#b5834d', '#4b5058'] }));
-        prop.sources.push({ mesh, tris: [...b.tris, ...legs], shown });
+        found.push({ key: propKey('bench', x, z), make: () => ({ kind: 'bench', key: propKey('bench', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts: [{ c: [x, 0.075, z], r: 0.085 }], hc: 0.08, rc: 0.08, radius: 0.08, colors: ['#a0703c', '#8a5f33', '#b5834d', '#4b5058'] }), tris: [...b.tris, ...legs] });
       }
       for (const b of basins) {
         // a fountain: stone basin (round or square, up to 0.84 across) with water
         const w = Math.max(b.hi[0] - b.lo[0], b.hi[2] - b.lo[2]);
         if (w < 0.2 || w > 1 || b.tris.length < 12) continue;
         const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, R = w / 2;
-        const prop = add(propKey('fountain', x, z), () => ({ kind: 'fountain', key: propKey('fountain', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
-          parts: [{ cyl: true, r: R, y0: 0.03, y1: b.hi[1] }], hc: b.hi[1] - 0.03, rc: R, radius: R, reach: R + 0.1, top: b.hi[1], colors: ['#cfc6b6', '#bdb3a2', '#ddd6c9'] }));
-        prop.sources.push({ mesh, tris: b.tris, shown });
+        found.push({ key: propKey('fountain', x, z), make: () => ({ kind: 'fountain', key: propKey('fountain', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts: [{ cyl: true, r: R, y0: 0.03, y1: b.hi[1] }], hc: b.hi[1] - 0.03, rc: R, radius: R, reach: R + 0.1, top: b.hi[1], colors: ['#cfc6b6', '#bdb3a2', '#ddd6c9'] }), tris: b.tris });
       }
       for (const b of bushes) {
         // a bush (landmarks' parks): two squashed green balls, up to 0.3 across
         const w = Math.max(b.hi[0] - b.lo[0], b.hi[2] - b.lo[2]);
         if (w < 0.04 || w > 0.3 || b.hi[1] > 0.2 || b.tris.length < 12) continue;
         const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, R = w / 2, top = b.hi[1];
-        const prop = add(propKey('bush', x, z), () => ({ kind: 'bush', key: propKey('bush', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
-          parts: [{ c: [x, (0.03 + top) / 2, z], r: R }], hc: top - 0.03, rc: R, radius: R * 0.8, top, colors: ['#4e8a3e', '#5f9a45', '#6fae5a', '#7a5a3a'] }));
-        prop.sources.push({ mesh, tris: b.tris, shown });
+        found.push({ key: propKey('bush', x, z), make: () => ({ kind: 'bush', key: propKey('bush', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts: [{ c: [x, (0.03 + top) / 2, z], r: R }], hc: top - 0.03, rc: R, radius: R * 0.8, top, colors: ['#4e8a3e', '#5f9a45', '#6fae5a', '#7a5a3a'] }), tris: b.tris });
       }
       for (const b of bridges) {
         // a wooden footbridge (landmarks' city park): long and low; hit along its whole length
@@ -2151,9 +2185,8 @@
         const x = (b.lo[0] + b.hi[0]) / 2, z = (b.lo[2] + b.hi[2]) / 2, along = lx >= lz, top = b.hi[1];
         const n = Math.max(2, Math.ceil(len / wd)), parts = [];
         for (let i = 0; i < n; i++) { const t = (i + 0.5) / n - 0.5; parts.push({ c: [x + (along ? t * len : 0), (0.03 + top) / 2, z + (along ? 0 : t * len)], r: wd * 0.6 }); }
-        const prop = add(propKey('bridge', x, z), () => ({ kind: 'bridge', key: propKey('bridge', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
-          parts, hc: top - 0.03, rc: wd / 2, radius: len / 2, reach: len / 2 + 0.1, top, along, len, colors: ['#b0814f', '#7a5634', '#9a6d42'] }));
-        prop.sources.push({ mesh, tris: b.tris, shown });
+        found.push({ key: propKey('bridge', x, z), make: () => ({ kind: 'bridge', key: propKey('bridge', x, z), x, z, y0: 0.03, sources: [], hits: 0, state: 'up', breaks: true,
+          parts: parts.map((q) => ({ c: [...q.c], r: q.r })), hc: top - 0.03, rc: wd / 2, radius: len / 2, reach: len / 2 + 0.1, top, along, len, colors: ['#b0814f', '#7a5634', '#9a6d42'] }), tris: b.tris });
       }
       if (trunks.length) {
         // crown candidates: triangles high enough, by cell
@@ -2177,11 +2210,11 @@
             }
           }
           if (crown.length < 10) continue;
-          const prop = add(propKey('tree', x, z), () => ({ kind: 'tree', key: propKey('tree', x, z), x, z, y0, sources: [], hits: 0, state: 'up',
-            parts: [{ cyl: true, r: 0.022 * s, y0, y1: y0 + 0.08 * s }, { c: c1, r: r1 }, { c: c2, r: r2 }], hc: c1[1] - y0, rc: r1 * 0.85 }));
-          prop.sources.push({ mesh, tris: [...t.tris, ...crown], shown });
+          found.push({ key: propKey('tree', x, z), make: () => ({ kind: 'tree', key: propKey('tree', x, z), x, z, y0, sources: [], hits: 0, state: 'up',
+            parts: [{ cyl: true, r: 0.022 * s, y0, y1: y0 + 0.08 * s }, { c: c1, r: r1 }, { c: c2, r: r2 }], hc: c1[1] - y0, rc: r1 * 0.85 }), tris: [...t.tris, ...crown] });
         }
       }
+      return found;
     }
     // --- instanced trees on open land ---
     const M4 = appCamera.matrixWorld.constructor, m = new M4();

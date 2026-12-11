@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.12
+// @version      2.13
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -91,6 +91,7 @@
   const PANIC_SPEED = 2.2;        // running away: this many times faster than walking
   const TOPUP_EXIT = [0.5, 12];   // new people (crowd top-ups) come out of a door within this many seconds
   const TOPUP_CHILD = 0.18;       // chance a new person has a child with them (as the app)
+  const TOPUP_MS = 3;             // time per top-up (twice a second): a big crowd comes back over a few seconds
   const PANIC_ENTER_CHANCE = 0.7; // while running away, chance to dive into a building passing its door
   const RECKLESS = 0.2;           // share of people in a panic who run across the road without looking (the rest glance first)
   const CAR_COLLISIONS = true;    // a moving car that touches a resident knocks them over
@@ -210,7 +211,17 @@
         const k = tk(x, y); (cells.get(k) || cells.set(k, []).get(k)).push([ax, ay, bx, by]);
       }
     }
-    net = { adj, xy, edges, doors, doorList, cells };
+    // walking edges per tile they touch, for nearestEdge
+    const edgeCells = new Map();
+    let span = 0;
+    edges.forEach(([a, b], i) => {
+      const [ax, ay] = xy.get(a), [bx, by] = xy.get(b);
+      for (let x = Math.floor(Math.min(ax, bx)); x <= Math.floor(Math.max(ax, bx)); x++) for (let y = Math.floor(Math.min(ay, by)); y <= Math.floor(Math.max(ay, by)); y++) {
+        const k = tk(x, y); (edgeCells.get(k) || edgeCells.set(k, []).get(k)).push(i);
+        span = Math.max(span, Math.abs(x), Math.abs(y));
+      }
+    });
+    net = { adj, xy, edges, doors, doorList, cells, edgeCells, span };
   }
 
   const edgeKeyOf = (a, b) => {   // road key for the segment between two neighbouring nodes
@@ -390,7 +401,8 @@
     const walkNet = P["net"];
     if (!walkNet || typeof P.newPerson !== 'function' || typeof P.put !== 'function') { P.populate(); return; }
     const doors = walkNet.doorList && walkNet.doorList.length;
-    while (P.list.length < crowdTarget) {
+    const t0 = performance.now();
+    while (P.list.length < crowdTarget && performance.now() - t0 < TOPUP_MS) {
       const e = P.newPerson();
       P.put(e);
       if (doors) { e.state = 'inside'; e.timer = rnd(TOPUP_EXIT[0], TOPUP_EXIT[1]); }
@@ -782,12 +794,22 @@
     c.state = 'walk';
     panic(c, p.x, p.z, 15);
   }
+  // rings of tiles around (x, z) until nothing further out can be nearer; ties go to the lower
+  // edge index, as a scan of the whole list would
   function nearestEdge(x, z) {
     let best = null;
-    for (const [a, b] of net.edges) {
+    const cx = Math.floor(x), cz = Math.floor(z), maxR = net.span + Math.abs(cx) + Math.abs(cz) + 2;
+    const test = (i) => {
+      const [a, b] = net.edges[i];
       const [ax, ay] = net.xy.get(a), [bx, by] = net.xy.get(b), ex = bx - ax, ey = by - ay, l2 = ex * ex + ey * ey || 1;
       const s0 = Math.max(0, Math.min(1, ((x - ax) * ex + (z - ay) * ey) / l2)), d = Math.hypot(ax + ex * s0 - x, ay + ey * s0 - z);
-      if (!best || d < best.d) best = { a, b, s: s0, d };
+      if (!best || d < best.d || (d === best.d && i < best.i)) best = { a, b, s: s0, d, i };
+    };
+    for (let r = 0; r <= maxR; r++) {
+      for (let gx = cx - r; gx <= cx + r; gx++) for (let gz = cz - r; gz <= cz + r; gz += (gx === cx - r || gx === cx + r || r === 0) ? 1 : 2 * r) {
+        const list = net.edgeCells.get(tk(gx, gz)); if (list) for (const i of list) test(i);
+      }
+      if (best && best.d < r) break;
     }
     return best;
   }

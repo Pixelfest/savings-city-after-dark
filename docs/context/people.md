@@ -31,7 +31,7 @@ Residents 2.0 uses that population and adds what happens to it (`savings-city-re
   `enter`) is `put()` somewhere random – and the colours belong to the *index*, so everyone whose
   index changed swapped colours, and people popped up elsewhere. With a crowd that shrinks for a
   while (the snap, the aliens) that ran every 0.5 s: in one test-city snap 226 colour swaps and 43
-  jumps, against 0 and 2 now. `topUp` only appends: `newPerson()`, `put()`, then `state 'inside'`
+  jumps, against 0 and 2 now. `topUp` only appends (residents 2.13: at most `TOPUP_MS` 3 ms per call, the rest at the next; a collapse's refill took ~190 ms in one frame): `newPerson()`, `put()`, then `state 'inside'`
   with a `timer` of `TOPUP_EXIT` (0.5–12 s) so they walk out of a door (no doors: where `put()` left
   them), with a child at `TOPUP_CHILD` (0.18, `makeChild`). `P.scNoTopUp` (the test city with its
   held crowd) turns it off. `populate()` itself is only called for a density change.
@@ -102,3 +102,6 @@ Test hooks: `scResidents.freeze(x, z)` (returns the id) and the skinner harness 
   own InstancedMesh (`MAX_CAR_STAINS`) moved in a core `onRender` hook (the proxy has this frame's
   place then): proxy `matrixWorld` × the stain's local matrix; a hidden proxy (scale 0) hides them.
   `scResidents.stains` = `{ walls, trees, cars, onCars, places }`.
+
+Residents 2.13 – `nearestEdge` searches `net.edgeCells` (walking edges per tile) ring by ring, ties to the
+lower edge index (the same answer as the old scan of every edge, ~100× faster; a collapse panics hundreds).
