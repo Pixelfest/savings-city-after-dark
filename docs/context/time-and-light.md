@@ -67,8 +67,9 @@
     clones, buildings' `facade+scPieces`) shares that program and wraps the original's
     `onBeforeCompile`, so ours must be in before the first compile: an `onRender` hook looks for
     the material (`core.isFacade`) every 10th render of the scene until it finds it and wraps it.
-    If it was already compiled, `state().late` is true and nothing happens (no error) until a
-    reload. The settings only set uniforms afterwards (`scReflOn`, `scDetail`, …).
+    If it was already compiled (Firefox), every material with key `'facade'` in the scene is
+    disposed, which releases the shared program; the next draw compiles it through our wrapper
+    (`state().rebuilt`). The settings only set uniforms afterwards (`scReflOn`, `scDetail`, …).
     Check: `scGraphics.reflect.state()` (`found`, `injected` = programs that got the code,
     `captured` = probe faces drawn), and the facade programs in `renderer.info.programs` have the
     `sc*` uniforms. `scGraphics.reflect.U.scReflShow.value = 1` shows only the reflections.
@@ -89,6 +90,12 @@
     background (the canvas is transparent), so alpha 0 in the atlas = sky: a gradient from the
     fog colour to `SKY_ZENITH`, dark at night (`view.night`). Mixed into `outgoingLight` before
     `opaque_fragment`, with `totalEmissiveRadiance` kept on top (lit windows still glow).
+  - Hashes per pane or wall never take raw positions: interpolated `vFacadePos` differs in its last
+    bits per pixel and `sin × 43758` turns that into grain (it did, in reflections). `scWallId`
+    rounds the plane offset, direction and colour first; the app's own lit-window pick is used
+    only to undo the app's glow.
+  - Probe faces are drawn in `ORDER`: the four sideways faces twice as often as down, four times
+    as often as up; reflections show once all six were drawn.
   - Rooms behind the windows (`INTERIOR`, `scRoom`, uniform `scInterior`): interior mapping on the
     pane, after the lights and before the mirror. Room = one uv cell (bay × storey) × `ROOM_DEPTH`,
     in room space x = `fract(u)` along the wall tangent, y = `fract(v)`, z into the wall; furniture

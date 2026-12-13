@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.14
+// @version      1.15
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -771,7 +771,10 @@
     const ZEN = lin(SKY_ZENITH), NH = lin(SKY_NIGHT_HORIZON), NZ = lin(SKY_NIGHT_ZENITH);
     let clearCol = null;
     let mat = null, late = false, injected = 0, cam = null, atlas = null, size = 0, face = 0, captured = 0;
-    let frame = 0, lastFrame = -1, searched = 0, failed = false;
+    let frame = 0, lastFrame = -1, searched = 0, failed = false, done = 0, slot = 0;
+    // which probe face to draw next: the four sideways ones (what walls mirror most) twice as often
+    // as straight down, four times as often as the sky straight up
+    const ORDER = [0, 4, 1, 5, 3, 0, 4, 1, 5, 2];
     setWindow('original');                                              // the relief boxes until the material is found
 
     // GLSL for every surface (the facade and all the app's Lambert materials)
@@ -846,6 +849,13 @@
         return 0.006 * scBox( c, scFrame, 0.01 )                                // frame
              + 0.005 * scBox( c, scSill, 0.008 )                                // sill
              - 0.02 * scBox( c, vec4( 0.43, 0.25, 0.625, 0.805 ), 0.012 );     // glass, set back
+      }
+      // One number per wall, the same in every pixel of it. Interpolated positions differ in their last
+      // bits from pixel to pixel, and a hash (sin × 43758) turns that into per-pixel noise: grain in
+      // the reflections. So the wall's plane offset is rounded first, its direction and colour too.
+      float scWallId( vec3 pos, vec3 n, vec3 col ) {
+        return floor( dot( pos, n ) * 4.0 + 0.37 ) + dot( floor( n * 4.0 + 0.5 ), vec3( 3.0, 5.0, 7.0 ) ) * 17.0
+             + dot( floor( col * 255.0 + 0.5 ), vec3( 0.13, 0.29, 0.41 ) );
       }
       // ---- rooms behind the windows ----
       uniform float scInterior;
@@ -972,7 +982,7 @@
                         scRelief( scC + vec2( 0.0, e ) ) - scRelief( scC - vec2( 0.0, e ) ) ) / ( 2.0 * e ) * scFade;
           }
           vec2 scWin = floor( vMapUv );
-          float scWall = dot( vFacadePos, vFacadeNormal ) + dot( vFacadeNormal.xz, vec2( 3.1, 7.7 ) );
+          float scWall = scWallId( vFacadePos, vFacadeNormal, vColor.rgb );
           vec2 scTilt = fract( sin( vec2( dot( scWin, vec2( 127.1, 311.7 ) ), dot( scWin, vec2( 269.5, 183.3 ) ) ) + scWall * 1.731 ) * 43758.5453 ) - 0.5;
           // a window bay is about 0.5 wide, a storey 0.22 high (uv units → world units)
           scN = normalize( vFacadeNormal - scT * ( scG.x / 0.5 ) - vec3( 0.0, scG.y / 0.22, 0.0 )
@@ -992,6 +1002,8 @@
           float scBright = 0.35 + 0.55 * uNight;
           totalEmissiveRadiance -= scAppGlow * scAppLit * scBright;
           diffuseColor.rgb /= 1.0 - 0.55 * scPane * uNight * ( 1.0 - scAppLit );
+          // our own pick from here on: the app's hash is noisy per pixel (see scWallId)
+          scPick = fract( sin( dot( scWin, vec2( 12.9898, 78.233 ) ) + scWallId( vFacadePos, vFacadeNormal, vColor.rgb ) * 4.137 ) * 43758.5453 );
           float scCycle = floor( scTime / ${NIGHT_CYCLE.toFixed(1)} + scPick * 31.0 );
           float scFlip = fract( sin( scCycle * 12.9898 + scPick * 78.233 ) * 43758.5453 );
           float scOn = step( scPick, 0.62 * uWindows );
@@ -1021,7 +1033,7 @@
         float scDep, scLampHit;
         vec3 scAvg;
         vec3 scAlb = scRoom( vMapUv, scViewDir( vFacadePos ), normalize( vFacadeNormal ),
-                             fract( dot( vColor.rgb, vec3( 13.3, 29.1, 41.7 ) ) ), scDep, scLampHit, scAvg );
+                             fract( dot( floor( vColor.rgb * 255.0 + 0.5 ), vec3( 0.1313, 0.2917, 0.4171 ) ) ), scDep, scLampHit, scAvg );
         scAlb = mix( scAvg, scAlb, scNear );
         float scFall = mix( 0.75, mix( 1.0, ${ROOM_BACK.toFixed(2)}, scDep ), scNear );
         vec3 scAmb = reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.03 ) );
@@ -1145,7 +1157,6 @@
       mat = m;
       const p = r && r.properties && r.properties.get(m);
       late = !!(p && p.currentProgram);
-      if (late) console.warn('[graphics] the facade shader was compiled before this script saw it: no window reflections or relief until a reload');
       const compile = m.onBeforeCompile;
       m.onBeforeCompile = function (sh, rr) {
         compile.call(this, sh, rr);
@@ -1255,7 +1266,21 @@
         if (mat || !o.material) return;
         for (const m of mats(o)) if (!mat && core.isFacade(m)) wrap(m, core.renderer);
       });
+      if (mat && late) rebuild(s);
       return false;
+    }
+
+    // Found too late (Firefox can draw the city before this script's first look): the 'facade'
+    // program was compiled without our code, and every facade material shares it by its cache key.
+    // Disposing all of them releases it; the next draw compiles it again, now through our wrapper.
+    // (Broken pieces have keys of their own: they had our code all along.)
+    let rebuilt = 0;
+    function rebuild(s) {
+      const seen = new Set();
+      s.traverse((o) => { for (const m of mats(o)) if (!seen.has(m) && m.customProgramCacheKey && m.customProgramCacheKey() === 'facade') seen.add(m); });
+      for (const m of seen) m.dispose();
+      rebuilt = seen.size; late = false;
+      console.info(`[graphics] the facade shader was compiled before this script saw it: rebuilt for ${rebuilt} materials`);
     }
 
     function makeCamera(r) {
@@ -1375,7 +1400,7 @@
         if (!atlas || size !== want) {
           if (atlas) atlas.dispose();
           atlas = new RT(want * 3, want * 2, { type: 1016 });      // HalfFloat: the sky and lit windows stay brighter than white
-          size = want; captured = 0; face = 0;
+          size = want; captured = 0; done = 0; slot = 0;
           U.scReflHalf.value = 0.5 / want;
         }
         if (!cam) cam = makeCamera(r);
@@ -1397,6 +1422,8 @@
         r.autoClear = true;
         try {
           for (let n = 0; n < Math.max(1, per); n++) {
+            face = ORDER[slot];
+            slot = (slot + 1) % ORDER.length;
             const [F, Up] = FACES[face];
             cam.position.set(x, Math.max(0.05, y), z);
             cam.up.set(Up[0], Up[1], Up[2]);
@@ -1409,7 +1436,7 @@
             atlas.scissorTest = true;                              // the clear stays inside this face's tile
             r.setRenderTarget(atlas);
             raw(s, cam);
-            face = (face + 1) % 6;
+            done |= 1 << face;
             captured++;
           }
         } finally {
@@ -1419,7 +1446,7 @@
           r.shadowMap.autoUpdate = su;
         }
         U.scReflMap.value = atlas.texture;
-        U.scReflOn.value = captured >= 6 ? 1 : 0;                  // from the first full round on
+        U.scReflOn.value = done === 63 ? 1 : 0;                     // once every face has been drawn
       } catch (err) {
         failed = true; U.scReflOn.value = 0; U.scReflMap.value = null;
         console.warn('[graphics] reflections off:', err);
@@ -1430,7 +1457,7 @@
     return {
       U, find, capture, tick: () => { frame++; },
       // for testing: state() shows whether the shaders got the code; U.scReflShow.value = 1 shows only the window reflections
-      state: () => ({ found: !!mat, late, injected, borrowed: !!post.RT, captured, size, failed,
+      state: () => ({ found: !!mat, late, rebuilt, injected, borrowed: !!post.RT, captured, size, failed,
         world: !!(worldProto && worldProto.onBeforeCompile.__scWorld), worldInjected, worldRecompiled, ownWrapped: ownCount, swayMats: swayMats.size,
         shadowMap: sun && sun.shadow ? sun.shadow.mapSize.x : 0 }),
       get atlas() { return atlas; },
