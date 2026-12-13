@@ -89,6 +89,15 @@
     background (the canvas is transparent), so alpha 0 in the atlas = sky: a gradient from the
     fog colour to `SKY_ZENITH`, dark at night (`view.night`). Mixed into `outgoingLight` before
     `opaque_fragment`, with `totalEmissiveRadiance` kept on top (lit windows still glow).
+  - Rooms behind the windows (`INTERIOR`, `scRoom`, uniform `scInterior`): interior mapping on the
+    pane, after the lights and before the mirror. Room = one uv cell (bay × storey) × `ROOM_DEPTH`,
+    in room space x = `fract(u)` along the wall tangent, y = `fract(v)`, z into the wall; furniture
+    is a few ray–box tests. Per building (office or home) from a hash of `vColor`, per room from
+    `floor(vMapUv)`. Daylight inside = `indirectDiffuse ÷ diffuseColor` (the wall's ambient
+    irradiance) plus a little sun. At night the pane's `totalEmissiveRadiance` (the app's or our
+    lit window) only gives the lamp's colour (normalised: the glow carries curtain and stripe
+    patterns) and the lit room is put back as emissive, so the reflection still goes under it.
+    Rooms lower the glass' head-on mirror to `REFL_F0_ROOMS`.
   - Window texture: `WINDOWS` in the script has the app's layout (the fillRects of `ym()`; the
     sill's shadow is `#f3f3f3` – three.js scales the colour in linear space) and a symmetric one;
     setting "Ramen" rewrites the DataTexture's pixels (row 0 = canvas bottom) and sets the relief's

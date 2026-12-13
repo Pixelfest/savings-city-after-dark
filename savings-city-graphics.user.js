@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.13
-// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief and bigger pixels.
+// @version      1.14
+// @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -58,6 +58,11 @@
  *   target class (shadows on at load). See "window reflections" below.
  * - Relief on facades (Reliëf in gevels): per-pixel normals on walls (frames, sills, glass set back,
  *   panes slightly tilted), computed in the shader – no texture; fades out where windows are small.
+ * - Rooms behind the windows (Kamers achter ramen: off / rooms / rooms and furniture): interior
+ *   mapping in the facade shader – the view ray through a pane goes into an imaginary room (one bay
+ *   wide, one storey high) and finds its walls, floor, ceiling lamp and a few furniture boxes; homes
+ *   or offices per building, the rest per room from a hash. No geometry, no CPU; a few dozen
+ *   instructions per glass pixel. See "rooms behind the windows" below.
  * - Windows (Ramen: symmetric / as the app): the app's window texture has a grey strip down the
  *   left and a frame thick on the left and top, thin on the right; "Symmetrisch" redraws its pixels
  *   with an even 4 px frame around the same glass (the app's lit windows need the glass there).
@@ -105,11 +110,19 @@
   const REFL_SIZES = [0, 96, 192, 320];   // pixels per probe face for Uit / Laag / Hoog / Ultra
   const REFL_FACES = [0, 0.5, 1, 2];      // probe faces drawn per frame (Laag: one every other frame)
   const REFL_F0 = 0.3;             // how much glass mirrors looking straight at it (coated glass; real clear glass ≈ 0.04)
+  const REFL_F0_ROOMS = 0.12;      // the same with rooms behind the windows (you look in, not at a mirror)
   const REFL_MAX = 0.85;           // at most this much mirror (grazing angles)
   const REFL_FAR = 60;             // world units the probe sees
   const REFL_HEIGHT = 0.6;         // world units: the probe's height seen from above (≈ 12 m, between the facades)
   const RELIEF_FADE = [0.012, 0.04]; // relief fades out between these uv per pixel (a window 80 → 25 pixels wide)
   const PANE_TILT = 0.035;         // radians: how far a pane may lean (reflections break up per window)
+  // rooms behind the windows (interior mapping): a room one bay wide, one storey high, this deep
+  const ROOM_BAY = 0.5, ROOM_STOREY = 0.22, ROOM_DEPTH = 0.35;   // world units (the app's bay and floor height)
+  const ROOM_FADE = [0.03, 0.08];  // uv per pixel: rooms fade to their average colour (a window 33 → 12 pixels wide)
+  const ROOM_DAY = 0.45;           // daylight inside against outside (rooms look darker than the street)
+  const ROOM_BACK = 0.4;           // how much light is left at the back of the room
+  const ROOM_LAMP = 1.8;           // a lit room at night: × the window's glow
+  const OFFICE_SHARE = 0.35;       // share of the buildings with offices (the rest: homes)
   // sun glints (the sun mirrored in glass, water and wet streets)
   const GLINT_POWER = 900;         // how small the glint is (a power of the mirror direction · sun)
   const GLINT_STRENGTH = 5;        // how bright (× the sun's colour and intensity)
@@ -719,6 +732,7 @@
       scTime: { value: 0 }, scSunDir: { value: [0, 1, 0] }, scSunCol: { value: [0, 0, 0] }, scGlint: { value: 0 },
       scNightWin: { value: 0 }, scCloud: { value: 0 }, scCloudCover: { value: 1 }, scCloudOff: { value: [0, 0] },
       scBounce: { value: 0 }, scGround: { value: [0, 0, 0] }, scWet: { value: 0 }, scWater: { value: 0 },
+      scInterior: { value: 0 },
     };
     // The window texture: the app draws it (ym() in the bundle) on a 128² canvas with fillRect –
     // colour into rgb, a black/white copy into alpha (where the building's own colour shows) – and
@@ -832,6 +846,112 @@
         return 0.006 * scBox( c, scFrame, 0.01 )                                // frame
              + 0.005 * scBox( c, scSill, 0.008 )                                // sill
              - 0.02 * scBox( c, vec4( 0.43, 0.25, 0.625, 0.805 ), 0.012 );     // glass, set back
+      }
+      // ---- rooms behind the windows ----
+      uniform float scInterior;
+      float scRh( vec2 p, float s ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) + s * 17.13 ) * 43758.5453 ); }
+      // a piece of furniture: a box in room space (x across the bay, y up the storey, z into the room; 0…1); the nearest hit wins
+      void scFurn( vec3 p, vec3 inv, vec3 lo, vec3 hi, vec3 c, float id, inout float t, inout vec3 col, inout vec3 nf, inout float hid ) {
+        vec3 a = ( lo - p ) * inv, b = ( hi - p ) * inv;
+        vec3 n = min( a, b ), f = max( a, b );
+        float tn = max( max( n.x, n.y ), n.z ), tf = min( min( f.x, f.y ), f.z );
+        if ( tn <= tf && tn > 0.0 && tn < t ) {
+          t = tn; col = c; hid = id;
+          nf = tn == n.x ? vec3( 1.0, 0.0, 0.0 ) : tn == n.y ? vec3( 0.0, 1.0, 0.0 ) : vec3( 0.0, 0.0, 1.0 );
+        }
+      }
+      // The room behind this window cell (interior mapping): the view ray goes into a box one bay wide,
+      // one storey high and ROOM_DEPTH deep; returns the colour where it lands (shaded per face), how
+      // deep that is (0…1), whether it is a lamp or a screen, and the room's average colour (far away).
+      vec3 scRoom( vec2 uv, vec3 V, vec3 N, float bld, out float dep, out float lamp, out vec3 avg ) {
+        vec3 T = vec3( N.z, 0.0, -N.x );                           // along the wall, where u grows
+        vec2 id = floor( uv ) + vec2( bld * 113.0, bld * 271.0 );
+        float h0 = scRh( id, 1.0 ), h1 = scRh( id, 2.0 ), h2 = scRh( id, 3.0 ), h3 = scRh( id, 4.0 );
+        bool office = fract( bld * 7.31 ) < ${OFFICE_SHARE.toFixed(3)};
+        vec3 wall = office ? mix( vec3( 0.82, 0.82, 0.8 ), vec3( 0.7, 0.74, 0.76 ), h0 )
+          : h0 < 0.3 ? vec3( 0.85, 0.82, 0.74 ) : h0 < 0.5 ? vec3( 0.72, 0.8, 0.72 ) : h0 < 0.7 ? vec3( 0.86, 0.74, 0.7 )
+          : h0 < 0.85 ? vec3( 0.7, 0.76, 0.86 ) : vec3( 0.9, 0.88, 0.84 );
+        vec3 flo = office ? vec3( 0.36, 0.37, 0.4 ) : h1 < 0.55 ? mix( vec3( 0.45, 0.28, 0.16 ), vec3( 0.68, 0.52, 0.34 ), h3 )
+          : h1 < 0.8 ? vec3( 0.55, 0.55, 0.57 ) : vec3( 0.75, 0.73, 0.68 );
+        vec3 fab = h1 < 0.33 ? vec3( 0.55, 0.2, 0.18 ) : h1 < 0.66 ? vec3( 0.25, 0.32, 0.45 ) : vec3( 0.45, 0.45, 0.38 );
+        vec3 wood = mix( vec3( 0.35, 0.22, 0.12 ), vec3( 0.62, 0.48, 0.3 ), h0 );
+        avg = mix( wall, flo, 0.45 ) * 0.8;
+        lamp = 0.0;
+        vec3 p = vec3( fract( uv ), 0.0 );
+        vec3 d = vec3( dot( V, T ) / ${ROOM_BAY.toFixed(3)}, V.y / ${ROOM_STOREY.toFixed(3)}, max( -dot( V, N ), 0.02 ) / ${ROOM_DEPTH.toFixed(3)} );
+        d.xy = vec2( d.x >= 0.0 ? 1.0 : -1.0, d.y >= 0.0 ? 1.0 : -1.0 ) * max( abs( d.xy ), vec2( 1e-4 ) );
+        vec3 inv = 1.0 / d;
+        vec3 tb = ( step( 0.0, d ) - p ) * inv;                     // to the far wall along each axis
+        float t = min( min( tb.x, tb.y ), tb.z );
+        vec3 q = p + d * t;
+        vec3 col = wall;
+        float sh = 0.7;                                              // side walls
+        if ( t == tb.z ) {                                           // back wall, sometimes a picture
+          sh = 0.85;
+          if ( !office && h2 > 0.5 && abs( q.x - 0.3 - 0.4 * h3 ) < 0.08 && abs( q.y - 0.55 ) < 0.09 )
+            col = mix( vec3( 0.25, 0.35, 0.5 ), vec3( 0.7, 0.45, 0.25 ), h2 );
+        } else if ( t == tb.y && d.y < 0.0 ) {                       // floor: planks, tiles or plain, sometimes a rug
+          col = flo; sh = 0.8;
+          if ( !office && h1 < 0.55 ) col *= 0.88 + 0.24 * scRh( vec2( floor( q.x * 9.0 ), id.x ), 5.0 );
+          else if ( !office && h1 < 0.8 ) col *= 0.9 + 0.15 * mod( floor( q.x * 6.0 ) + floor( q.z * 5.0 ), 2.0 );
+          if ( !office && h3 > 0.5 && abs( q.x - 0.5 ) < 0.25 && abs( q.z - 0.5 ) < 0.2 ) col = fab * 1.2;
+        } else if ( t == tb.y ) {                                    // ceiling with lamps
+          col = vec3( 0.86 ); sh = 0.6;
+          if ( office ? fract( q.x * 3.0 + 0.2 ) < 0.4 && fract( q.z * 2.5 ) < 0.35 : length( q.xz - vec2( 0.5, 0.45 ) ) < 0.06 ) {
+            col = vec3( 1.0, 0.98, 0.92 ); sh = 1.0; lamp = 1.0;
+          }
+        }
+        if ( scInterior > 1.5 ) {
+          float tf = t, hid = 0.0;
+          vec3 fc = col, nf = vec3( 0.0 );
+          float a = 0.2 + 0.3 * h2, b = 0.15 + 0.5 * h3;
+          if ( office ) {
+            vec3 desk = vec3( 0.78, 0.75, 0.68 ), dark = vec3( 0.08, 0.08, 0.09 );
+            scFurn( p, inv, vec3( 0.08, 0.15, 0.3 ), vec3( 0.92, 0.17, 0.5 ), desk, 1.0, tf, fc, nf, hid );
+            scFurn( p, inv, vec3( 0.1, 0.0, 0.47 ), vec3( 0.9, 0.15, 0.5 ), desk * 0.8, 1.0, tf, fc, nf, hid );
+            scFurn( p, inv, vec3( a, 0.17, 0.42 ), vec3( a + 0.12, 0.27, 0.44 ), dark, 2.0, tf, fc, nf, hid );
+            if ( h1 > 0.4 ) scFurn( p, inv, vec3( a + 0.3, 0.17, 0.42 ), vec3( a + 0.42, 0.27, 0.44 ), dark, 2.0, tf, fc, nf, hid );
+            scFurn( p, inv, vec3( a + 0.02, 0.0, 0.18 ), vec3( a + 0.1, 0.11, 0.26 ), vec3( 0.2, 0.2, 0.22 ), 1.0, tf, fc, nf, hid );
+            if ( h0 > 0.5 ) scFurn( p, inv, vec3( b, 0.0, 0.85 ), vec3( b + 0.3, 0.3, 1.0 ), vec3( 0.55, 0.57, 0.6 ), 1.0, tf, fc, nf, hid );
+          } else {
+            if ( h2 < 0.35 ) {                                       // sofa
+              scFurn( p, inv, vec3( a, 0.0, 0.5 ), vec3( a + 0.3, 0.1, 0.68 ), fab, 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( a, 0.0, 0.68 ), vec3( a + 0.3, 0.22, 0.74 ), fab * 0.85, 1.0, tf, fc, nf, hid );
+            } else if ( h2 < 0.6 ) {                                 // bed
+              scFurn( p, inv, vec3( a, 0.0, 0.35 ), vec3( a + 0.3, 0.1, 0.95 ), vec3( 0.88, 0.87, 0.84 ), 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( a + 0.02, 0.1, 0.35 ), vec3( a + 0.28, 0.11, 0.75 ), fab, 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( a, 0.0, 0.95 ), vec3( a + 0.3, 0.25, 0.99 ), wood, 1.0, tf, fc, nf, hid );
+            } else if ( h2 < 0.85 ) {                                // table
+              scFurn( p, inv, vec3( a, 0.15, 0.35 ), vec3( a + 0.25, 0.17, 0.65 ), wood, 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( a + 0.11, 0.0, 0.48 ), vec3( a + 0.14, 0.15, 0.52 ), wood * 0.8, 1.0, tf, fc, nf, hid );
+            }
+            if ( h3 < 0.3 ) {                                        // bookcase
+              scFurn( p, inv, vec3( b, 0.0, 0.9 ), vec3( b + 0.22, 0.48, 1.0 ), wood, 4.0, tf, fc, nf, hid );
+            } else if ( h3 < 0.55 ) {                                // tv on a cabinet
+              scFurn( p, inv, vec3( b, 0.0, 0.88 ), vec3( b + 0.3, 0.1, 1.0 ), wood, 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( b + 0.04, 0.12, 0.96 ), vec3( b + 0.26, 0.28, 0.98 ), vec3( 0.04 ), 2.0, tf, fc, nf, hid );
+            } else if ( h3 < 0.75 ) {                                // plant
+              scFurn( p, inv, vec3( b, 0.0, 0.85 ), vec3( b + 0.06, 0.07, 0.92 ), vec3( 0.6, 0.3, 0.18 ), 1.0, tf, fc, nf, hid );
+              scFurn( p, inv, vec3( b - 0.03, 0.07, 0.82 ), vec3( b + 0.09, 0.22, 0.95 ), vec3( 0.2, 0.42, 0.18 ), 1.0, tf, fc, nf, hid );
+            }
+          }
+          if ( hid > 0.0 ) {
+            q = p + d * tf; col = fc;
+            sh = nf.x > 0.5 ? 0.72 : nf.y > 0.5 ? ( d.y < 0.0 ? 1.0 : 0.5 ) : 0.88;
+            if ( hid == 4.0 && nf.z > 0.5 )                          // books on shelves
+              col *= fract( q.y * 6.0 ) < 0.15 ? 0.6 : 0.35 + 0.6 * scRh( floor( q.xy * vec2( 40.0, 6.0 ) ), 6.0 );
+            lamp = hid == 2.0 && nf.z > 0.5 ? 0.5 : 0.0;             // screens: a glow of their own at night
+          }
+        }
+        dep = q.z;
+        // in front, on the glass itself: blinds (offices) or curtains (homes)
+        vec2 w = ( fract( uv ) - vec2( 0.43, 0.25 ) ) / vec2( 0.195, 0.555 );
+        if ( office && w.y > 1.0 - 0.6 * h1 ) {
+          col = vec3( 0.8, 0.8, 0.78 ) * ( fract( w.y * 14.0 ) < 0.2 ? 0.7 : 1.0 ); sh = 0.9; dep = 0.0; lamp = 0.0;
+        } else if ( !office && h0 > 0.4 && min( w.x, 1.0 - w.x ) < 0.08 + 0.25 * h3 ) {
+          col = mix( vec3( 0.85, 0.8, 0.7 ), fab, h2 ) * ( 0.85 + 0.15 * sin( w.x * 25.0 ) ); sh = 0.85; dep = 0.0; lamp = 0.0;
+        }
+        return col * sh;
       }`;
     // before the lights: the pane mask (as the app's lit windows have it) and the relief's normal
     const NORMAL = `
@@ -889,6 +1009,30 @@
           diffuseColor.rgb = mix( diffuseColor.rgb, diffuseColor.rgb * 0.45, scPane * uNight * ( 1.0 - scLit ) );
           totalEmissiveRadiance += scGlow * scLit * scBright;
         }
+      }`;
+    // after the lights, before the mirror: the room behind the glass. Lit by day with the light that
+    // reached the wall (its ambient part, a little sun), darker towards the back; at night by the
+    // window's own glow (the app's or ours: the emissive on the pane), which stays emissive so the
+    // reflection comes under it. Far away (small windows) the room's average colour.
+    const INTERIOR = `
+      if ( scInterior > 0.0 && scPane > 0.0 ) {
+        vec2 scUvPx = max( fwidth( vMapUv ), vec2( 1e-5 ) );
+        float scNear = 1.0 - smoothstep( ${ROOM_FADE[0].toFixed(3)}, ${ROOM_FADE[1].toFixed(3)}, max( scUvPx.x, scUvPx.y ) );
+        float scDep, scLampHit;
+        vec3 scAvg;
+        vec3 scAlb = scRoom( vMapUv, scViewDir( vFacadePos ), normalize( vFacadeNormal ),
+                             fract( dot( vColor.rgb, vec3( 13.3, 29.1, 41.7 ) ) ), scDep, scLampHit, scAvg );
+        scAlb = mix( scAvg, scAlb, scNear );
+        float scFall = mix( 0.75, mix( 1.0, ${ROOM_BACK.toFixed(2)}, scDep ), scNear );
+        vec3 scAmb = reflectedLight.indirectDiffuse / max( diffuseColor.rgb, vec3( 0.03 ) );
+        vec3 scDay = ( scAmb + scSunCol * max( scSunDir.y, 0.0 ) * 0.25 * RECIPROCAL_PI ) * ${ROOM_DAY.toFixed(2)} * scFall;
+        vec3 scE = totalEmissiveRadiance;
+        // the lamp: the glow's colour only (the glow itself carries curtains and stripes), as bright as the app's lit window
+        float scEMax = max( max( scE.r, scE.g ), scE.b );
+        vec3 scLamp = scEMax > 0.02 ? scE / scEMax * ( 0.35 + 0.55 * uNight ) : vec3( 0.0 );
+        vec3 scLampLit = scAlb * scLamp *${ROOM_LAMP.toFixed(2)} * mix( 1.0, 0.75, scDep ) * ( 1.0 + 1.5 * scLampHit * scNear );
+        outgoingLight = mix( outgoingLight - scE, scAlb * scDay, scPane ) + mix( scE, scLampLit, scPane );
+        totalEmissiveRadiance = mix( scE, scLampLit, scPane );
       }`;
     // after the lights: mirror the probe on the glass (lit windows keep their glow on top), the sun's glint
     const REFLECT = `
@@ -1016,7 +1160,7 @@
           .replace('#include <common>', `#include <common>\n${PARS}`)
           .replace('#include <lights_lambert_fragment>', `${NORMAL}\n#include <lights_lambert_fragment>`)
           .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${W_LIGHT}`)
-          .replace('#include <opaque_fragment>', `${REFLECT}\n#include <opaque_fragment>`);
+          .replace('#include <opaque_fragment>', `${INTERIOR}\n${REFLECT}\n#include <opaque_fragment>`);
         injected++;
       };
     }
@@ -1168,6 +1312,8 @@
       if (mat) setWindow(S.get('windows') === 0 ? 'even' : 'original');
       U.scGlint.value = S.get('glints') ? 1 : 0;
       U.scNightWin.value = S.get('nightWindows') ? 1 : 0;
+      U.scInterior.value = S.get('interiors') || 0;
+      U.scReflF0.value = U.scInterior.value ? REFL_F0_ROOMS : REFL_F0;
       const cl = S.get('clouds');
       U.scCloud.value = CLOUD_DARK[cl] || 0; U.scCloudCover.value = CLOUD_COVER[cl] ?? 1;
       cloudOff[0] -= dt * CLOUD_SPEED * CLOUD_SCALE; cloudOff[1] -= dt * CLOUD_SPEED * CLOUD_SCALE * 0.35;
@@ -1441,6 +1587,8 @@
       help: 'Symmetrisch: een even breed kozijn rondom, zonder de grijze streep links.' });
     S.define({ id: 'relief', label: 'Reliëf in gevels', type: 'toggle', value: true,
       help: 'Kozijnen, vensterbanken en ramen die iets terug liggen vangen het licht (van dichtbij te zien, bijvoorbeeld als je rondloopt).' });
+    S.define({ id: 'interiors', label: 'Kamers achter ramen', options: ['Uit', 'Kamers', 'Kamers en meubels'], value: 2,
+      help: 'Door de ramen zie je kamers met diepte: muren, vloer, plafond en lampen, en met meubels ook banken, bedden, bureaus en kasten. Woningen en kantoren. \'s Nachts verlicht als het raam aan is. Van ver weg alleen hun kleur.' });
     S.define({ id: 'glints', label: 'Zon in het glas', type: 'toggle', value: true,
       help: 'Een felle schittering waar de zon spiegelt in ramen, water en natte straten: ramen flitsen als je de camera beweegt.' });
     S.define({ id: 'tiltShift', label: 'Miniatuur (tilt-shift)', options: ['Uit', 'Licht', 'Sterk'], value: 0,
