@@ -41,10 +41,10 @@ things by their shape/strings.
   project names in the saved page are made up and the totals are those of the test city. The local
   runner picks up whatever `index-*.js` / `index-*.css` is there. Search it rather than reading it:
   it's minified, one line per file (e.g. `grep -o '.{300}isMeshBasicMaterial.{300}'`). When a
-  developer brings in a newer copy, follow `AGENTS.md` → "Updating the app files".
+  developer brings in a newer copy, follow `docs/updating-app.md`.
 - Menu buttons live in `.hz-tr .menu-mini` (scripts add `button.icon-btn.small` there). The
   disasters (monster, meteors, alien invasion, nuke) don't add their own: they're entries in the core's **Rampen**
-  dropdown (`#sc-disasters`, core 1.8: `scCore.menu.add({ id, label, icon, active, order, onClick })`,
+  dropdown (`#sc-disasters`: `scCore.menu.add({ id, label, icon, active, order, onClick })`,
   `menu.update()` after a state change, `menu.items()`, `menu.open()`).
 - The HUD (`.hud`): `.hz-tl` left (logo `h1.brand`, `section.totals`, `nav#project-list`), `.hz-tr`
   top right (menu row; the building's details card `.info-card` opens below it), `.hz-bc` bottom
@@ -55,7 +55,7 @@ things by their shape/strings.
   the route `<city>/stadstour` (`go('tour')` = replaceState; the app's `co` table maps `city`/`overview`/
   `tour` to path segments, and `#/stadstour` is read at start). It starts from the T key (window keydown,
   bubbling) and from "Vanzelf starten" after idle minutes, stored as `localStorage['citysaver:tour']`
-  = `{ auto, minutes }` (default auto on, 5 minutes). Core 1.14 hides the button, stops T, reads that key
+  = `{ auto, minutes }` (default auto on, 5 minutes). The core hides the button, stops T, reads that key
   back with `auto: false` and rewrites `/stadstour` addresses while the setting is off.
 - Selecting: the view (`scCore.view()`) listens to `pointerdown/move/up` on its canvas. pointerdown
   keeps `view.down = { x, y, button, ground, dragging }` (and captures the pointer), a move of more
@@ -65,7 +65,7 @@ things by their shape/strings.
   `view.callbacks` again on every render. **Don't swallow only the pointerup** (the nuke did before
   4.0): `view.down` stays, the map then follows the mouse with no button held. To stop a click from
   selecting, set `view.down.dragging = true` and let the pointerup through.
-- **Hiding the app's menus** (core 1.8, setting `hideAppUi`): CSS hides `.hz-tl`, `.hz-bc` and
+- **Hiding the app's menus** (setting `hideAppUi`): CSS hides `.hz-tl`, `.hz-bc` and
   `.info-card`; `view.callbacks` is made a getter/setter that wraps every new object so
   `onSelect(id)` with an id is dropped; the hover label (`view.tooltip`, a `.city-tooltip` in
   `.city-overlay`) loses its "Klik voor details" line; a capture `keydown` on window stops 1–9
@@ -89,7 +89,7 @@ things by their shape/strings.
   owns `add`; `PerspectiveCamera` = parent class of `renderer.xr.getCamera()`; `BufferAttribute` =
   `geometry.attributes.position.constructor`.
 - **BufferGeometry prototype trap** (in the core, `onGeometryProto`): a one-time setter for `isBufferGeometry` on `Object.prototype`
-  reveals `BufferGeometry.prototype` the first time three.js constructs one (used to patch
+  reveals `BufferGeometry.prototype` the first time three.js constructs one (to patch
   `translate`/`rotateY`). Car tyres and walk mode both use it and **chain** an existing trap.
 - **Traffic cars** (in the core, `traffic()`): the app moves cars with `traffic.cars.forEach(...)` every frame; hooking
   `Array.prototype.forEach` reveals the array (objects with `base`, `heading`, `from`, `to`, `speed`,
@@ -100,7 +100,7 @@ things by their shape/strings.
   Car i's 3D proxy is the object with `userData.car.index === i` (its `matrixWorld` is copied into
   the car batch every frame; scaling the proxy hides/squashes the car). Batches: `InstancedMesh`
   with `userData.cars` (array of car indices).
-- **Helicopter** (since 25 Nov): one object with `userData.kind === 'helicopter'`, moved by the app every
+- **Helicopter**: one object with `userData.kind === 'helicopter'`, moved by the app every
   frame (lands on parking lots / roofs). **Cranes:** a group per building under construction: a mast
   mesh plus a head group (rotated by the app) with a hook (`BoxGeometry(0.22, 0.06, 0.1)`) and cable.
   To hide one of these for good, pin its `visible` to false with `Object.defineProperty` (the app
@@ -123,9 +123,9 @@ things by their shape/strings.
   `j`, floors `w` → `T`, footprint cells `S` → `C`, which broke auto layout). So the scripts find
   them by the shape of their code (`findHelpers(m)`: regexes on `Function.prototype.toString`) and
   expose them under the old letters: `v` placed projects, `A` rotate, `a` door road keys, `w` floors,
-  `S` cells, `n` welcome-sign tiles (an exported array of integer pairs; since the 27 Nov build the
-  4-direction table `[[0,-1],[1,0],[0,1],[-1,0]]` is exported too and must be skipped – core 1.7;
-  27 Nov: sign tiles x −6…−3, y −5…−4). Each pattern matches exactly one function in both builds; if a
+  `S` cells, `n` welcome-sign tiles (an exported array of integer pairs; the 4-direction table
+  `[[0,-1],[1,0],[0,1],[-1,0]]` is exported too and must be skipped; sign tiles x −6…−3, y −5…−4).
+  Each pattern matches exactly one function; if a
   build changes a helper's code, update the regex (grep the new bundle for the old code's shape).
 - **Response hooks:** `/api/city` can be read/changed by wrapping `fetch` / `Response.prototype.json`
   (auto layout does this).
@@ -162,7 +162,7 @@ things by their shape/strings.
   sidewalk blocks 0.5 wide beside them; **highway** segments 1 × 0.04 × 0.48 and no sidewalks;
   junction squares 0.48 × 0.48). Highway segments are merged with their **highway lamps** (post 0.024 ×
   0.42 from y 0, head 0.08 × 0.06 × 0.08 at y 0.42) into one **indexed** mesh (`Yp` keeps the index of
-  box geometry), unlike the other merged meshes. Walk mode 1.32 flattens such a mesh (only if it holds a
+  box geometry), unlike the other merged meshes. Walk mode flattens such a mesh (only if it holds a
   prop colour) before it cuts props out of it; residents find highways by the 0.48 boxes.
 - Colours in vertex attributes are **linear** (three.js colour management converts hex sRGB).
 
@@ -170,10 +170,9 @@ things by their shape/strings.
 
 - The app draws its scene with more than one orthographic camera: the night map draws the city
   top-down (layer 3, an override material) to find what blocks the lamps' light, but only when its
-  light list changes (a lamp goes out, a building goes dark). Walk mode used to swap in its own
-  camera for every render of the scene, so that pass saw the first-person view and every lamp's
-  light went out when a lamp fell. Only the view's own camera (`view.camera`, also what
-  `scCore.camera` returns since core 1.12) may be swapped; leave other passes alone.
+  light list changes (a lamp goes out, a building goes dark). Only the view's own camera
+  (`view.camera`, also what `scCore.camera` returns) may be swapped for the first-person one: swapped
+  for that pass too, it sees the first-person view and every lamp's light goes out.
 - The app's CSS has short global class names (`.flash` is a full-screen red vignette, `.hearts`):
   our own UI classes can pick up its styles – prefix them (`sc-…`) or scope them under an id.
 - Residents' sidewalk paths: the road graph shifted 0.205 to one side; at a corner the two lines

@@ -24,7 +24,7 @@
 //
 // window.scTest: { seed, options, ready, whenReady / whenCops (promises), people, cops, cars, buildings,
 // time() (seconds of page time), frame() (frames so far), frames(n), wait(seconds), reseed(n), view,
-// walk(x, z, [lx, ly, lz]) (start walk mode, stand there, look there) }. A hidden page gets no frames:
+// walk(x, z, [lx, ly, lz]) (start walk mode, stand there, look there), job(fn) / result(ms) }. A hidden page gets no frames:
 // waits hang (a '[test] the page is hidden' warning says so).
 // For a repeatable action: await scTest.frames(1); scTest.reseed(); then act in the same frame.
 // 'sc:test-ready' is sent on window when the scene is set up, 'sc:test-cops' when the officers are.
@@ -174,6 +174,14 @@
       await api.frames(2);
       return { x, z, walking: window.scWalk.walking, hidden: document.hidden };
     },
+    // For tools with a call time limit (the in-app browser's ~45 s): job(fn) starts fn (async) and
+    // returns at once; result(ms) waits up to ms (default 40000) and returns { done, value | error }.
+    // Call result() again while done is false.
+    job: (fn) => { const j = api.lastJob = { done: false }; Promise.resolve().then(fn).then((v) => { j.value = v; }, (e) => { j.error = String(e && e.stack || e); }).finally(() => { j.done = true; }); return 'started'; },
+    result: (ms = 40000) => new Promise((res) => {
+      const j = api.lastJob, end = Date.now() + ms;
+      (function poll() { if (!j || j.done || Date.now() > end) res(j ? { done: j.done, value: j.value, error: j.error } : null); else setTimeout(poll, 250); })();
+    }),
   };
 
   // The app's city view, through React (as the core's findView).

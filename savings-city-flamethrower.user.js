@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – flamethrower (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.6
-// @description  Adds a flamethrower to walk mode (key 4, hold the mouse button): a roaring stream of fire that sets residents alight – they run screaming, fall and writhe, and burn to death (a charred body stays), setting others on fire.
+// @version      1.7
+// @description  Adds a flamethrower to walk mode (hold the mouse button): a roaring stream of fire that sets residents alight – they run screaming, fall and writhe, and burn to death (a charred body stays), setting others on fire.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -28,7 +28,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m) ----
-  const KEY = 'Digit4';            // select with 4 (or Q / the scroll wheel)
+  const KEY = 'Digit4';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const INTERVAL = 0.05;           // seconds between shots of fire while the button is held
   const RANGE = 1.3;               // tiles (≈ 26 m): how far the stream reaches
   const SPEED = 5;                 // tiles per second out of the nozzle…

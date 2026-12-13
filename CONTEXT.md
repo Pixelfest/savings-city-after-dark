@@ -10,8 +10,8 @@ Add new findings to the matching file, briefly, and keep it current.
 | [`scripts.md`](docs/context/scripts.md) | use another script or add a shared need: who exposes what (`scCore`, `scWalk`, `scResidents` …), window events (`sc:blast` …), the damage bus, smoke and dust, bits (flying pieces) |
 | [`buildings.md`](docs/context/buildings.md) | touch anything that breaks buildings: chunks, craters, collapse, rubble, the gravity well, performance of chunks |
 | [`people.md`](docs/context/people.md) | touch residents or blood: the app's pedestrians and the handover, wounds, stains |
-| [`weapons.md`](docs/context/weapons.md) | work on a walk-mode weapon: car parts, skinner, yuletide, black hole, cryo, balloon |
+| [`weapons.md`](docs/context/weapons.md) | work on a walk-mode weapon: weapon slots, AK-47, car parts, skinner, yuletide, black hole, cryo, balloon, C4 |
 | [`disasters.md`](docs/context/disasters.md) | work on meteors, aliens or the snap |
 | [`landmarks.md`](docs/context/landmarks.md) | work on public buildings, chains, petrol pumps, or the services script (visitors, ambulances, fire engines) |
 | [`time-and-light.md`](docs/context/time-and-light.md) | touch the clock, seasons, daylight, night lights, lights out, AO, explosion lights |
-| [`testing.md`](docs/context/testing.md) | test anything: the local runner, the test cities, URL options, test hooks, walk-mode tips |
+| [`testing.md`](docs/context/testing.md) | test anything: the local runner, the test cities, the in-app browser, test hooks, the clip check |

@@ -1,9 +1,8 @@
 # Disasters: meteor shower, alien invasion, the snap
 
-## Meteor shower (savings-city-meteors 1.1, residents 2.5)
+## Meteor shower
 
-- A ☄ entry in the core's Rampen menu (since meteors 1.2; was the `#sc-meteors` button); clicking during a shower drops the meteors that haven't been
-  launched yet. Needs core and buildings; residents, walk mode and cops add people, cars and props.
+- A ☄ entry in the core's Rampen menu; clicking during a shower drops the meteors not launched yet. Needs core and buildings; residents, walk mode and cops add people, cars and props.
 - `plan()`: 10–40 meteors, one direction for the whole shower (a random bearing, 35–60° above the
   horizon), each on its own parallel line. 25–40 % are aimed: picked at random, weighted by volume,
   from the 3 × (aimed count) biggest buildings; the aim point is random inside one of the building's
@@ -33,31 +32,26 @@
   inside) pointing back along the path. Craters: one InstancedMesh (bowl, jagged rim, scorched ring;
   80 at most); the rock stays in its crater and cools down over `ROCK_GLOW` s, smouldering.
   All Lambert materials set `SNOW_COVER` `-0.50`.
-- Residents 2.4 – a fix found here: when a parent was taken over while walking out of a door
-  (`state` `exit`), the app's child (whose state copies the parent's) was left in `exit` without a
-  `next` street, and the app's walker threw in `move()` (`t.next[0]`) at the end of the door every
-  frame. Now the child takes over the parent's way out (`from`, `to`, `t`, `dur`, `next`), or the
-  parent's `enter` / `inside` with a timer of its own.
-- Meteors 1.1 – burning ground: after a ground impact the crater (0.32 R) and 3–7 patches around it
+- A parent taken over while in a door (`exit`): the app's child copies the parent's state and has no
+  `next` street, so the app's walker throws in `move()`. The child takes over the parent's way out
+  (`from`, `to`, `t`, `dur`, `next`), or the parent's `enter` / `inside` with a timer of its own.
+- Burning ground: after a ground impact the crater (0.32 R) and 3–7 patches around it
   (0.35–0.95 R out, scorch marks = flat crater instances) burn for `FIRE_TIME` (25–45 s × energy;
   the patches less), catching over 0.6 s and dying down over the last 40 %: flames from the fire pool
   (rate ∝ patch radius), black smoke from the core. Each patch is `scResidents.groundFire(x, z, r, s)`.
-- Residents 2.5 – fire: the death toll kept rising after a shower because fire spread through the
-  crowd: everyone burning (and every burning body, 8 s) set alight whoever came within
-  `BURN_TOUCH`, and nobody kept away. Now (`fearFire`, every `FIRE_FEAR_EVERY` s over the crowd
-  cells) everyone on their feet within `FIRE_FEAR` (0.4) of a burning person, body or ground patch is
-  taken over and walks away (`walkAway`), or runs (`panic`) when closer than 0.45 × that (a child
+- Fire spreads through a crowd unless people keep away: `fearFire` (every `FIRE_FEAR_EVERY` s over
+  the crowd cells) has everyone on their feet within `FIRE_FEAR` (0.4) of a burning person, body or ground
+  patch taken over and walk away (`walkAway`), or run (`panic`) when closer than 0.45 × that (a child
   goes with its parent); touching someone on fire ignites with a rate per second (`BURN_TOUCH_RATE`
-  4 running, 1.2 writhing/dead) instead of at once. `groundFire(x, z, r, seconds)` = a fire source +
+  4 running, 1.2 writhing/dead). `groundFire(x, z, r, seconds)` = a fire source +
   a zone (r + 0.1) to stay out of; standing in it ignites at `GROUND_FIRE_RATE` per second.
-  `walkAway` now places someone just taken over from the app on our network first (`p.dir` was
-  undefined). Measured (30 meteors, local city): burning people peak at ~10 while ~185 patches burn,
-  and the toll stops when the fires are out; before, 147 burning at 65 s and still rising.
+  `walkAway` places someone just taken over from the app on our network first (`p.dir` is set there).
+  Expected (30 meteors, local city): burning people peak at ~10, the toll stops when the fires are out.
 - Test hooks: `scMeteors.start({ count, aimed, azimuth, elevation, duration, at: [x, z] })` (returns
   the plan), `stop()`, `plan(opts)`, `meteors`, `shower`, `damage(id)`, `fires`. Headless: skip drawing between
   screenshots (`scCore.onDraw(() => skip)`), and zoom out (the zoom-out button) to see the city.
 
-## Alien invasion (savings-city-aliens 1.0)
+## Alien invasion
 
 - A 👽 entry in the core's Rampen menu (`id: 'aliens'`, order 25). One invasion at a time: 10 s
   arriving (`ARRIVE`), 10 s attack (`ATTACK`), 5 s leaving (`LEAVE`); the timeline runs on the core's
@@ -93,7 +87,7 @@
 - `window.scAliens`: `start({ ufos, shots })`, `state` (`t`, `shotsLeft`, `people`, `killed`, `ufos`),
   `ufos` (positions).
 
-## The snap (savings-city-snap 1.3)
+## The snap
 
 - A 🫰 entry in the core's Rampen menu (`id: 'snap'`, order 27, label "Vingerknip"). Needs only
   the core; residents / cops supply the people. One snap at a time; the timeline runs on the core's
@@ -103,10 +97,10 @@
   outside is counted (residents not inside / down / gone, officers in `exit` / `fight`). That many
   turns are spread over `FIRST` … `DURATION − CRUMBLE` (1.2 … 15 s). Each turn takes someone who's
   still outside then, at random (`skin(…, 'dust')`: sc:kill, cause `dust`); a turn with nobody
-  outside is lost. Nobody panics (1.3): no alarm, no screams – the others walk on. A resident who
+  outside is lost. Nobody panics: no alarm, no screams – the others walk on. A resident who
   turns to dust lowers residents' crowd target for good (`scResidents.shrinkCrowd(1)`), so the
   half-second top-up doesn't send replacements out of the buildings.
-- The figure (1.2): exactly the boxes residents and the app draw a person with (`FIGURE`: legs,
+- The figure: exactly the boxes residents and the app draw a person with (`FIGURE`: legs,
   shirt, head, hair top and back; a child's body `CHILD_W` × narrower and `k` × shorter, its head
   lower) cut into hollow grids of cells of about `VOXEL` (~125 per adult). Each cell is drawn at its
   exact size (a box, not a cube), so the figure has no gaps and looks just like the person until it
@@ -122,10 +116,7 @@
   the ground (the person's own ground height) it stops and shrinks away in `GROUND_LIFE` s.
 - All pieces are one Lambert InstancedMesh (`sc-snap-dust`); a piece takes a free slot (state 0).
   At the snap the mesh is grown (doubled until it fits, same geometry and material, pieces copied)
-  to hold every figure of this snap at once; `take()` also doubles it if it ever runs out. (Before
-  1.3 it was a 30 000-slot ring: in a full city, after ~240 figures the oldest – still crumbling –
-  were overwritten and vanished.) Per-piece state in one Float32Array; colours written straight into `instanceColor.array`.
+  to hold every figure of this snap at once; `take()` also doubles it if it ever runs out (a fixed
+  ring overwrote crumbling figures in a full city). Per-piece state in one Float32Array; colours written straight into `instanceColor.array`.
 - `window.scSnap`: `start({ wind, share })`, `state` (`t`, `people`, `turnsLeft`, `killed`, pieces
   in `figure` / `loose` / `ground`, `maxDrift`), `wind`.
-- Testing in a hidden browser pane (rAF throttled to ~1/s): replace `requestAnimationFrame` with a
-  queue and call the callbacks in a loop (`__pump(n)`) to run game time quickly.

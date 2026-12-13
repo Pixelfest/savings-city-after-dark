@@ -23,25 +23,19 @@
   HalfFloat MSAA target with a FloatType depth texture – 24-bit depth was too coarse over the
   camera's 1…400 range – then an AO pass and a blurred composite with tone mapping; classes
   borrowed from the sun's shadow map). `window.scGraphics.ao.U.show.value = 1` shows the AO buffer.
-  Graphics 1.2: the AO was there but too faint to see (radius 0.25, intensity 1.4); now radius 0.45,
-  intensity 2.0 and an angle bias of 0.3 (was 0.15) so flat ground seen at a grazing angle in walk
-  mode doesn't shade itself. `show.value = 2` shows the normals (cyan/pink), not the raw AO.
-  **Graphics 1.3 (27 Nov build):** the app draws every frame through its bloom composer
-  (`this.bloom.render(scene, camera)`, a render target, not only at night). Graphics 1.2 skipped the
-  AO when a target was set, so it silently stopped working. Now the scene goes into the AO's own
-  target, and the AO output goes back into the composer's target (`prev`) for the composer to finish
-  (tone mapping and colour space come from its last pass). Daylight only: `scCore.view().night > 0.5`
-  skips it. Check with `window.scGraphics.ao.state()` (`frames` grows when it runs).
-  **Graphics 1.4:** the composer's render pass clears its own target and then renders with
-  `renderer.autoClear = false`, so the AO's scene target was never cleared and every frame piled
-  onto the last (anything moving – rain, snow, cars – smeared into streaks). The AO now clears its
-  scene target (`renderer.clear()`) before drawing into it.
-  **Graphics 1.5: one post-processing chain** (`window.scGraphics.post`, also still `.ao`). The
-  scene is drawn once into the HalfFloat/FloatDepth target whenever any effect is active; then
-  optional passes: AO (full size, daylight) → `aoRT`; light shafts (half size, HalfFloat) →
-  `shaftRT`; and one composite into `prev` that does lens (barrel distortion + chromatic
-  aberration), AO, outlines, haze and rays, then tone mapping. Nothing active (no AO, outlines,
-  sun shafts, burst or lens kick) → the app draws as before, at no cost.
+  AO: radius 0.45, intensity 2.0, angle bias 0.3 (lower and flat ground at a grazing angle in walk
+  mode shades itself). `show.value = 2` shows the normals (cyan/pink), not the raw AO.
+  **One post-processing chain** (`window.scGraphics.post`, also `.ao`). The app draws every frame
+  through its bloom composer (`this.bloom.render(scene, camera)`, a render target, not only at night):
+  the scene goes into our own target and the result back into the composer's target (`prev`) for it
+  to finish (tone mapping and colour space come from its last pass). The composer renders with
+  `renderer.autoClear = false`, so clear our scene target (`renderer.clear()`) before drawing into it,
+  or moving things smear. The scene is drawn once into the HalfFloat/FloatDepth target whenever any
+  effect is active; then optional passes: AO (full size, daylight only: `scCore.view().night > 0.5`
+  skips it) → `aoRT`; light shafts (half size, HalfFloat) → `shaftRT`; and one composite into `prev`
+  that does lens (barrel distortion + chromatic aberration), AO, outlines, haze and rays, then tone
+  mapping. Nothing active (no AO, outlines, sun shafts, burst or lens kick) → the app draws on its
+  own, at no cost. `scGraphics.ao.state()`: `frames` grows when it runs.
   - Outlines: Laplacian of depth along x and y – view z for the orthographic camera, 1/z for a
     perspective one (both linear on screen on a plane), divided by the world size of a pixel
     (`2 / (proj[1][1] · height)`): zero on flat surfaces, large on creases and silhouettes.
@@ -52,23 +46,22 @@
     fine in our replaced shaders. Not physical on purpose: haze in shadow darkens (`dim`), sunlit
     haze adds a glow (`glow` × sun colour, or the panel's colour by `tint`), so shafts show without
     fogging the city. Wind: value noise drifting with time modulates the density per step. The
-    haze values are core settings since graphics 1.6 (`hazeTop`, `hazeThick`, `hazeDim`, `hazeGlow`,
-    `hazeColor` – the core's `type: 'color'` –, `hazeTint`, `hazeWind`), section "Nevel
-    (zonnestralen)", shown only while `shafts` is 2 (`when`); 1.5 kept them in localStorage
-    `sc-graphics:haze` with a floating panel (`hazePanel`), taken over once and removed.
+    haze values are core settings (`hazeTop`, `hazeThick`, `hazeDim`, `hazeGlow`, `hazeColor` – the
+    core's `type: 'color'` –, `hazeTint`, `hazeWind`), section "Nevel (zonnestralen)", shown only
+    while `shafts` is 2 (`when`).
   - Bursts: `window.scLightBursts` (a Set, created by whoever loads first) of
     `{ x, y, z, radius, strength, color: [r, g, b] }` in world units, updated by the owner every
     frame and deleted when done. The strongest gets a radial blur (48 samples towards its point on
     screen) of what's bright (> 0.6) within ~3 radii of it. Its strength also kicks the lens
     (`BURST_KICK`); every `sc:blast` adds `BLAST_KICK`; the kick decays in `KICK_DECAY` s.
-    Nuke 3.6 adds its fireball (spike at the flash, the fireball, then the glowing cap, scaled with
+    The nuke adds its fireball (spike at the flash, the fireball, then the glowing cap, scaled with
     the yield like its light boost).
   - Debug views: `scGraphics.post.U.show.value` = 1 AO, 2 normals, 3 outlines, 4 shafts.
   - Testing headless: SwiftShader draws about one frame a second, so a nuke's first frame is
     already seconds after the flash. Slow the page's clock (wrap `performance.now` in an init
     script and scale it after the click) to see the flash and fireball.
 
-**Graphics 1.7: reflections, facade relief and the other GPU effects** (`window.scGraphics.reflect`).
+**Reflections, facade relief and the other GPU effects** (`window.scGraphics.reflect`).
   - Both are code injected into the app's facade shader (`MeshLambertMaterial`, `onBeforeCompile`
     = the app's, cache key `'facade'`). Every facade material (the app's, core's `darkFacade`
     clones, buildings' `facade+scPieces`) shares that program and wraps the original's
@@ -149,15 +142,13 @@
     puddles, tilt-shift strong, sharp shadows) 354 / 837 k. All the shader effects together are
     negligible; the cost is the probe (and Ultra's extra faces). The browser pane caps at 30 fps,
     so frame time didn't move there.
-  - Once, right after switching all these settings back and forth quickly in the full city, the view
-    went pale with no buildings until a reload; not reproduced since (a rerun of the same sequence
-    was fine). If it comes back: before reloading, read `renderer.getRenderTarget()`,
+  - If the view ever goes pale with no buildings after quick setting switches: before reloading, read `renderer.getRenderTarget()`,
     `getScissorTest()`, `shadowMap.autoUpdate` and `scGraphics.reflect.state()`.
 
-## Night lights and lights out (core 1.6, buildings 1.5, nuke 3.5)
+## Night lights and lights out
 
-Most night light is not in the scene graph, so breaking geometry doesn't switch it off (before
-these versions a nuke left halos of light where buildings had stood):
+Most night light is not in the scene graph, so breaking geometry doesn't switch it off (a nuke
+leaves halos of light where buildings stood unless the core darkens them):
 
 - **Night map:** light pools drawn into a texture (`view.nightMap`, its own pass) that the
   materials sample. Static entries (`view.staticLights`) come from `gatherStaticLights()`, which
@@ -187,14 +178,14 @@ while they run, swaps in `placed` / `lamps` / `entries` without the dark buildin
 - `scCore.darkFacade(mat)` – a cached clone of the facade material whose `uNight` is its own 0
   (same shader program). Chunks of a building that is down, and the nuke's chunk set, use it.
 
-## Ambient occlusion range (graphics 1.10)
+## Ambient occlusion range
 
 The AO samples a disc on screen of `radius` world units, capped at `AO_SCREEN_MAX` of the view. The
 distance falloff uses the radius that disc really covers (`rEff = radius × capped / uncapped`): with
-`AO_RADIUS` 6 and the falloff on the full radius, walls far behind a patch of ground still counted and
-drew dark bands straight down from every building (screen-shaped). `AO_RADIUS` is 1.5 now.
+the falloff on the full radius, walls far behind a patch of ground count and draw dark bands down
+from every building. Keep `AO_RADIUS` small.
 
-## Explosion lights (graphics 1.8, nuke 4.3)
+## Explosion lights
 
 Explosions are real point lights (setting "Licht van explosies": Uit / Licht / Licht en schaduw).
 - Source: every entry of `window.scLightBursts` (rockets' `scRockets.bang` – also aliens and petrol
@@ -210,12 +201,11 @@ Explosions are real point lights (setting "Licht van explosies": Uit / Licht / L
   shadows; its `shadow.autoUpdate` is off and `needsUpdate` is set once per frame while it's busy, so the
   cube (6 renders) is drawn once per frame and not at all when nothing explodes.
   The cube is also drawn once as soon as the light exists: every lit shader samples it, and with no
-  texture there WebGL refuses the draw calls (no error in the console) – in 1.8 the whole city was
-  gone until the first explosion.
+  texture there WebGL refuses the draw calls (no error in the console): the whole city is gone.
 - Something that should not block explosion light (the nuke's mushroom cloud, which the fireball sits in)
   gets a `customDistanceMaterial` that writes nothing: the point-light shadow pass uses that material,
   the sun's pass doesn't.
-- Moving lights (graphics 1.11, rocket launcher 1.14, meteors 1.3): a flying rocket and a falling meteor
+- Moving lights: a flying rocket and a falling meteor
   each keep a burst in the set with `lightOnly: true` (no rays, no lens kick, not counted when a blast
   checks for an existing burst, sits at the object, no lift) and their own `reach`. The pool takes the
   bursts with the highest strength × reach. The meteor rock has the empty `customDistanceMaterial`.

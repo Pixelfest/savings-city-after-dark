@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – cryo gun (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.1
-// @description  Adds a freeze ray to walk mode (key 8, hold the mouse button): a frosty blue beam that freezes people solid in mid-step – ice statues in their own colours – while the people around them panic. Shoot a statue, drive into it or bump into it and it shatters into chunks of ice with red inside that slide across the street and melt into pink puddles. Cars in the beam ice over, lose grip and slide into whatever is ahead. Frozen officers keep their guns raised.
+// @version      1.2
+// @description  Adds a freeze ray to walk mode (hold the mouse button): a frosty blue beam that freezes people solid in mid-step – ice statues in their own colours – while the people around them panic. Shoot a statue, drive into it or bump into it and it shatters into chunks of ice with red inside that slide across the street and melt into pink puddles. Cars in the beam ice over, lose grip and slide into whatever is ahead. Frozen officers keep their guns raised.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -41,7 +41,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall) ----
-  const KEY = 'Digit8';            // select with 8 (or Q / the scroll wheel)
+  const KEY = 'Digit5';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const INTERVAL = 0.05;           // seconds between shots while the button is held
   const RANGE = 2.2;               // tiles (≈ 44 m): how far the beam reaches
   const BEAM_R = 0.035;            // people this close to the beam's line are in it

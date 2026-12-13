@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – skinner (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.11
-// @description  Adds a sci-fi skinner to walk mode (key 5, click): whoever it hits – a resident or a police officer – loses their skin in a flash of energy: it is ripped off and sucked into the gun. The insides and bones are visible for a second, then all the parts fall in a heap on the floor, as if the skin was the only thing holding them together.
+// @version      1.12
+// @description  Adds a sci-fi skinner to walk mode (click): whoever it hits – a resident or a police officer – loses their skin in a flash of energy: it is ripped off and sucked into the gun. The insides and bones are visible for a second, then all the parts fall in a heap on the floor, as if the skin was the only thing holding them together.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -36,7 +36,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall) ----
-  const KEY = 'Digit5';            // select with 5 (or Q / the scroll wheel)
+  const KEY = 'Digit5';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const INTERVAL = 0.35;           // seconds between two shots
   const RANGE = 1.3;               // tiles (≈ 26 m)
   const SUCK_TIME = 0.35;          // seconds a piece of skin takes from the body into the gun (faster and faster)

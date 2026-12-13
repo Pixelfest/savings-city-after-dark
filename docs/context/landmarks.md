@@ -1,6 +1,6 @@
 # Public buildings, chains and exploding pumps
 
-## Public buildings (savings-city-landmarks 1.2)
+## Public buildings
 
 A town hall, church, mosque, library, cinema, stadium, hospital, fire station, police station,
 school, windmill and two statues, placed on open space. No app code is changed and the buildings
@@ -32,7 +32,7 @@ script needed no change: a public building looks like a project to everything th
   asked twice a second – `state()` counts every piece); the sails drop flat in front of the mill.
 - The app's trees and bushes on the lots (instances in `view.greenery`) get a zero matrix, again
   when `greeneryKey` changes.
-- **Placement (1.2):** `DEFS` entries can have `count(n)` (instances for n projects), `fill`
+- **Placement:** `DEFS` entries can have `count(n)` (instances for n projects), `fill`
   (between buildings: skipped without a project/landmark tile in the ring around the lot, scored by
   how much of that ring is buildings, pulled less to its wanted distance, no GAP zone of its own),
   `front: false` (no road needed: parks), `likes` (−1.5 within 3 tiles of one of those kinds) and
@@ -47,17 +47,16 @@ script needed no change: a public building looks like a project to everything th
 - **Undersides:** every box, gable, pyramid and cylinder that doesn't stand on the lot (y0 > 0.036)
   gets a bottom face, so nothing is open seen from below in walk mode.
 - **Door:** the group's `userData.scDoor = { x, z, facing }` (middle of the front, on the road line);
-  walk mode's `doorStart` uses it, and its fallback for groups without a door now starts 0.45
-  outside the wall instead of on it.
-- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`; since 1.3 also
+  walk mode's `doorStart` uses it (without one: 0.45 outside the wall).
+- `window.scLandmarks`: `list()` (id, kind, lot, rect, gone), `plan()`, `refresh()`,
   `only(kinds | null)` (plan only those kinds – the test city has room for little else), `pumps()`,
   `boom(i)`, `burning()`.
 
-### Parks (landmarks 1.5, walk mode 1.49, residents 2.11, auto layout 3.1)
+### Parks
 
-- **Counts:** `park` (2 × 2, pond + bandstand, now with bushes) and `garden` (*Parkje*, 2 × 1: a gravel
+- **Counts:** `park` (2 × 2, pond + bandstand, bushes) and `garden` (*Parkje*, 2 × 1: a gravel
   path, bushes, three trees, a bench, a lamp) each `max(1, round(n / 20))` – a park per ten buildings –
-  besides the 1 × 1 `square`s (n / 10). Local city (93 projects): 5 + 5 parks, 9 squares placed.
+  besides the 1 × 1 `square`s (n / 10).
 - **City park** (`citypark`, *Stadspark*, `CITY_PARK`, not in `DEFS`): only with the auto layout, on
   `scAutoLayout.park` exactly (planned first; its tiles are `taken`, no GAP ring – the others may stand
   beside it; the id has the size). `cityPark(b)`: a hedge of bushes on the lot's edge (open at the
@@ -65,26 +64,23 @@ script needed no change: a public building looks like a project to everything th
   square at 30 % of the width, a wobbly oval pond (`POND` / `BANK`, not the fountain's colours) at 70 %
   that the cross path crosses on an arched bridge (`b.bridge`), benches and lamps along the paths,
   trees (`b.trees`, 0.7 per tile², ≥ 0.38 apart) and bushes (1.2 per tile²) where `clear()` allows.
-  Local city: 6 × 5 tiles, 17 trees, 115 bushes, 13 benches, 9 lamps, 1 fountain, 1 bridge.
 - **Nothing in a park is a mass.** Everything that should break is drawn in the shape and colours
   walk mode's `scanProps` recognises: trees (`b.tree`), benches (`b.bench`), lamps (`b.lamp`, the
-  app's square lamp), the fountain (stone `#cfc6b6` + water `#69c3e6`, < 1 across) and, new in walk
-  mode 1.49, bushes (`BUSHES` `#4e8a3e` / `#5f9a45`, `b.bush`: two squashed balls) and the bridge
+  app's square lamp), the fountain (stone `#cfc6b6` + water `#69c3e6`, < 1 across), bushes (`BUSHES` `#4e8a3e` / `#5f9a45`, `b.bush`: two squashed balls) and the bridge
   (`DECK` `#b0814f`, `RAIL` `#7a5634`). Bushes and bridges are grouped by touching triangles
   (`clusterTouch`), so keep bushes apart (`b.bush` refuses one within 0.2 of a tree – it would count
-  as crown – or touching another bush). The small park's pond is found as a fountain (always was).
+  as crown – or touching another bush). The small park's pond is found as a fountain.
 - **Walks:** `b.walk(pts, n, loop)` (lot coordinates; `[x, z, y]` points for the bridge's deck) →
   `scLandmarks.walks()` = `{ id: <landmark id>#i, pts (world), loop, n }`. A walk with a point on a
   bridge that broke (`sc:prop-broken` kind `bridge`) is left out.
 
-### Chains and exploding pumps (landmarks 1.3, rocket launcher 1.12)
+### Chains and exploding pumps
 
-- New kinds, placed right after the stadium so they get a spot first: `furniture` (4×3, edge: a
+- Chain look-alikes, placed right after the stadium so they get a spot first: `furniture` (4×3, edge: a
   blue box with a yellow band, a yellow entrance, a car park), two `petrol` (spread 8), two
-  `supermarket` (always 2 now), `burger`, `chicken`, `fastfood` (2×2, each with a drive-through
+  `supermarket`, `burger`, `chicken`, `fastfood` (2×2, each with a drive-through
   lane: `driveThru`) and `discounter` (3×2, a monopitch roof drawn with `b.quad`, ghost boxes under
   it). Look-alikes of chains by shape and colour only: no names, no logos (signs are blank panels).
-  The full local city still fits every landmark.
 - Builder additions: `b.quad`, `b.mansard(x0, z0, x1, z1, y0, y1, inset, cols, stripe, top)` (sloped
   sides, in stripes of `cols` when `stripe` > 0) and `b.piece(kind, at, fn)`: what `fn` draws goes
   into a mesh of its own (extraMat), pivot `at` (no masses in it). Kinds: `spin` (turns around y:
@@ -102,24 +98,20 @@ script needed no change: a public building looks like a project to everything th
   cars within 0.4 wrecked and within 0.9 set alight (`igniteCar`: they explode a few seconds later),
   pumps within `CHAIN` fused (0.18 + 0.6 s per tile), and the spot burns for `BURN_TIME` s (walk-mode
   fire cubes, core black smoke). Delays run in game time (`queue`). Event `sc:pump-exploded`.
-- **Vehicles (landmarks 1.4)** are the app's own models, box for box: `appCar(kind, colour)` = CityCanvas
+- **Vehicles** are the app's own models, box for box: `appCar(kind, colour)` = CityCanvas
   `Hg` (sedan 0.22 × 0.105, 0.115 high, wheels 0.044; kinds sedan / police / taxi / sport, palette `kg`,
   sport 12 %), `appVan(o)` = `Vg` (0.36 × 0.115, white box 0.2 high, orange cab; `box: null` drops the
   box, `cab`, `extra` boxes). Boxes are `[x, y, z, w, h, d, colour]` with the front at +x, as in the
   bundle (`$(…)`); `b.model` turns them to lie along z, the front to the road (`back` flips it). The
   fire engine, ambulance and tanker are vans with extra boxes; the police car is the app's. The car
   park's storeys are `FL` (0.22) high. Find `Hg` / `Vg` again by shape: `sedan:${…}`, `#5fe0d8`, `.36`.
-- Car tyres is not in the loader (and not in the local runner's default list: `EXCLUDED` in
-  `local/server.js`) since 1.66; `?plugins=…,car-tyres` still loads it.
-- A `THREE.Object3D.add: object not an instance of THREE.Object3D` error in the console comes from the
-  app itself (it shows with the core alone, old and new bundles).
-- Rocket launcher 1.12: `bang(x, y, z, n, opts)` – `scale`, `puffs`, `embers`, `column`, `shake`,
+- Rocket launcher's `bang(x, y, z, n, opts)` – `scale`, `puffs`, `embers`, `column`, `shake`,
   `life`, `source`; `FIRE_CAP` 900 (a station going up is ~10 bangs).
 - Test city: a blast on a building there makes people nearby panic; runners are removed when calm and
   the held crowd isn't topped up, so they're simply gone (not counted as deaths). Test killing with
   the first explosion.
 
-### Sites, spots and vehicles for the services script (landmarks 1.6, services 1.0)
+### Sites, spots and vehicles for the services script
 
 - `scLandmarks.sites()` – per standing building: `{ id, kind, f, w, d, world(x, z), entrance, spots, rect }`.
   `world` maps lot coordinates to world `[x, z]` (z = 0 is the road line in front; the sidewalk is
@@ -131,12 +123,12 @@ script needed no change: a public building looks like a project to everything th
   petrol stations get two `pump` spots (dir along the islands) **instead of** the baked car; the
   hospital, fire station and police station get `ambulance` / `firetruck` / `police` spots instead of
   their baked vehicle – only when `window.scServices` exists at build time (the services script sets it
-  at load), so without that script they look as before.
+  at load), so without that script the vehicles stay baked in.
 - `scLandmarks.vehicle(kind, colour)` – the boxes of the app's models: sedan, sport, taxi, police
   (`appCar`), hearse (`appHearse`, a stretched black car), van, ambulance, firetruck, garbage, tanker
   (`appVan` + extras; `appFiretruck`, `appAmbulance`, `appGarbage`, `appTanker`).
 
-## The services script (savings-city-services 1.0)
+## The services script
 
 - Own road graph from `scCore.onCity` (`buildRoads`, as the cops), BFS `path`, `ring(n, lo, hi)`.
   Lane points (`lanePts`): `LANE` right of the line on straights, the corner point at turns.

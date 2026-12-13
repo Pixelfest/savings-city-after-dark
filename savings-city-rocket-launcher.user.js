@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – rocket launcher (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.15
-// @description  Adds a rocket launcher to walk mode (key 3). Residents and cars are blown apart, walls get holes blown in them.
+// @version      1.16
+// @description  Adds a rocket launcher to walk mode. Residents and cars are blown apart, walls get holes blown in them.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -41,7 +41,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m) ----
-  const KEY = 'Digit3';            // select with 3 (or Q to cycle)
+  const KEY = 'Digit3';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const RELOAD = 1.2;              // seconds between rockets
   const ROCKET_SPEED = 6;          // tiles per second
   const RANGE = 30;

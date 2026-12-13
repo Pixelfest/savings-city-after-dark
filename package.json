@@ -7,9 +7,8 @@
   "scripts": {
     "start": "node local/server.js",
     "shot": "node local/shot.js",
-    "check": "node tools/check-privacy.js",
-    "prepare": "git config core.hooksPath .githooks || true",
-    "check:version": "node tools/check-loader-version.js"
+    "check": "node tools/check-privacy.js && node tools/check-syntax.js && node tools/check-docs.js && node tools/check-loader-version.js",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "playwright": "1.48.2"

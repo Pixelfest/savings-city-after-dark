@@ -3,13 +3,13 @@
 //
 //   node tools/check-loader-version.js [BASE]    BASE = the commit to compare with (default origin/main)
 //
-// When a savings-city-*.user.js file changed since BASE (the loader included), this requires:
+// When a savings-city-*.user.js file changed since BASE (committed or not; the loader included), this requires:
 //   1. every changed script's own @version to be higher than in BASE (new scripts: just present);
 //   2. the loader (savings-city-after-dark.user.js) @version to be higher than in BASE;
 //   3. every ?v= on the loader's @require lines, and its console line, to equal the loader's
 //      @version (that is what makes Tampermonkey fetch the scripts again).
 // Exit code 1 when anything is missing. GitHub Actions runs it on every pull request and on
-// pushes to main (.github/workflows/loader-version.yml).
+// pushes to main (.github/workflows/check.yml, via npm run check).
 'use strict';
 const fs = require('fs');
 const path = require('path');
@@ -40,7 +40,12 @@ if (!gitOrNull('rev-parse', '--verify', '-q', `${base}^{commit}`)) {
   process.exit(1);
 }
 
-const changed = (gitOrNull('diff', '--name-only', `${base}...HEAD`) || '').split('\n').filter((f) => SCRIPT.test(f));
+// committed since the base, plus what's changed or new in the working tree (not committed yet)
+const changed = [...new Set([
+  ...(gitOrNull('diff', '--name-only', `${base}...HEAD`) || '').split('\n'),
+  ...(gitOrNull('diff', '--name-only', 'HEAD') || '').split('\n'),
+  ...(gitOrNull('ls-files', '--others', '--exclude-standard') || '').split('\n'),
+])].filter((f) => SCRIPT.test(f));
 if (!changed.length) {
   console.log('check-loader-version: no script changed since ' + base + ' – nothing to bump.');
   process.exit(0);

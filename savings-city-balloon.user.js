@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – Balloonator (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.1
-// @description  Adds the Balloonator to walk mode (key 9, click): a dart gun that shoots small ampoules. Whoever is hit bloats up into a sphere with a puffy head, floats up into the sky, and about 8 m up, 10 seconds later, bursts – their insides and a lot of blood rain down on the street below.
+// @version      1.2
+// @description  Adds the Balloonator to walk mode (click): a dart gun that shoots small ampoules. Whoever is hit bloats up into a sphere with a puffy head, floats up into the sky, and about 8 m up, 10 seconds later, bursts – their insides and a lot of blood rain down on the street below.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -39,7 +39,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall) ----
-  const KEY = 'Digit9';            // select with 9 (or Q / the scroll wheel)
+  const KEY = 'Digit5';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const INTERVAL = 0.6;            // seconds between two shots
   const DART_SPEED = 9;            // tiles/s
   const DART_DROP = 0.6;           // tiles/s² it drops

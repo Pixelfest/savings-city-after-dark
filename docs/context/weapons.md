@@ -1,6 +1,41 @@
-# Walk-mode weapons: car parts, skinner, yuletide, black hole, cryo, balloon
+# Walk-mode weapons: slots, AK-47, car parts, skinner, yuletide, black hole, cryo, balloon, C4
 
-## Cars burst into parts (rocket launcher 1.13)
+## Weapon slots and the AK-47
+
+- `WEAPON_SLOTS` (walk mode settings) decides which ids sit under which number and in what order;
+  a plugin's `def.key` only counts for ids it doesn't list. `pressSlot(code)`: first of the group,
+  or the next one when you already hold one of it (no key repeat). `weaponOrder()` (scroll, Q):
+  none, slot 1…9 in group order, then anything else. Status bar: dots under a grouped number.
+- AK-47 is built in (like pistol/minigun: it uses `shoot()`). `stepAk` fires at `AK_RATE` while
+  held (first round on the click), heat widens the spread, each round climbs `pitch`. Empty →
+  reload starts by itself 150 ms later; switching away cancels it, `leave()` refills. The reload
+  pose is keyframes on shares of `AK_RELOAD` (`AK_*_KEYS`, `keyed()`): magazine, bolt and both hands
+  are child meshes of the model; each forearm is a unit box stretched every frame from the back of
+  the hand to an elbow keyframe (so it never swings rigidly through the gun). The left hand changes
+  the magazine, the right hand racks the handle on its own side: the camera is left of the gun, so
+  a left arm reaching over the top fills the view. Paths go round the gun, not through it. Brass
+  casings are 8 meshes in the gun scene (camera space).
+  Headless or in a slow pane the frame dt cap (0.1 s) limits it to one round a frame: test with `fps=60`.
+- Test hooks: `scWalk.selectWeapon(id)`, `pressSlot('Digit2')`, `cycleWeapon(step)`, `weaponOrder()`,
+  `ak` (`{ ammo, mag, reloading }`), `reloadAk(share?)` (a share holds the reload at that pose to look at it, -1 lets go), `trigger(true/false)` (left button), `alt()` (right click), `hud()`.
+
+## C4
+
+- Plugin weapon with `quiet: true` (placing makes no `sc:shot`, nobody panics), `alt` (right click:
+  `detonateAll`) and `label()` (bricks in the city). Placement and the ghost box use
+  `aim(o, d)`: own bricks (slab test per cell in the stack's frame), `rayBuildings`, the ground
+  plane (y 0.038); a traffic car in front blocks it. Stacks are cells on a grid with axes from the
+  surface normal; one merged Lambert mesh per stack (world coordinates baked), rebuilt per brick.
+- Scale by n bricks, s = ∛n: crater `HOLE_RADIUS`·s (max `HOLE_MAX`), hits round(n/3); the damage
+  is sent to every building in `scBuildings.near(x, z, holeR)` at its footprint's nearest point
+  (fewer hits further away), so a stack on the pavement next to a wall still breaks it. Fireball
+  via `scRockets.bang(…, { scale, puffs, … })`.
+- A stack goes off on a nearby `sc:blast` (`CHAIN_RADIUS` or gib × 1.2) and when shot
+  (`scWalk.addTarget`). A stack on a building that is `isDown` falls (`lift`, `mesh.position.y`).
+- Test hooks: `scC4.aim(o, d)`, `place(o, d)`, `stacks()`, `total`, `detonate()`, `explode(id)` (→ radii,
+  hits, gibbed, down, buildings hit), `last`, `clear()`.
+
+## Cars burst into parts
 
 `splitCar` (rocket launcher) breaks a traffic car hit by a rocket into its parts. The app builds every
 car model from boxes (`$(x, y, z, w, h, d, colour)` = a BoxGeometry with a colour attribute, merged); the
@@ -10,14 +45,14 @@ grouped by colour and by triangle centre above/below y 0.1, which cut the van's 
 high cargo box along its wall diagonals into loose triangles. Part speed falls off with size
 (`PART_LIGHT`, `PART_HEAVY`); a part only comes to rest once its x/z rotation has snapped flat.
 
-## Skinner (savings-city-skinner 1.10, residents 2.0, cops 1.12)
+## Skinner
 
-- A walk-mode weapon (key 5, `scWalkWeapons.push`). Its beam takes the nearest resident
+- A walk-mode weapon (`scWalkWeapons.push`). Its beam takes the nearest resident
   (`scResidents.hit`) or officer (a cylinder test over `scCops.officers()`) before a wall or car.
   On arrival it calls `scResidents.skin(id)` or `scCops.skin(i)`: the person or officer leaves the
   city (state `gone`, `sc:kill` cause `skinned`) and their place `{ x, z, y, h, k, th, colors }` is
   returned; `th` is their heading (the figure's front is local +z turned by `th`), so the insides
-  face the way the person was walking. `hit().index` is an id (residents 2.0), so it stays valid
+  face the way the person was walking. `hit().index` is an id, so it stays valid
   while the beam travels.
 - The script draws the body itself: one InstancedMesh per kind (blobs, rods, skin, rings), with
   slot pools. The insides are built at once, inside the skin: about 90 overlapping red blobs on a
@@ -39,21 +74,20 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   whatever skin is left (also after `hurry`). Each piece has the person's own colour (`skinColor`:
   legs = trousers, torso = shirt, head = skin, hair, from `skin().colors`; officers get the uniform,
   `COP_COLORS`). Exposed (1 s, heart pulses). Fall (gravity, bounce, push, spin). Pile (20 s, then fade).
-- (Before 1.8 the panels were pulled straight up and then floated down to the floor 2–4 m away.)
-  At most 6 bodies are moving and 30 in all; the skin pool holds `CAP_SKIN` = 800 pieces (only
+- At most 6 bodies are moving and 30 in all; the skin pool holds `CAP_SKIN` = 800 pieces (only
   bodies still peeling use any).
 - The fall calls `scResidents.spatter` for blood and `scResidents.avoid` around the heap.
 - `local/harness.js` + `local/harness-layout.json`: fixed shots (stand at a point, aim at a point,
   fire, report events, screenshots at set times). A shot can name a placed subject (`target`).
 - Test hooks (for `local/harness.js` and by hand in the console): `scResidents.freeze(x, z)` pins
   the walking adult nearest to (x, z) there (returns their id; `unfreeze(id)` lets them walk again);
-  `scCops.placeAt(x, z)` creates a still officer that can be shot (cops 1.9).
+  `scCops.placeAt(x, z)` creates a still officer that can be shot.
 - Headless Chromium runs the simulation slowly: the frame time step is clamped to 0.05 s, so
   "1.8 s" on screen is less game time. Give the skinner's fall about 4 s before judging it.
 
-## Yuletide grenade (savings-city-yuletide 1.1, residents 1.25, cops 1.13)
+## Yuletide grenade
 
-- A walk-mode weapon (key 6, `scWalkWeapons.push`); the model in your hand pushes its cones
+- A walk-mode weapon (`scWalkWeapons.push`); the model in your hand pushes its cones
   straight into the builder's `P`/`C` arrays (the builder only has boxes and prisms along z).
 - The throw is a plain `K.Mesh` (vertex colours, Lambert) with gravity, bouncing off the ground
   bouncing off walls (`rayBuildings` normal); it goes off the moment it reaches the ground (y 0.038),
@@ -61,9 +95,8 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
 - The blast radius is shown by a ring of green sprinkles (box-pool slots): they fly out with an
   ease-out to exactly `RADIUS` (a fifth land inside), lie there 1.6 s, then shrink away.
 - The blast takes everyone outside within `RADIUS` (0.5 tiles ≈ 10 m): residents from
-  `scResidents.people`, officers from `scCops.officers()`, both through `skin(i, 'tree')` (the
-  `cause` argument is new in residents 1.25 / cops 1.13; residents' `skin()` now also returns
-  `colors` – shirt, trousers, skin, hair as hex, read from the instanced figures – and cops' `cop: true`).
+  `scResidents.people`, officers from `scCops.officers()`, both through `skin(i, 'tree')` (residents'
+  `skin()` returns `colors` – shirt, trousers, skin, hair as hex, read from the instanced figures – and cops' `cop: true`).
 - Each victim is a "tree": three InstancedMesh pools (cones, blobs, boxes; Lambert, normals from
   `computeVertexNormals` on both-winding triangles). Parts are groups of instances that sit in the
   body, fly an arc from `t0` to `t1`, and then stay at a target that follows the growing tree
@@ -74,15 +107,14 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
 - Winter: the app patches three.js' Lambert shader (`pf()` in CityCanvas) to lay snow on every
   upward-facing surface, per material by the `SNOW_COVER` define (0.9 when unset). Lambert
   materials of our own that must keep their colour set `defines.SNOW_COVER = '-0.50'` (the
-  yuletide pools and grenade; residents' blood drops since 1.25 – before that, stains on snow
-  came out white).
+  yuletide pools and grenade; residents' blood drops – without it, stains on snow come out white).
 - Test hooks: `scYuletide.detonate(x, z)` sets one off at once (with `scResidents.freeze` to put
   people there first); `scYuletide.throw(start, dir)` throws one as the weapon does (synthetic
   clicks in headless runs don't fire reliably).
 
-## Black hole grenade (savings-city-blackhole 1.0, buildings 1.6, walk mode 1.35, residents 2.2)
+## Black hole grenade
 
-- A walk-mode weapon (key 7). The marble bounces and rolls (`rayBuildings` for walls) and opens
+- A walk-mode weapon. The marble bounces and rolls (`rayBuildings` for walls) and opens
   `FUSE` s after the throw: it rises to `HOVER`, then the hole grows (black `Basic` sphere, two
   additive back-face spheres as rim and halo, an instanced unlit disk of streaks in a tilted plane).
 - Nobody notices it (no `alarm`): people walk on until the pull's reach (growing to `REACH`) has them.
@@ -95,20 +127,19 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   the pull (`1 + 6·near`) and thinner across, times a shrink. People are drawn by this script
   (instanced boxes: legs, torso, head, hair in their own colours); cars from their batch's geometry;
   props are walk mode's `takeProp` objects (`matrixAutoUpdate = false`, matrix written directly).
-- Buildings 1.6 – `scBuildings.well({ x, y, z, radius, strength, eat, peel, swirl })` → `{ set(p),
+- `scBuildings.well({ x, y, z, radius, strength, eat, peel, swirl })` → `{ set(p),
   spit(speed), close(), eaten }`: flying chunks within `radius × 1.2` are pulled (less gravity:
   `fr.lift`), stretched (`fr.stretch`) and shrunk (`fr.scale`, both in `writeChunk`); swallowed chunks
   get state `eaten` (collapsed to the well's point) until `spit` relaunches them (smaller, tumbling,
   sliding). Peeling: still and resting chunks in reach fly with a chance `peel·dt·(1 − d/r)²` (near
   side first; resting rubble keeps its place and turn); at `PEEL_COLLAPSE` (30 %) the rest is
   collapsed towards the well.
-- Walk mode 1.35 – `scWalk.takeProp(p)`: instanced props get a Mesh per instance (own colour from
+- `scWalk.takeProp(p)`: instanced props get a Mesh per instance (own colour from
   `instanceColor`) under an Object3D at the foot, the instance zeroed; merged ones are `detach`ed.
   `fallen` remembers `{ gone: true }` so a rebuild hides them again. Lamps go out (`lampOut`).
-- Residents 2.2 – a fix found here: the app's children have no street of their own (they follow
-  their parent, `a`/`b` empty). Taking a parent over (`adopt`) left the child with `a = b = ''`
-  and the app's walker threw in `plan()` every frame (`n.xy.get(e.b)` undefined), stopping the
-  app's tick. Now the child gets the parent's street (`placeOnEdge`), or is taken over too.
+- The app's children have no street of their own (they follow their parent, `a`/`b` empty): when a
+  parent is taken over (`adopt`), the child gets the parent's street (`placeOnEdge`) or is taken over
+  too – with `a = b = ''` the app's walker throws in `plan()` every frame and stops the app's tick.
 - The end: `spit` – the well spits its chunks, the core's damage bus gets a `blast` (source
   `blackhole`), walk mode's `blastResidents`; people come back as gore (blobs, a shoe, rags, now and
   then a head) that splats and lies `GORE_TIME` s; cars as darkened, burning shells (`sc:car-exploded`;
@@ -117,9 +148,9 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   Headless: skip drawing between screenshots (`scCore.onDraw(() => skip)`) or the simulation
   crawls (SwiftShader; dt is clamped to 0.05 per frame).
 
-## Cryo gun (savings-city-cryo 1.0, cops 1.17, walk mode 1.41) – replaced the kebab harpoon
+## Cryo gun
 
-- A walk-mode weapon (key 8, `auto: true` like the flamethrower: a shot every 0.05 s while the
+- A walk-mode weapon (`auto: true` like the flamethrower: a shot every 0.05 s while the
   button is held). Each shot finds where the beam ends from the eye along the crosshair –
   `rayBuildings`, `hitCar`, the ground – and draws it from the muzzle: two additive `Basic` boxes
   (a unit long along z, matrix written directly), frost flakes (an unlit instanced ring buffer like
@@ -132,12 +163,11 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   step (`rotX(lean)` then `rotY(th)`) – frosting over from the feet up in `FROST_TIME` (each part's
   colour lerps towards `ICE` as the frost front passes its height; two see-through Lambert boxes,
   `depthWrite: false`, grow up from the feet as the ice shell). `alarm` around them.
-- Cops 1.17 – `scCops.freeze(i)`: the officer gets state `frozen` (not alive: no shooting, not hit
+- `scCops.freeze(i)`: the officer gets state `frozen` (not alive: no shooting, not hit
   by their own target, no fire, not counted as a busy unit), sc:kill cause `frozen`, their own
   model stays as it was (arms out to the gun) with a cloned material that `frost(f)` tints towards
   `FROZEN_COLOR`; `shatter()` removes it; `gone` is true once it's removed (also when walk mode
-  stops and the officers are sent home: the cryo script then drops the statue). The harpoon's
-  `pin(i)` and the pinned officers are gone.
+  stops and the officers are sent home: the cryo script then drops the statue).
 - Shattering: walk mode's `addTarget` (a cylinder per statue; every gun, rockets via `hitTargets`),
   `sc:blast` (within max(gib, knock, 0.25)), `sc:crush`, you walking into one (`BUMP_R`, moving
   towards it), and a moving car within `CAR_HIT_R` (traffic with `speed > 0.1`, `scDrive.car`, a
@@ -157,12 +187,12 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   `ICE_CAR_TIME` the tint fades, the shell shrinks and a water puddle grows. The driver counts as
   a `frozen` kill (not for an abandoned car).
 - Test hooks: `scCryo.fire(o, d)`, `freezeAt(x, z)`, `shatter(i, dx, dz, speed)`, `statues`,
-  `chunks`, `cars`. Headless: select the weapon first (`Digit8`) or the beam isn't drawn; fire a
+  `chunks`, `cars`. Headless: select the weapon first (`scWalk.selectWeapon('cryo')`) or the beam isn't drawn; fire a
   loop of shots with `scTest.frames(3)` between them (one shot only has a chance to freeze).
 
-## Balloonator (savings-city-balloon 1.0, walk mode 1.38)
+## Balloonator
 
-- A walk-mode weapon (key 9). The ampoule is a plain `K.Mesh` (vertex colours) stepped every frame
+- A walk-mode weapon. The ampoule is a plain `K.Mesh` (vertex colours) stepped every frame
   like the (former) harpoon's bolt (`DART_SPEED`, a little drop): per step `rayBuildings`, `hitCar`,
   `hitProp`, the ground, a floating balloon (ray–sphere) and the nearest person whose body the
   segment crosses (residents from `scResidents.people` with a bounding-box pre-check, officers from
@@ -191,9 +221,9 @@ high cargo box along its wall diagonals into loose triangles. Part speed falls o
   Positional by distance to the player (`near`).
 - Test hooks: `scBalloon.infect(x, z)` (freezes and inflates the nearest person), `fire(o, d)`,
   `pop()`, `balloons` (t, position, feet height, R), `heaps`. A real headless click with the weapon
-  selected (`keyboard.press('Digit9')`) fires too.
+  selected (`scWalk.selectWeapon('balloon')`) fires too.
 
-## Bullet counts, burning and exploding trees (walk mode 1.53, cops 1.20, flamethrower 1.5)
+## Bullet counts, burning and exploding trees
 
 - **Cars** (`damageCar(car, hits)`): hits 1 … `CAR_HITS` − 1 make a traffic car flee (boost). Hit
   `CAR_HITS` (5) kills it: `st.dead`, `parked = Infinity`, steam from the bonnet for 20 s, the people

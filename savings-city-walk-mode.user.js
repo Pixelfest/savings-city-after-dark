@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.58
-// @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons, , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
+// @version      1.59
+// @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons (a number key again: the next weapon under that number), , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -104,6 +104,22 @@
   const MINIGUN_SPINDOWN = 1.5;   // seconds to spin down after letting go
   const MINIGUN_SPIN_SPEED = 45;  // barrel rotation at full speed (radians per second)
   const MINIGUN_SPREAD = 1.5;     // degrees: bullets spray a little around the crosshair
+  const AK_RATE = 10;             // AK-47: shots per second while the button is held (600 a minute)
+  const AK_MAG = 30;              // rounds in a magazine; when it's empty the gun reloads by itself
+  const AK_RELOAD = 2.2;          // seconds a reload takes (magazine out, new one rocked in, bolt racked)
+  const AK_SPREAD = [0.3, 2.4];   // degrees: the first shot lands on the crosshair, a long burst sprays up to this
+  const AK_CLIMB = 0.004;         // radians the view climbs per shot (recoil to pull down against)
+  // Weapon slots: a number key selects the first weapon of its group, the same key again the next
+  // one (round). The scroll wheel and Q go through all weapons in this order. A weapon from another
+  // script that isn't listed here keeps the key it brings (def.key).
+  const WEAPON_SLOTS = {
+    Digit1: ['pistol'],
+    Digit2: ['ak47', 'minigun'],
+    Digit3: ['rocket'],
+    Digit4: ['flamethrower'],
+    Digit5: ['balloon', 'cryo', 'skinner'],    // the nasties
+    Digit6: ['yuletide', 'blackhole', 'c4'],   // grenades and explosives
+  };
   const GUN_BOB = 1;              // how much the gun bobs while walking and lags behind when you look (0 = still)
   const START_FACING = 'street';  // starting at a building: 'street' = back to the door, looking away; 'building' = look at it
   const OPEN_GROUND = 1;           // tiles: double-click the ground at least this far from roads and buildings to start walking there, facing the city centre
@@ -759,6 +775,7 @@
     driver = null;
     clearBullets();
     trigger = false; spin = 0; whir(0);
+    akAmmo = AK_MAG; akReload = -1; akHeat = 0;
     hadLock = false;
     if (document.pointerLockElement) document.exitPointerLock();
     if (sun && sunSaved) {
@@ -821,7 +838,7 @@
     if (e.code === 'Escape') leave();
     else if (e.code === 'KeyI') { if (!e.repeat) toggleHelp(); }
     else if (driver) keys.add(e.code);                                     // driving: the keys are the car's
-    else if (SHOOTING && WEAPON_KEYS[e.code]) selectWeapon(WEAPON_KEYS[e.code]);
+    else if (SHOOTING && WEAPON_KEYS[e.code]) { if (!e.repeat) pressSlot(e.code); }
     else if (SHOOTING && e.code === 'KeyQ' && !e.repeat) cycleWeapon(1);
     else if (e.code === 'KeyV' && !e.repeat) setTopDown(!topDown);
     else if (e.code === 'Comma' || e.code === 'Period') changeSpeed(e.code === 'Period' ? SPEED_STEP : 1 / SPEED_STEP);
@@ -845,7 +862,8 @@
         if (e.pointerType === 'mouse') {
           usingMouse = true;
           if (!document.pointerLockElement) lockMouse();
-          else if (e.button === 0 && SHOOTING && !driver) { trigger = true; if (WEAPONS[weapon].plugin) firePlugin(weapon); else if (weapon === 'pistol') shoot('pistol'); }
+          else if (e.button === 0 && SHOOTING && !driver) pullTrigger();
+          else if (e.button === 2 && SHOOTING && !driver) altPlugin(weapon);
         }
         else drag = { id: e.pointerId, x: e.clientX, y: e.clientY };
       } else if (type === 'pointerup' || type === 'pointercancel') {
@@ -909,15 +927,27 @@
       if (now - lastShot < FIRE_INTERVAL * 1000) return;
       lastShot = now;
     }
+    if (kind === 'ak47') {                                  // a round from the magazine (empty or reloading: nothing)
+      if (akReload >= 0 || akAmmo <= 0) return;
+      akAmmo--; akLast = performance.now();
+    }
     const o = { x: pos.x, y: eye, z: pos.z };
     let ay = yaw, ap = pitch;
-    if (kind === 'minigun') {                               // spray: a random point in a small cone
-      const r = Math.sqrt(Math.random()) * MINIGUN_SPREAD * Math.PI / 180, a = Math.random() * Math.PI * 2;
+    const spread = kind === 'minigun' ? MINIGUN_SPREAD : kind === 'ak47' ? AK_SPREAD[0] + (AK_SPREAD[1] - AK_SPREAD[0]) * Math.min(1, akHeat / 8) : 0;
+    if (spread) {                                           // spray: a random point in a small cone
+      const r = Math.sqrt(Math.random()) * spread * Math.PI / 180, a = Math.random() * Math.PI * 2;
       ay += Math.cos(a) * r; ap += Math.sin(a) * r;
     }
     const d = { x: -Math.sin(ay) * Math.cos(ap), y: Math.sin(ap), z: -Math.cos(ay) * Math.cos(ap) };
-    sound(kind === 'minigun' ? 'mg' : 'shot');
+    sound(kind === 'minigun' ? 'mg' : kind === 'ak47' ? 'ak' : 'shot');
     gunFired();
+    if (kind === 'ak47') {
+      akHeat += 1;
+      if (!topDown) pitch = Math.min(1.4, pitch + AK_CLIMB * rnd(0.6, 1.1));   // the muzzle climbs; you pull it down
+      yaw += rnd(-0.5, 0.5) * AK_CLIMB;
+      ejectCasing();
+      updateHud();
+    }
     if (ui) { ui.classList.remove('fire'); void ui.offsetWidth; ui.classList.add('fire'); }
     // whoever hears it runs away from you (and the police come)
     if (window.scResidents && typeof window.scResidents.alarm === 'function') window.scResidents.alarm(o.x, o.z, SHOT_PANIC_RADIUS, SHOT_PANIC_SECONDS);
@@ -1600,10 +1630,25 @@
     none: { name: 'Geen wapen', none: true },   // empty hands: nothing drawn, clicking does nothing
     pistol: { name: 'Pistool', at: [0.12, -0.115, -0.29], aim: 1.0, roll: -0.04, muzzle: [0, 0.019, -0.21], kick: 1 },
     minigun: { name: 'Minigun', at: [0.15, -0.14, -0.36], aim: 0.9, roll: -0.05, muzzle: [0, 0, -0.45], kick: 0.25 },
+    ak47: { name: 'AK-47', at: [0.11, -0.122, -0.29], aim: 2.5, roll: -0.04, muzzle: [0, 0.001, -0.53], kick: 0.55 },
   };
-  const WEAPON_KEYS = { Digit0: 'none', Backquote: 'none', Digit1: 'pistol', Digit2: 'minigun' };
+  const slotOf = (code) => (/^Digit[1-9]$/.test(code) ? Number(code.slice(5)) : 0);
+  // key → the ids in its group, in order (only the ones that exist count: slotIds)
+  const WEAPON_KEYS = { Digit0: ['none'], Backquote: ['none'] };
+  for (const [code, ids] of Object.entries(WEAPON_SLOTS)) WEAPON_KEYS[code] = [...ids];
+  const slotIds = (code) => (WEAPON_KEYS[code] || []).filter((id) => WEAPONS[id]);
+  const slotCodeOf = (id) => Object.keys(WEAPON_KEYS).find((c) => slotOf(c) && WEAPON_KEYS[c].includes(id)) || null;
+  // every weapon in scroll order: empty hands, then slot 1 … 9 (each group in its order), then the rest
+  function weaponOrder() {
+    const ids = ['none'];
+    for (let n = 1; n <= 9; n++) for (const id of slotIds('Digit' + n)) if (!ids.includes(id)) ids.push(id);
+    for (const id of Object.keys(WEAPONS)) if (!ids.includes(id)) ids.push(id);
+    return ids;
+  }
   let weapon = START_WEAPON, shown = START_WEAPON, swap = 0;    // swap: 0 = up and ready … 1 = lowered out of view
   let trigger = false, spin = 0, spinAngle = 0, fireAcc = 0;
+  // AK-47: rounds left, reload clock (-1 = not reloading), shots owed while held, heat (spread grows in a burst)
+  let akAmmo = AK_MAG, akReload = -1, akAcc = 0, akLast = 0, akHeat = 0, akPin = null;   // akPin: a test holds the reload there
 
   // Yaw and pitch that make the barrel's axis (through the muzzle, along -z) pass through the point
   // (0, 0, -aim) straight ahead, which is drawn at the crosshair. A few rounds of refining, as the
@@ -1624,16 +1669,22 @@
 
   // ---- weapons from other scripts ----
   // window.scWalkWeapons.push({ id, name, key: 'Digit3', at, aim, roll, muzzle, kick, interval,
-  //   auto, build(tools) → { root, flash? }, fire({ o, d, start }) })   – see the rocket launcher script.
+  //   auto, quiet, build(tools) → { root, flash? }, fire({ o, d, start }), alt({ o, d }), label() })
+  //   – see the rocket launcher script.
   //   auto: true → fire() is called every `interval` seconds while the button is held (flamethrower).
+  //   quiet: true → firing is no shot: nobody hears it (no panic, no sc:shot for the police).
+  //   alt → called on a right click while the weapon is in your hands (the C4's detonator).
+  //   label() → a short text after the weapon's name in the status bar (scWalk.hud() redraws it).
+  //   key: only used when WEAPON_SLOTS doesn't list the id.
   function addWeapon(def) {
     if (!def || !def.id || WEAPONS[def.id]) return;
     WEAPONS[def.id] = { name: def.name || def.id, at: def.at || [0.13, -0.13, -0.32], aim: def.aim || 1, roll: def.roll || 0,
       muzzle: def.muzzle || [0, 0, -0.3], kick: def.kick ?? 1, plugin: def };
-    if (def.key) WEAPON_KEYS[def.key] = def.id;
+    if (def.key && !slotCodeOf(def.id)) (WEAPON_KEYS[def.key] = WEAPON_KEYS[def.key] || []).push(def.id);
     gun = null;                                                   // build the models again, with this one
     updateHud();
   }
+  const aimDir = () => ({ x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) });
   const pluginShot = {};
   function firePlugin(id) {
     const W = WEAPONS[id], def = W.plugin;
@@ -1642,11 +1693,25 @@
     if (now - (pluginShot[id] || 0) < (def.interval || 0.5) * 1000) return;
     pluginShot[id] = now;
     const o = { x: pos.x, y: eye, z: pos.z };
-    const d = { x: -Math.sin(yaw) * Math.cos(pitch), y: Math.sin(pitch), z: -Math.cos(yaw) * Math.cos(pitch) };
+    const d = aimDir();
     gunFired();
-    if (window.scResidents && typeof window.scResidents.alarm === 'function') window.scResidents.alarm(o.x, o.z, SHOT_PANIC_RADIUS, SHOT_PANIC_SECONDS);
-    shotEvent(o, id);
+    if (!def.quiet) {
+      if (window.scResidents && typeof window.scResidents.alarm === 'function') window.scResidents.alarm(o.x, o.z, SHOT_PANIC_RADIUS, SHOT_PANIC_SECONDS);
+      shotEvent(o, id);
+    }
     try { def.fire({ o, d, start: muzzleWorld(o) || { x: o.x + d.x * 0.05, y: o.y - 0.02 + d.y * 0.05, z: o.z + d.z * 0.05 } }); } catch (e) { console.warn('[walk] weapon', id, e); }
+  }
+  function altPlugin(id) {
+    const W = WEAPONS[id], def = W && W.plugin;
+    if (!def || typeof def.alt !== 'function' || swap > 0.3 || shown !== id) return;
+    try { def.alt({ o: { x: pos.x, y: eye, z: pos.z }, d: aimDir() }); } catch (e) { console.warn('[walk] weapon', id, e); }
+  }
+  // the left button goes down (or a test pulls the trigger)
+  function pullTrigger() {
+    trigger = true;
+    if (WEAPONS[weapon].plugin) firePlugin(weapon);
+    else if (weapon === 'pistol') shoot('pistol');
+    else if (weapon === 'ak47' && performance.now() - akLast >= 1000 / AK_RATE) { akAcc = 0; shoot('ak47'); }
   }
   function shotEvent(o, weapon) { window.dispatchEvent(new CustomEvent('sc:shot', { detail: { x: o.x, y: o.y, z: o.z, weapon } })); }
   // Other scripts can add things you can shoot: { hit(o, d, maxT) → { t, … } | null, onHit(h, d, weapon) }.
@@ -1686,6 +1751,22 @@
     get god() { return god; },
     set god(on) { if (!!on !== god) setGod(on); },
     get weapon() { return weapon; },                               // the selected weapon's id ('none', 'pistol', 'minigun', 'rocket', …)
+    // weapon slots (WEAPON_SLOTS) and tests: select an id, press a number key's slot ('Digit2'), scroll a step
+    selectWeapon: (id) => selectWeapon(id),
+    pressSlot: (code) => pressSlot(code),
+    cycleWeapon: (step) => cycleWeapon(step || 1),
+    weaponOrder: () => weaponOrder(),
+    // the AK-47's magazine; trigger(true / false) is the left button held / let go, alt() a right click
+    get ak() { return { ammo: akAmmo, mag: AK_MAG, reloading: akReload >= 0 }; },
+    // test: reload now; reloadAk(share) holds the reload at that share of it (to look at a pose), reloadAk(-1) lets go (full magazine)
+    reloadAk(share) {
+      if (share != null && share < 0) { akPin = null; akReload = -1; akAmmo = AK_MAG; updateHud(); return true; }
+      if (weapon !== 'ak47') return false;
+      akPin = share == null ? null : Math.min(1, Number(share)); akReload = akPin == null ? 0 : akPin * AK_RELOAD; akAmmo = 0; updateHud(); return true;
+    },
+    trigger(on) { if (!walking || driver) return; if (on) pullTrigger(); else trigger = false; },
+    alt: () => altPlugin(weapon),
+    hud: () => updateHud(),                                        // redraw the status bar (a weapon's label() changed)
     // another script moves you and the camera (a car); null gives control back. While set, the
     // weapon is put away, WASD and the mouse go to driver.step(dt, keysHeld, mouseMovement).
     setDriver(d) {
@@ -1748,11 +1829,17 @@
   function selectWeapon(w) {
     if (!WEAPONS[w] || w === weapon) return;
     weapon = w;
-    flash(WEAPONS[w].name);
+    const code = slotCodeOf(w), ids = code ? slotIds(code) : [];
+    flash(WEAPONS[w].name + (ids.length > 1 ? `  ${ids.indexOf(w) + 1}/${ids.length}` : ''));
     updateHud();
   }
+  // a number key: the first weapon of its group, or – holding one of the group already – the next
+  function pressSlot(code) {
+    const ids = slotIds(code);
+    if (ids.length) selectWeapon(ids[(ids.indexOf(weapon) + 1) % ids.length]);
+  }
   function cycleWeapon(step) {
-    const ids = Object.keys(WEAPONS);
+    const ids = weaponOrder();
     selectWeapon(ids[(ids.indexOf(weapon) + step + ids.length) % ids.length]);
   }
 
@@ -1894,11 +1981,105 @@
     mgFlash.position.set(...WEAPONS.minigun.muzzle);
     minigun.add(mgFlash);
 
+    // ---- AK-47: stamped receiver, wooden furniture, curved bakelite magazine, slanted muzzle brake ----
+    // The magazine, the bolt carrier (charging handle on the right) and the left hand are their own
+    // meshes: the reload moves them (updateGun). Origin: the receiver above the pistol grip.
+    const RCV = '#4a4f56', RCV2 = '#5a6068', BLUED = '#2c3035', WOOD = '#8f4a1f', WOOD2 = '#7a3d18', GRAIN = '#5e2c10', BAKE = '#9a4218';
+    const ak = builder();
+    ak.box(0, 0, -0.07, 0.034, 0.04, 0.2, RCV);                          // receiver
+    ak.box(0, 0.025, -0.06, 0.031, 0.012, 0.165, RCV2);                  // dust cover…
+    for (let i = 0; i < 4; i++) ak.box(0, 0.0315, -0.02 - i * 0.04, 0.026, 0.002, 0.004, '#4a4f55');   // …and its ribs
+    ak.box(0.0172, 0.004, -0.085, 0.001, 0.014, 0.05, '#121315');         // ejection port (right)
+    ak.box(0.018, -0.006, -0.03, 0.003, 0.006, 0.075, '#4b5056');         // safety lever (right)
+    ak.box(0, 0.006, -0.175, 0.038, 0.048, 0.03, RCV2);                  // trunnion at the front of the receiver
+    ak.box(0, 0.034, -0.172, 0.022, 0.014, 0.03, BLUED);                 // rear sight block…
+    ak.box(0, 0.043, -0.16, 0.012, 0.004, 0.04, '#4a4f55', 0.08);        // …and its leaf
+    ak.box(0, -0.01, -0.25, 0.04, 0.034, 0.13, WOOD);                    // lower handguard
+    ak.box(0, 0.03, -0.25, 0.03, 0.022, 0.12, WOOD2);                    // upper handguard round the gas tube
+    for (const gz of [-0.21, -0.25, -0.29]) for (const sx of [-1, 1]) ak.box(sx * 0.0202, -0.012, gz, 0.0012, 0.02, 0.006, GRAIN);   // finger grooves
+    ak.box(0, -0.01, -0.318, 0.042, 0.036, 0.008, RCV2);                 // handguard retainer
+    ak.box(0, 0.03, -0.35, 0.015, 0.015, 0.07, RCV);                     // gas tube…
+    ak.box(0, 0.022, -0.392, 0.022, 0.034, 0.022, BLUED);                // …gas block
+    ak.prism(0, 0, -0.39, 0.009, 0.2, 8, BLUED);                         // barrel
+    ak.box(0, -0.015, -0.4, 0.004, 0.004, 0.16, '#4a4f55');              // cleaning rod under it
+    ak.box(0, 0.012, -0.468, 0.016, 0.03, 0.016, BLUED);                 // front sight base…
+    ak.box(0, 0.042, -0.468, 0.022, 0.03, 0.006, BLUED);                 // …its hood…
+    ak.box(0, 0.036, -0.468, 0.003, 0.02, 0.003, '#0c0d0e');             // …and the post
+    ak.box(0, 0.001, -0.505, 0.022, 0.022, 0.04, '#26292d');             // muzzle brake…
+    ak.box(0.004, 0.009, -0.515, 0.018, 0.01, 0.024, '#16181a', 0.6);    // …cut slanted on top
+    ak.box(0, 0.001, -0.5255, 0.012, 0.012, 0.002, '#050505');           // bore
+    ak.box(0, -0.065, 0.012, 0.026, 0.075, 0.034, '#5a2a12', -0.32);     // pistol grip
+    for (let i = 0; i < 4; i++) ak.box(0, -0.05 - i * 0.014, 0.014 + i * 0.005, 0.0275, 0.003, 0.03, '#4a220e', -0.32);   // its grooves
+    ak.box(0, -0.034, -0.034, 0.011, 0.004, 0.06, BLUED);                // trigger guard: bottom…
+    ak.box(0, -0.026, -0.062, 0.011, 0.02, 0.004, BLUED);                // …front
+    ak.box(0, -0.027, -0.03, 0.004, 0.016, 0.005, '#4a4e55', 0.3);       // trigger
+    ak.box(0, -0.016, 0.1, 0.032, 0.05, 0.14, WOOD, 0.14);               // stock (mostly out of view)
+    ak.box(0, -0.004, 0.06, 0.034, 0.02, 0.08, WOOD2, 0.1);
+    const akRoot = mesh(ak);
+    // the magazine: pivot at its top in the magazine well; curved forward like a banana
+    const mgz = builder();
+    {
+      let y = -0.006, z = 0, a = 0.06;
+      for (let i = 0; i < 6; i++) {
+        mgz.box(0, y - 0.014, z, 0.022, 0.03, 0.05, i % 2 ? BAKE : '#8c3b15', a);
+        mgz.box(0.0113, y - 0.014, z, 0.0012, 0.02, 0.034, '#6e2c0e', a);   // the ribs on both sides
+        mgz.box(-0.0113, y - 0.014, z, 0.0012, 0.02, 0.034, '#6e2c0e', a);
+        y -= Math.cos(a) * 0.026; z -= Math.sin(a) * 0.026; a += 0.085;
+      }
+      mgz.box(0, y - 0.006, z - 0.004, 0.025, 0.01, 0.054, '#3a1a0a', a);      // floor plate
+      mgz.box(0, 0.002, -0.004, 0.02, 0.006, 0.044, '#c8a24a');                 // a round on top (brass)
+    }
+    const akMag = mesh(mgz);
+    akMag.position.set(0, -0.02, -0.095);
+    akMag.userData.rest = [0, -0.02, -0.095];
+    akRoot.add(akMag);
+    const bc = builder();                                                // bolt carrier: charging handle on the right
+    bc.box(0.0185, 0.012, -0.112, 0.006, 0.01, 0.06, '#4a4f55');
+    bc.box(0.026, 0.012, -0.139, 0.012, 0.012, 0.012, '#555a61');
+    const akBolt = mesh(bc);
+    akRoot.add(akBolt);
+    // left hand, built round its own centre so the reload can turn it (palm down on the handguard
+    // at rest: fingers up the left side, thumb up the right); the forearm is its own mesh, one unit
+    // long along z, stretched every frame from the back of the hand to the elbow (AK_ELBOW_KEYS)
+    const lh = builder();
+    lh.box(0, 0, 0, 0.05, 0.036, 0.06, SKIN);
+    lh.box(-0.019, 0.026, 0, 0.011, 0.034, 0.055, SKIN);                 // fingers
+    lh.box(0.024, 0.02, -0.002, 0.01, 0.022, 0.05, SKIN);                // thumb
+    const akHand = mesh(lh);
+    akHand.rotation.order = 'YXZ';
+    akRoot.add(akHand);
+    const fa = builder();
+    fa.box(0, 0, 0.5, 0.044, 0.044, 1, SLEEVE);
+    fa.box(0, 0, 0.012, 0.042, 0.042, 0.024, SKIN);                      // wrist out of the sleeve
+    const akArm = mesh(fa);
+    akRoot.add(akArm);
+    // right hand round the pistol grip (its own mesh: it racks the charging handle), with its forearm
+    const rh = builder();
+    rh.box(0, 0, 0, 0.044, 0.062, 0.054, SKIN, -0.32);
+    rh.box(-0.02, 0.046, -0.02, 0.011, 0.026, 0.05, SKIN, -0.2);          // thumb over the top of the grip
+    rh.box(0.002, -0.003, -0.032, 0.042, 0.04, 0.02, SKIN, -0.32);       // fingers, trigger finger along the guard
+    const akRHand = mesh(rh);
+    akRoot.add(akRHand);
+    const fr = builder();
+    fr.box(0, 0, 0.5, 0.06, 0.06, 1, SLEEVE);
+    const akRArm = mesh(fr);
+    akRoot.add(akRArm);
+    const akFlash = makeFlash(1.5);
+    akFlash.position.set(...WEAPONS.ak47.muzzle);
+    akRoot.add(akFlash);
+    // brass flying out of the ejection port (in the weapons' scene, not on the gun)
+    const casingGeo = builder();
+    casingGeo.box(0, 0, 0, 0.006, 0.006, 0.018, '#d2aa52');
+    casingGeo.box(0, 0, -0.0095, 0.0045, 0.0045, 0.002, '#9a7a34');
+    const casings = Array.from({ length: 8 }, () => { const m = mesh(casingGeo); m.visible = false; m.userData.v = [0, 0, 0]; m.userData.life = 0; return m; });
+
     const scene = new appScene.constructor();
-    pistol.rotation.order = minigun.rotation.order = 'YXZ';   // yaw, then pitch, then roll around the barrel
-    scene.add(pistol, minigun);
+    pistol.rotation.order = minigun.rotation.order = akRoot.rotation.order = 'YXZ';   // yaw, then pitch, then roll around the barrel
+    scene.add(pistol, minigun, akRoot, ...casings);
     // weapons from other scripts: they build their model with the same tools
-    const models = { pistol: { root: pistol, flash: pistolFlash, slide }, minigun: { root: minigun, flash: mgFlash, barrels } };
+    const models = { pistol: { root: pistol, flash: pistolFlash, slide }, minigun: { root: minigun, flash: mgFlash, barrels },
+      ak47: { root: akRoot, flash: akFlash, mag: akMag, bolt: akBolt, hand: akHand, arm: akArm, rhand: akRHand, rarm: akRArm,
+        v: new cam.position.constructor(), z: new cam.position.constructor(0, 0, 1) } };
     for (const [id, W] of Object.entries(WEAPONS)) {
       if (!W.plugin) continue;
       try {
@@ -1924,7 +2105,7 @@
     const gcam = new cam.constructor(FOV, 1, 0.01, 10);
     return {
       scene, cam: gcam, shotAt: -1, phase: 0, walk: 0, sx: 0, sy: 0,
-      models,
+      models, casings, casingNext: 0,
     };
   }
 
@@ -1948,10 +2129,85 @@
       fireAcc += dt * MINIGUN_RATE;
       while (fireAcc >= 1) { fireAcc -= 1; shoot('minigun'); }
     } else fireAcc = Math.min(fireAcc, 1);
+    stepAk(dt);
+  }
+
+  // AK-47: fires while held, reloads by itself when the magazine is empty. Switching away stops a
+  // reload; coming back with an empty magazine starts it again.
+  function stepAk(dt) {
+    akHeat = Math.max(0, akHeat - dt * (trigger ? 1 : 8));
+    const inHands = weapon === 'ak47' && shown === 'ak47' && !driver;
+    if (!inHands) { if (akReload >= 0) { akReload = -1; updateHud(); } akAcc = 0; return; }
+    if (akPin != null) { akReload = akPin * AK_RELOAD; return; }
+    if (akReload >= 0) {
+      const t0 = akReload;
+      akReload += dt;
+      for (const [at, kind] of AK_RELOAD_SOUNDS) if (t0 < at * AK_RELOAD && akReload >= at * AK_RELOAD) sound(kind);
+      if (akReload >= AK_RELOAD) { akReload = -1; akAmmo = AK_MAG; akAcc = 0; updateHud(); }
+      return;
+    }
+    if (akAmmo <= 0 && swap < 0.3 && performance.now() - akLast > 150) { akReload = 0; akAcc = 0; updateHud(); return; }
+    if (trigger && swap < 0.3) {
+      akAcc += dt * AK_RATE;
+      while (akAcc >= 1 && akAmmo > 0) { akAcc -= 1; shoot('ak47'); }
+      if (akAmmo <= 0) akAcc = 0;
+    } else akAcc = 0;
+  }
+  // when in the reload (share of AK_RELOAD) each sound plays: catch released, magazine rocked in, bolt back and forward
+  const AK_RELOAD_SOUNDS = [[0.15, 'magout'], [0.52, 'magin'], [0.7, 'rack'], [0.75, 'rackfwd']];
+
+  // keyframes [share of the reload, value …] → the values at f (eased between keys)
+  function keyed(keys, f) {
+    if (f <= keys[0][0]) return keys[0].slice(1);
+    for (let i = 1; i < keys.length; i++) if (f <= keys[i][0]) {
+      const a = keys[i - 1], b = keys[i], u = (f - a[0]) / (b[0] - a[0] || 1), k = u * u * (3 - 2 * u);
+      return a.slice(1).map((v, j) => v + (b[j + 1] - v) * k);
+    }
+    return keys[keys.length - 1].slice(1);
+  }
+  // The AK's reload, as shares of AK_RELOAD: the gun tilts over; the left hand leaves the handguard,
+  // the empty magazine drops out of view (0.15–0.3), the hand comes up with a full one, hooks its
+  // front lip in and rocks it back (0.52, click) and goes back to the handguard; the right hand racks
+  // the bolt back (0.7) and lets it fly forward (0.75); the gun levels out. The hands' paths keep
+  // clear of the gun (receiver ±0.017 wide, magazine ±0.011 below the well): never a straight line
+  // through it. The left arm never reaches over: the camera is left of the gun, it would fill the view.
+  const AK_TILT_KEYS = [[0, 0], [0.14, 1], [0.8, 1], [1, 0]];
+  // the left hand's centre (gun model coordinates) and its roll around the barrel's axis
+  const AK_HAND_KEYS = [[0, -0.004, -0.034, -0.25, 0], [0.1, -0.004, -0.034, -0.25, 0],
+    [0.2, -0.037, -0.075, -0.13, 0], [0.3, -0.04, -0.32, -0.12, 0],                        // to the magazine, down out of view
+    [0.42, -0.037, -0.11, -0.11, 0], [0.52, -0.037, -0.08, -0.12, 0],                      // up with the full one, rocked in
+    [0.58, -0.065, -0.05, -0.2, 0.3], [0.65, -0.004, -0.034, -0.25, 0]];                   // round the left, back on the handguard
+  // where its forearm goes (the elbow, out of view low on the left)
+  const AK_ELBOW_KEYS = [[0, -0.07, -0.17, -0.12], [0.1, -0.07, -0.17, -0.12], [0.2, -0.08, -0.2, -0.04], [0.3, -0.08, -0.35, -0.04],
+    [0.42, -0.09, -0.22, -0.04], [0.52, -0.1, -0.2, -0.04], [0.65, -0.07, -0.17, -0.12]];
+  // the right hand leaves the grip, goes up the right side (clear of the receiver: it's 0.017 wide,
+  // the knob sticks out to 0.032), pulls the charging handle back with the bolt and goes back;
+  // its elbow is low behind on the right, so the arm never crosses the gun or the view
+  const AK_RHAND_KEYS = [[0, 0.001, -0.072, 0.02], [0.5, 0.001, -0.072, 0.02], [0.53, 0.004, -0.1, 0.03], [0.57, 0.062, -0.075, 0.01], [0.61, 0.058, 0.016, -0.135],
+    [0.62, 0.058, 0.016, -0.135], [0.7, 0.058, 0.016, -0.065], [0.75, 0.072, 0.02, -0.065], [0.81, 0.062, -0.075, 0.01], [0.86, 0.004, -0.1, 0.03], [0.9, 0.001, -0.072, 0.02]];
+  const AK_RELBOW_KEYS = [[0, 0.01, -0.2, 0.2], [0.5, 0.01, -0.2, 0.2], [0.6, 0.12, -0.16, 0.12], [0.75, 0.12, -0.16, 0.14], [0.9, 0.01, -0.2, 0.2]];
+  const AK_MAG_KEYS = [[0.3, 0, -0.23, 0.02, 0.45], [0.42, 0, -0.03, -0.012, 0.45], [0.52, 0, 0, 0, 0]];   // the full one: offset x, y, z, tilt
+  const AK_BOLT_KEYS = [[0, 0], [0.62, 0], [0.7, 0.07], [0.72, 0.07], [0.75, 0]];
+  let akTilt = 0;
+  function ejectCasing() {
+    const m = gun && gun.models.ak47;
+    if (!m || !gun.casings) return;
+    const c = gun.casings[gun.casingNext++ % gun.casings.length];
+    m.root.updateMatrixWorld();
+    c.position.set(0.02, 0.008, -0.085); m.root.localToWorld(c.position);
+    c.userData.v = [rnd(0.45, 0.8), rnd(0.3, 0.6), rnd(0.05, 0.2)];
+    c.userData.life = 0.7; c.visible = true; c.rotation.set(rnd(0, 6), rnd(0, 6), 0);
   }
 
   function updateGun() {
     const g = gun, m = gunMotion, dt = m.dt;
+    for (const c of g.casings) if (c.visible) {                    // brass tumbling away to the right
+      const u = c.userData;
+      if ((u.life -= dt) <= 0) { c.visible = false; continue; }
+      u.v[1] -= 3.2 * dt;
+      c.position.x += u.v[0] * dt; c.position.y += u.v[1] * dt; c.position.z += u.v[2] * dt;
+      c.rotation.x += 22 * dt; c.rotation.y += 15 * dt;
+    }
     // switching: lower the current weapon, swap, raise the new one
     if (shown !== weapon) { swap = shown === 'none' ? 1 : Math.min(1, swap + dt / 0.2); if (swap >= 1) { shown = weapon; g.shotAt = -1; } }
     else swap = Math.max(0, swap - dt / 0.25);
@@ -1971,6 +2227,29 @@
     } else model.flash.visible = false;
     kick *= W.kick;
     if (model.slide) model.slide.position.z = 0.04 * back;
+    if (model.bolt) {                                                // AK-47: bolt kicks back per shot; the reload
+      const r = akReload >= 0 ? akReload / AK_RELOAD : -1, rest = model.mag.userData.rest;
+      let mo = [0, 0, 0, 0];
+      if (r >= 0.15 && r < 0.3) { const u = (r - 0.15) / 0.15; mo = [0, -0.32 * u * u, 0.04 * u, 0.9 * u]; }   // the empty one falls
+      else if (r >= 0.3) mo = keyed(AK_MAG_KEYS, r);
+      model.mag.position.set(rest[0] + mo[0], rest[1] + mo[1], rest[2] + mo[2]);
+      model.mag.rotation.x = mo[3];
+      const f = Math.max(0, r), h = keyed(AK_HAND_KEYS, f), rh = keyed(AK_RHAND_KEYS, f);
+      model.hand.position.set(h[0], h[1], h[2]);
+      model.hand.rotation.z = h[3];
+      model.rhand.position.set(rh[0], rh[1], rh[2]);
+      // each forearm: a unit box stretched from the back of the hand to the elbow
+      const arm = (m, w, e) => {
+        const v = model.v.set(e[0] - w[0], e[1] - w[1], e[2] - w[2]), len = v.length();
+        m.position.set(w[0], w[1], w[2]);
+        m.quaternion.setFromUnitVectors(model.z, v.multiplyScalar(1 / (len || 1)));
+        m.scale.set(1, 1, len);
+      };
+      arm(model.arm, [h[0], h[1], h[2] + 0.028], keyed(AK_ELBOW_KEYS, f));
+      arm(model.rarm, [rh[0], rh[1] - 0.025, rh[2] + 0.03], keyed(AK_RELBOW_KEYS, f));
+      model.bolt.position.z = r >= 0 ? keyed(AK_BOLT_KEYS, r)[0] : 0.035 * back;
+      akTilt = r >= 0 ? keyed(AK_TILT_KEYS, r)[0] : 0;
+    }
     let shake = 0;
     if (model.barrels) {
       model.barrels.rotation.z = spinAngle;
@@ -1985,13 +2264,13 @@
     g.sy += (Math.max(-60, Math.min(60, m.lookY)) * 0.0004 - g.sy) * lag;
     m.lookX = m.lookY = m.moved = 0;
     const b = GUN_BOB, j = () => (Math.random() * 2 - 1) * shake;
-    const s = swap * swap;
+    const s = swap * swap, tl = shown === 'ak47' ? akTilt : 0;   // tl: the AK turned over for its reload
     g.models[shown].root.position.set(
-      W.at[0] + b * (Math.sin(g.phase) * 0.006 * g.walk - g.sx) + j(),
-      W.at[1] + b * (-Math.abs(Math.cos(g.phase)) * 0.005 * g.walk + g.sy) + kick * 0.008 + j() - s * 0.25,
-      W.at[2] + kick * 0.035 + j());
+      W.at[0] + b * (Math.sin(g.phase) * 0.006 * g.walk - g.sx) + j() - tl * 0.04,
+      W.at[1] + b * (-Math.abs(Math.cos(g.phase)) * 0.005 * g.walk + g.sy) + kick * 0.008 + j() - s * 0.25 + tl * 0.025,
+      W.at[2] + kick * 0.035 + j() + tl * 0.03);
     const turn = aimTurn(W);
-    g.models[shown].root.rotation.set(turn[0] + kick * 0.22 - s * 0.6, turn[1] + b * g.sx * 2, turn[2] + b * Math.sin(g.phase) * 0.02 * g.walk);
+    g.models[shown].root.rotation.set(turn[0] + kick * 0.22 - s * 0.6 + tl * 0.16, turn[1] + b * g.sx * 2 + tl * 0.22, turn[2] + b * Math.sin(g.phase) * 0.02 * g.walk + tl * 0.5);
     const el = renderer.domElement;
     g.cam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
     g.cam.updateProjectionMatrix();
@@ -2659,6 +2938,15 @@
     crack: [0.25, (x) => (1 - x) ** 4 * (Math.random() < 0.02 ? 3 : 1)],
     glass: [0.4, (x) => (1 - x) ** 2],
     boom: [1.6, (x) => (1 - x) ** 2.5],
+    ak: [0.22, (x) => (x < 0.03 ? 1 : (1 - x) ** 3.5)],
+    click: [0.035, (x) => (1 - x) ** 5],
+  };
+  // the AK's reload: metal clicks, [filter frequency, gain, delay in s] each
+  const CLICKS = {
+    magout: [[2300, 0.3, 0], [1500, 0.22, 0.045]],
+    magin: [[850, 0.6, 0], [1700, 0.4, 0.05]],
+    rack: [[1300, 0.5, 0], [650, 0.35, 0.07]],
+    rackfwd: [[1900, 0.6, 0], [1000, 0.45, 0.025]],
   };
   const noiseCache = new Map();
   function noiseBuf(a, kind) {
@@ -2679,7 +2967,28 @@
       audio = audio || (window.scCore && window.scCore.audio ? window.scCore.audio() : new AudioContext());
       const a = audio, t = a.currentTime, g = a.createGain();
       g.connect(out(a));
-      if (kind === 'mg') {
+      if (CLICKS[kind]) {
+        const buf = noiseBuf(a, 'click');
+        for (const [fq, gain, delay] of CLICKS[kind]) {
+          const src = a.createBufferSource(), f = a.createBiquadFilter(), cg = a.createGain();
+          f.type = 'bandpass'; f.frequency.value = fq; f.Q.value = 4;
+          src.buffer = buf; src.connect(f); f.connect(cg); cg.connect(g);
+          cg.gain.setValueAtTime(gain * 2.2, t + delay);
+          src.start(t + delay);
+        }
+      } else if (kind === 'ak') {
+        // a hard crack with a low thump under it: heavier than the pistol, slower than the minigun
+        const buf = noiseBuf(a, 'ak');
+        const src = a.createBufferSource(), f = a.createBiquadFilter();
+        f.type = 'lowpass'; f.frequency.setValueAtTime(3200, t); f.frequency.exponentialRampToValueAtTime(500, t + 0.2);
+        src.buffer = buf; src.connect(f); f.connect(g);
+        g.gain.setValueAtTime(0.6, t);
+        src.start(t);
+        const osc = a.createOscillator(), og = a.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(130, t); osc.frequency.exponentialRampToValueAtTime(40, t + 0.12);
+        og.gain.setValueAtTime(0.5, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+        osc.connect(og); og.connect(g); osc.start(t); osc.stop(t + 0.16);
+      } else if (kind === 'mg') {
         // shorter, deeper crack; quieter, as there are twenty a second
         const buf = noiseBuf(a, 'mg');
         const src = a.createBufferSource(), f = a.createBiquadFilter();
@@ -2868,6 +3177,9 @@
           #sc-walk-ui .bar .slots{flex:1.2}
           #sc-walk-ui .slots .grid{display:grid;grid-template-columns:repeat(5,1fr);gap:4px 12px;font-size:22px;font-weight:700;color:#6a6358}
           #sc-walk-ui .slots .grid .has{color:#e8c33a}#sc-walk-ui .slots .grid .on{color:#fff;text-shadow:0 0 6px #ffd84a}
+          #sc-walk-ui .slots .grid span{position:relative;text-align:center}
+          #sc-walk-ui .slots .grid i{position:absolute;left:50%;bottom:-6px;transform:translateX(-50%);display:flex;gap:2px}
+          #sc-walk-ui .slots .grid b{width:4px;height:4px;background:#8a7a3a}#sc-walk-ui .slots .grid b.on{background:#fff;box-shadow:0 0 4px #ffd84a}
           #sc-walk-ui .bar .kills{flex:1.3}
           #sc-walk-ui .bar .keyhint{position:absolute;right:6px;top:-30px;padding:3px 8px;border:0;border-radius:6px;pointer-events:auto;cursor:pointer;
             background:rgba(20,22,30,.6);color:#fff;font:600 12px/1.2 system-ui,sans-serif;letter-spacing:0;text-transform:none}
@@ -2925,16 +3237,15 @@
     updateHud();
   }
 
-  const slotOf = (code) => (/^Digit[1-9]$/.test(code) ? Number(code.slice(5)) : 0);
   function updateHud() {
     if (!ui) return;
     const q = (s) => ui.querySelector(s);
-    q('.wpn .big').textContent = driver ? 'Auto' : (WEAPONS[weapon] ? WEAPONS[weapon].name : '–');
-    const slots = new Map();
-    for (const [code, id] of Object.entries(WEAPON_KEYS)) if (slotOf(code)) slots.set(slotOf(code), id);
+    q('.wpn .big').textContent = weaponLabel();
+    // a lit number per slot; a group shows a dot per weapon in it, the one in your hands bright
     q('.slots .grid').innerHTML = Array.from({ length: 9 }, (_, i) => {
-      const id = slots.get(i + 1), cls = !id ? '' : id === weapon && !driver ? 'has on' : 'has';
-      return `<span class="${cls}" title="${id && WEAPONS[id] ? WEAPONS[id].name : ''}">${i + 1}</span>`;
+      const ids = slotIds('Digit' + (i + 1)), on = !driver && ids.includes(weapon), cls = !ids.length ? '' : on ? 'has on' : 'has';
+      const dots = ids.length > 1 ? `<i>${ids.map((id) => `<b class="${id === weapon && !driver ? 'on' : ''}"></b>`).join('')}</i>` : '';
+      return `<span class="${cls}" title="${ids.map((id) => WEAPONS[id].name).join(' / ')}">${i + 1}${dots}</span>`;
     }).join('');
     const pct = health.value == null ? 100 : Math.max(0, Math.round((health.value / health.max) * 100));
     q('.hp .big').textContent = pct + '%';
@@ -2944,6 +3255,16 @@
     q('.kills .big').textContent = kills;
   }
   window.addEventListener('sc:kill', () => { kills++; updateHud(); });
+  // the weapon's name in the status bar, with the AK's rounds (↻ while reloading) or a plugin's label()
+  function weaponLabel() {
+    if (driver) return 'Auto';
+    const W = WEAPONS[weapon];
+    if (!W) return '–';
+    if (weapon === 'ak47') return `${W.name} · ${akReload >= 0 ? '↻' : akAmmo}`;
+    let extra = '';
+    if (W.plugin && typeof W.plugin.label === 'function') { try { extra = W.plugin.label() || ''; } catch { extra = ''; } }
+    return extra ? `${W.name} · ${extra}` : W.name;
+  }
 
   // "key: action · key: action" → rows
   const helpRows = (text) => text.split(' · ').map((part) => {
@@ -2957,9 +3278,9 @@
     const section = (title, rows) => `<section><h3>${esc(title)}</h3>${rows.map(([k, a]) => `<div class="row"><span class="k">${k ? keyHtml(k) : ''}</span><span>${esc(a)}</span></div>`).join('')}</section>`;
     let html = driveHelp ? section('Rijden', helpRows(driveHelp)) : section('Lopen', helpRows(WALK_HELP));
     if (SHOOTING && !driver) {
-      const rows = [['klik', 'schieten (minigun, vlammenwerper, vriesstraal: ingedrukt houden)'], ['scrollwiel / Q', 'volgend wapen'], ['0', 'geen wapen']];
-      Object.entries(WEAPON_KEYS).filter(([c]) => slotOf(c)).sort((a, b) => slotOf(a[0]) - slotOf(b[0]))
-        .forEach(([c, id]) => rows.push([String(slotOf(c)), WEAPONS[id] ? WEAPONS[id].name : id]));
+      const rows = [['klik', 'schieten (AK-47, minigun, vlammenwerper, vriesstraal: ingedrukt houden)'], ['scrollwiel / Q', 'volgend wapen'],
+        ['cijfer nog eens', 'volgend wapen onder dat cijfer'], ['0', 'geen wapen']];
+      for (let n = 1; n <= 9; n++) { const ids = slotIds('Digit' + n); if (ids.length) rows.push([String(n), ids.map((id) => WEAPONS[id].name).join(' / ')]); }
       html += section('Wapens', rows);
     }
     if (extraHelp.length) html += section('Overig', extraHelp.flatMap(helpRows));

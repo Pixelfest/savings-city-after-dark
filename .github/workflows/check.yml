@@ -1,8 +1,8 @@
-name: Loader version
+name: Check
 
-# Every change to a script needs a version bump: the changed script's own @version, and the loader's
-# @version with every ?v= on its @require lines set to the same number (so Tampermonkey fetches the
-# scripts again). See AGENTS.md → "Releases" and tools/check-loader-version.js.
+# npm run check: privacy (the repo is public), syntax, docs (no history; README rows = @description)
+# and the release's version bumps
+# (tools/check-*.js say what they check).
 on:
   pull_request:
   push:
@@ -18,7 +18,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - name: Check the version bump
+      - run: node tools/check-privacy.js
+      - run: node tools/check-syntax.js
+      - run: node tools/check-docs.js
+      - name: Version bumps
         env:
           BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
         run: node tools/check-loader-version.js "$BASE"

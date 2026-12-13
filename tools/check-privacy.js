@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Privacy check: this repository is public. Nothing in it may point to the real Savings City
-// host (or any other private address) or contain personal data. See AGENTS.md → "Privacy rules".
-// It guards pushes and pull requests: GitHub Actions (.github/workflows/privacy.yml) and the
-// pre-push hook in .githooks/ run it.
+// host (or any other private address) or contain personal data. See AGENTS.md → "Privacy".
+// It guards pushes and pull requests: `npm run check` in GitHub Actions (.github/workflows/check.yml)
+// and the pre-push hook in .githooks/ run it.
 //
 //   node tools/check-privacy.js            check every tracked + new (not ignored) file
 //   node tools/check-privacy.js FILE...    check only these files

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – black hole grenade (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.2
-// @description  Adds a black hole grenade to walk mode (key 7, click to throw): a dark marble that rolls to a stop and opens into a black hole with a glowing accretion disk. It pulls in people, police officers, cars, trees, lamps, benches and building chunks on a growing spiral – people stretch into long strands as they cross the horizon – and after a few seconds it collapses and spits everything back out, mangled.
+// @version      1.3
+// @description  Adds a black hole grenade to walk mode (click to throw): a dark marble that rolls to a stop and opens into a black hole with a glowing accretion disk. It pulls in people, police officers, cars, trees, lamps, benches and building chunks on a growing spiral – people stretch into long strands as they cross the horizon – and after a few seconds it collapses and spits everything back out, mangled.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -43,7 +43,7 @@
   'use strict';
 
   // ---- settings (tiles; 1 tile ≈ 20 m; a person is 0.135 tall) ----
-  const KEY = 'Digit7';            // select with 7 (or Q / the scroll wheel)
+  const KEY = 'Digit6';            // only if walk mode's WEAPON_SLOTS doesn't list this weapon
   const INTERVAL = 1.5;            // seconds between two throws
   const THROW_SPEED = 2.4;         // tiles/s along the crosshair…
   const THROW_UP = 0.5;            // …plus this much upwards
