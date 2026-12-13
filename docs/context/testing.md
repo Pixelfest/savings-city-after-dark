@@ -32,7 +32,7 @@ the app (= document-start). `/plugins` lists them. Stop the server you started w
   it a slow page gets real-time frames, and walk mode caps a frame at 0.1 s: rates, reloads and timers
   then look broken when they aren't. Always add `&fps=60` in the in-app browser.
 - Baseline: seed 1, `scResidents.blast(5, 0.2, 0.6, 2.5, 8, 0.3)` at the north row right after
-  `reseed()` (core, walk mode, residents, cops) → 5 deaths.
+  `reseed()` (core, walk mode, residents, cops) → 3 down at once, 6 deaths 20 game seconds later.
 - Core compiles shaders ~3 s after ready; an action before that may still compile mid-run
   (`scCore.warmStats()` says whether it ran).
 

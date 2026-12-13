@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.14
-// @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people run, scream and hide. People stroll in the parks. A density slider.
+// @version      2.15
+// @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people scream and run straight away from the danger, across streets and lawns. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -20,10 +20,11 @@
  *   (see "People" below): they leave the app's list and get a figure of ours, with the same colours,
  *   that falls, burns, bleeds or runs away. Everyone is a person to the other scripts (hit(),
  *   people, the ids): nothing outside needs to know which crowd they are in.
- * - Panicking people run on our own copy of the road network (roads and sidewalks as below): they
- *   turn round at junctions, cross the road when they must, scream, and go into a door now and then
- *   (they're out of sight from then on). When the panic is over they're removed: the app tops its
- *   crowd up with new pedestrians, so the number of people stays the same.
+ * - Panicking people leave the sidewalks: they run straight away from the danger, across roads and
+ *   lawns, and only walls, tree trunks, hills and places to stay away from turn them aside (runStep).
+ *   They never go indoors. When the panic is over they're removed: the app tops its crowd up with
+ *   new pedestrians, so the number of people stays the same. Calm walkers of ours (walking away
+ *   from a place to stay away from, a visitor walking on) use our copy of the road network.
  * - Roads lie on the lines between tiles: asphalt ±0.16 from the line, sidewalk from 0.16 to
  *   0.25. Our runners walk along the road lines, SIDEWALK_OFFSET to one side (p.side), on either
  *   side of the street in either direction. Their path is the road network shifted onto the
@@ -92,8 +93,8 @@
   const TOPUP_EXIT = [0.5, 12];   // new people (crowd top-ups) come out of a door within this many seconds
   const TOPUP_CHILD = 0.18;       // chance a new person has a child with them (as the app)
   const TOPUP_MS = 3;             // time per top-up (twice a second): a big crowd comes back over a few seconds
-  const PANIC_ENTER_CHANCE = 0.7; // while running away, chance to dive into a building passing its door
-  const RECKLESS = 0.2;           // share of people in a panic who run across the road without looking (the rest glance first)
+  const RUN_SPREAD = 0.5;         // a panic: they run straight away from the danger, give or take this much (radians)…
+  const RUN_CLEARANCE = 0.03;     // …across roads, lawns and squares alike, keeping this far from walls, tree trunks and hills
   const CAR_COLLISIONS = true;    // a moving car that touches a resident knocks them over
   const BLOOD = true;             // blood spatters when someone is knocked down, and a pool grows under them
   const BLOOD_DROPS = 22;         // drops per person knocked down
@@ -108,6 +109,7 @@
   const WOUND_SECONDS = 6;        // how long it keeps spreading (fast at first)
   const MAX_WOUNDS = 2000;        // the oldest disappear after this many
   const ASPHALT_HEIGHT = 0.04;    // top of the road surface
+  const LOT_HEIGHT = 0.03;        // top of a building's base slab and lot (the bare ground is at 0)
   const HEADSHOTS = true;         // shot in the head (walk mode): the head pops off and flies on its own
   const SHOTS_TO_KILL = 3;        // body shots (walk mode) before someone goes down dead; a head shot still kills at once
   const HURT_PANIC = [3, 6];      // a shot that doesn't kill: they run off bleeding for this many seconds…
@@ -413,6 +415,16 @@
   }
   function hookCrowd(P) {
     P.scHooked = true;
+    // The app's startExit sets the way out of a random door but leaves x, z where they went in for a
+    // frame; a child (follow: fresh while the parent is inside) snaps there and then glides to the
+    // door at 10/s – across the city in a few frames. At the door at once, and the child with them.
+    if (typeof P.startExit === 'function') {
+      const startExit = P.startExit;
+      P.startExit = function (e) {
+        startExit.call(this, e);
+        if (e.state === 'exit' && Array.isArray(e.from)) { e.x = e.from[0]; e.z = e.from[1]; if (e.child) e.child.fresh = true; }
+      };
+    }
     P.scBase = P.share;
     const populate = P.populate.bind(P);
     P.populate = () => { populate(); crowdTarget = P.list.length; };
@@ -443,20 +455,108 @@
     return [ax + dir[0] * s + r[0] * side * SIDEWALK_OFFSET, ay + dir[1] * s + r[1] * side * SIDEWALK_OFFSET];
   }
 
-  // Run away from (x, z): turn round if heading towards it (unless halfway across the road: then
-  // on to the other side first); faster and away at junctions for a while.
+  // Run away from (x, z) for about `seconds`: straight away from it (runStep), a new way only when
+  // the danger is somewhere else now.
   function panic(p, x, z, seconds) {
-    ensurePlaced(p);
-    if (!(p.panic > 0) && p.state !== 'inside' && Math.random() < SCREAM_CHANCE) scream(p, rnd(0, 0.5));
-    if (!(p.panic > 0)) p.reckless = Math.random() < RECKLESS;
+    const fresh = !(p.panic > 0);
+    if (fresh && p.state !== 'inside' && Math.random() < SCREAM_CHANCE) scream(p, rnd(0, 0.5));
     p.panic = seconds * (0.8 + Math.random() * 0.4);
     p.fleeFrom = [x, z];
-    if (p.state !== 'walk' || p.parent) return;
-    p.planFor = null;                                            // think again about where to go
-    if (p.dir[0] * (x - p.x) + p.dir[1] * (z - p.z) > 0 && !onAsphalt(...edgePoint(p.a, p.dir, p.side, p.s))) {
-      // turn round on the spot: same sidewalk, other direction
-      placeOnEdge(p, p.b, p.a, 1 - p.s, -p.side);
+    if (fresh || p.run === undefined) { p.run = undefined; return; }   // runStep picks the way
+    // already running: a new way only if this danger lies somewhere else (shot after shot from
+    // someone walking along doesn't make them zigzag)
+    const away = Math.atan2(p.x - x, p.z - z) + (p.runSpread || 0);
+    if (Math.abs(Math.atan2(Math.sin(away - p.run), Math.cos(away - p.run))) > 1) p.run = away;
+  }
+
+  // ---------- running away ----------
+  // Someone in a panic leaves the road network: they run in one direction, away from the danger
+  // (± RUN_SPREAD), over roads, lawns and squares alike. Only walls (the buildings' masses from
+  // scBuildings), tree trunks (walk mode's props), the hills and places to stay away from turn them
+  // aside: they slide along the wall and take their own way again past its corner; a dead end
+  // turns them round for good. Calm again, a runner is gone (or, kept, walks back to the sidewalk).
+  const walls = { at: -Infinity, cells: new Map(), lots: new Map(), water: new Set(), cars: [], carsAt: -1 };
+  const WALL_CELL = 0.5;
+  const LOT_MARGIN = 0.15;        // a building's lot reaches about this far round its masses
+  function refreshWalls() {
+    const t = performance.now();
+    if (t - walls.at < 1000) return;
+    walls.at = t; walls.cells = new Map(); walls.lots = new Map();
+    const put = (map, e) => {
+      for (let i = Math.floor(e[0] / WALL_CELL); i <= Math.floor(e[2] / WALL_CELL); i++) for (let j = Math.floor(e[1] / WALL_CELL); j <= Math.floor(e[3] / WALL_CELL); j++) {
+        const k = i + ',' + j; (map.get(k) || map.set(k, []).get(k)).push(e);
+      }
+    };
+    const add = (x0, z0, x1, z1) => put(walls.cells, [x0 - RUN_CLEARANCE, z0 - RUN_CLEARANCE, x1 + RUN_CLEARANCE, z1 + RUN_CLEARANCE]);
+    const B = window.scBuildings;
+    if (B && B.list) for (const bd of B.list()) {
+      for (const b of bd.boxes || []) if (b.y1 > 0.06) add(b.x0, b.z0, b.x1, b.z1);   // (not the base slabs)
+      put(walls.lots, [bd.x0 - LOT_MARGIN, bd.z0 - LOT_MARGIN, bd.x1 + LOT_MARGIN, bd.z1 + LOT_MARGIN]);   // its lot, about
     }
+    walls.water = new Set(city && Array.isArray(city.water) ? city.water.map(String) : []);   // tiles "x,y": x…x+1, y…y+1
+    const W = window.scWalk;
+    if (W && W.propsNear) for (const pr of W.propsNear(0, 0, 1e9)) if ((pr.kind === 'tree' || pr.kind === 'itree') && pr.state === 'up') add(pr.x - 0.02, pr.z - 0.02, pr.x + 0.02, pr.z + 0.02);
+  }
+  function wallAt(x, z) {
+    const list = walls.cells.get(Math.floor(x / WALL_CELL) + ',' + Math.floor(z / WALL_CELL));
+    if (list) for (const e of list) if (x >= e[0] && x <= e[2] && z >= e[1] && z <= e[3]) return true;
+    if (walls.water.size && walls.water.has(Math.floor(x) + ',' + Math.floor(z)) && roadDist(x, z) > 0.25) return true;   // water (a bridge's road is not)
+    // a car standing still (parked, waiting at a junction): its box, turned with it
+    if (walls.carsAt !== frameNo) { walls.carsAt = frameNo; walls.cars = trafficCars ? trafficCars.filter((c) => !(c.speed > 0.08) && Number.isFinite(c.x)) : []; }
+    for (const c of walls.cars) {
+      const rx = x - c.x, rz = z - c.z;
+      if (Math.abs(rx) > 0.2 || Math.abs(rz) > 0.2) continue;
+      const fx = Math.cos(c.heading), fz = Math.sin(c.heading);
+      if (Math.abs(rx * fx + rz * fz) < 0.11 + RUN_CLEARANCE && Math.abs(-rx * fz + rz * fx) < 0.0525 + RUN_CLEARANCE) return true;
+    }
+    return !!(window.scMountains && window.scMountains.heightAt(x, z) > 0.05);
+  }
+  // on a building's lot (round its masses: the base slab and paving at LOT_HEIGHT)
+  function onLot(x, z) {
+    refreshWalls();
+    const list = walls.lots.get(Math.floor(x / WALL_CELL) + ',' + Math.floor(z / WALL_CELL));
+    if (list) for (const e of list) if (x >= e[0] && x <= e[2] && z >= e[1] && z <= e[3]) return true;
+    return false;
+  }
+  function runHeading(p) {
+    const zn = zones.length ? zoneAt(p.x, p.z) : null, from = zn ? [zn.x, zn.z] : p.fleeFrom;
+    const a = from && Math.hypot(p.x - from[0], p.z - from[1]) > 1e-4 ? Math.atan2(p.x - from[0], p.z - from[1]) : p.h || 0;
+    p.runSpread = rnd(-RUN_SPREAD, RUN_SPREAD);                   // their own way, kept while the danger stays put
+    p.run = a + p.runSpread;
+    p.runTurn = Math.random() < 0.5 ? 1 : -1;                    // which way round a wall
+  }
+  function runStep(p, dt) {
+    if (p.run === undefined) runHeading(p);
+    refreshWalls();
+    const dist = p.speed * PANIC_SPEED * dt, look = dist + 0.01;
+    const inZone = zones.length && zoneAt(p.x, p.z);
+    const free = (a) => {
+      const x = p.x + Math.sin(a) * look, z = p.z + Math.cos(a) * look;
+      return !wallAt(x, z) && (inZone || !zones.length || !zoneAt(x, z));
+    };
+    let a = null;
+    if (wallAt(p.x, p.z)) {
+      // in a wall's margin (taken over in a doorway): out the shortest way first
+      for (let r = 0.02; r <= 0.6 && a === null; r += 0.02) for (let i = 0; i < 16; i++) {
+        const b = p.run + (i % 2 ? -1 : 1) * Math.ceil(i / 2) * (Math.PI / 8);
+        if (!wallAt(p.x + Math.sin(b) * r, p.z + Math.cos(b) * r)) { a = b; break; }
+      }
+      if (a === null) a = p.run;
+    } else if (free(p.run)) a = p.run;
+    else {
+      for (let k = 1; k <= 9 && a === null; k++) for (const sg of [p.runTurn, -p.runTurn]) {
+        const b = p.run + sg * k * 0.35;
+        if (free(b)) { a = b; if (sg !== p.runTurn) p.runTurn = sg; break; }
+      }
+      if (a !== null && Math.abs(a - p.run) > 1.75) p.run = a;    // a dead end: back, and that way from now on
+    }
+    if (a === null) { p.run = p.run + Math.PI; return; }         // boxed in: turn round
+    const dx = Math.sin(a), dz = Math.cos(a);
+    p.x += dx * dist; p.z += dz * dist;
+    p.dir = [dx, dz]; p.h = a;
+    p.ox = p.oz = 0; p.lat = 0;
+    p.a = undefined;                                             // off the road network
+    p.gy = groundAt(p.x, p.z);
   }
 
   // ---------- on fire ----------
@@ -658,6 +758,7 @@
     p.side = 1;
     p.panic = 0;                                                 // comes out calm
     p.from = [mid[0] - n[0] * 0.35, mid[1] - n[1] * 0.35];
+    p.x = p.from[0]; p.z = p.from[1];                            // at the door at once (not a frame where they went in)
     p.to = [mid[0] - n[0] * SIDEWALK_OFFSET, mid[1] - n[1] * SIDEWALK_OFFSET];
     p.t = 0; p.dur = Math.hypot(p.to[0] - p.from[0], p.to[1] - p.from[1]) / p.speed;
     p.h = Math.atan2(n[0], n[1]);
@@ -721,12 +822,18 @@
       if (!(p.panic > 0) && !(p.away > 0)) {
         p.hurt.wait += dt;
         if (p.hurt.wait > HURT_WAIT) { p.hurt = null; p.keep = false; }   // nobody came: they walk off (and are gone, a calm runner)
-        else { p.ox = p.oz = 0; return; }
+        else {
+          // where the run ended: back to the sidewalk at walking pace (the ambulance stops at the road), then wait
+          if (p.a === undefined) ensurePlaced(p);
+          if (p.a !== undefined && Math.hypot(p.ox || 0, p.oz || 0) > 0.003) { p.lat = 0; place(p, dt); p.h = Math.atan2(-p.ox, -p.oz); }
+          return;
+        }
       }
     }
     // a visitor (services script) on their way in or out: until something makes them run
     if (p.visit) {
-      if (p.panic > 0 || p.away > 0 || p.burn || p.hurt) { p.visit = null; p.a = undefined; ensurePlaced(p); if (p.a === undefined) { p.state = 'gone'; return; } }
+      if (p.panic > 0) { p.visit = null; p.keep = !!p.hurt; p.walkOn = 0; }   // a runner from now on
+      else if (p.away > 0 || p.burn || p.hurt) { p.visit = null; p.a = undefined; ensurePlaced(p); if (p.a === undefined) { p.state = 'gone'; return; } }
       else if (visitStep(p, dt)) return;
     }
     if (p.walkOn > 0 && (p.walkOn -= dt) <= 0) p.keep = !!p.hurt;   // walked on long enough: gone when calm
@@ -735,6 +842,14 @@
       if (p.panic > 0 || p.away > 0 || p.burn || (zones.length && zoneAt(p.x, p.z))) leaveStroll(p, Math.max(p.panic || 0, 3));
       else { strollStep(p, dt); return; }
     }
+    // in a panic: running away, off the sidewalks
+    if (p.panic > 0) {
+      if (Math.random() < SCREAM_REPEAT * dt) scream(p, 0);
+      runStep(p, dt);
+      return;
+    }
+    p.run = undefined;
+    if (p.a === undefined) { ensurePlaced(p); if (p.a === undefined) { p.state = 'gone'; return; } }   // calm again, kept: back to the sidewalk
     // walking along a sidewalk
     if (zones.length && (p.zoneT = (p.zoneT || 0) - dt) <= 0) {
       p.zoneT = rnd(0.4, 0.8);
@@ -743,19 +858,16 @@
       else { const zb = nodeZone(p.b); if (zb && !nodeZone(p.a)) walkAway(p, zb.x, zb.z, 2); }   // heading in: turn back
     }
     const before = p.s;
-    const panicking = p.panic > 0;
-    if (panicking && Math.random() < SCREAM_REPEAT * dt) scream(p, 0);
-    // about to step onto the road? look left and right first (most people in a panic too – at a run)
-    const pace = p.speed * (panicking ? PANIC_SPEED : 1);
-    if (!(panicking && p.reckless) && LOOK_BEFORE_CROSSING && trafficCars && mustWait(p, pace * dt, pace)) { p.waiting = (p.waiting || 0) + dt; place(p, dt); return; }
+    // about to step onto the road? look left and right first
+    if (LOOK_BEFORE_CROSSING && trafficCars && mustWait(p, p.speed * dt, p.speed)) { p.waiting = (p.waiting || 0) + dt; place(p, dt); return; }
     p.waiting = 0;
-    if (p.queue && !panicking) { place(p, dt); return; }          // someone right in front: wait a moment
-    p.s += p.speed * (panicking ? PANIC_SPEED : 1) * dt;
-    // passing the middle of a door on our side: maybe go in
+    if (p.queue) { place(p, dt); return; }                       // someone right in front: wait a moment
+    p.s += p.speed * dt;
+    // passing the middle of a door on our side: maybe go in (calm people only: a runner runs on)
     if (before < 0.5 && p.s >= 0.5 && net.doorList.length) {
       const k = edgeKeyOf(p.a, p.b), n = net.doors.get(k);
-      const r = sideOffset(p);   // the side of the street we're on; panicking people like to hide indoors
-      if (n && !p.burn && !p.hurt && r[0] * -n[0] + r[1] * -n[1] > 0 && Math.random() < (panicking ? PANIC_ENTER_CHANCE : ENTER_CHANCE) && !zoneAt(...midOf(k))) { place(p, dt); startEnter(p, k); return; }
+      const r = sideOffset(p);   // the side of the street we're on
+      if (n && !p.burn && !p.hurt && r[0] * -n[0] + r[1] * -n[1] > 0 && Math.random() < ENTER_CHANCE && !zoneAt(...midOf(k))) { place(p, dt); startEnter(p, k); return; }
     }
     plan(p);
     while (p.s >= p.s1) {                                        // round the corner, onto the next street
@@ -871,15 +983,17 @@
   }
 
   // ---------- looking before crossing ----------
-  function onAsphalt(x, z) {
+  // distance to the nearest road line (any road, highways too); Infinity further than a tile away
+  function roadDist(x, z) {
     const list = net.cells.get(tk(Math.floor(x), Math.floor(z)));
-    if (!list) return false;
-    for (const [ax, ay, bx, by] of list) {
+    let best = Infinity;
+    if (list) for (const [ax, ay, bx, by] of list) {
       const cx = Math.max(Math.min(ax, bx), Math.min(Math.max(ax, bx), x)), cz = Math.max(Math.min(ay, by), Math.min(Math.max(ay, by), z));
-      if (Math.hypot(x - cx, z - cz) < ASPHALT + 0.015) return true;
+      best = Math.min(best, Math.hypot(x - cx, z - cz));
     }
-    return false;
+    return best;
   }
+  const onAsphalt = (x, z) => roadDist(x, z) < ASPHALT + 0.015;
 
   // The next street at the coming junction and which side of it to take, decided in advance (so
   // we can look where we'll walk, and nobody changes their mind halfway across). Also where the
@@ -967,10 +1081,14 @@
     // jump round corners.
     const child = hasChild(p);
     const u = Math.max(-0.04, Math.min(child ? 0.008 : 0.03, (p.lat || 0) * p.side + (child ? -0.014 : 0)));
+    // (someone off the sidewalk – taken over in a doorway, back from a run – walks onto it: at most at their pace)
     const o = sideOffset(p), k = Math.min(1, dt * 6);
-    p.ox = (p.ox || 0) + (o[0] * u - (p.ox || 0)) * k;
-    p.oz = (p.oz || 0) + (o[1] * u - (p.oz || 0)) * k;
+    let ex = (o[0] * u - (p.ox || 0)) * k, ez = (o[1] * u - (p.oz || 0)) * k;
+    const el = Math.hypot(ex, ez), cap = p.speed * dt;
+    if (el > cap) { ex *= cap / el; ez *= cap / el; }
+    p.ox = (p.ox || 0) + ex; p.oz = (p.oz || 0) + ez;
     p.x = x + p.ox; p.z = z + p.oz;
+    p.gy = Math.hypot(p.ox, p.oz) > 0.03 ? groundAt(p.x, p.z) : undefined;   // still off the sidewalk: on the ground there
     p.h = Math.atan2(p.dir[0], p.dir[1]);
   }
 
@@ -1026,7 +1144,18 @@
   const drops = [];
   const GRAVITY = 3;   // tiles/s²: the figures are miniatures, so a snappy fall reads better than real g
 
-  function groundAt(x, z) { return onAsphalt(x, z) ? ASPHALT_HEIGHT : SIDEWALK_HEIGHT; }
+  // The ground at (x, z): the asphalt, the sidewalk beside a road (to 0.25 from its line), a
+  // building's lot (round its masses), the hills, or the bare ground (y 0). Someone off the sidewalk
+  // (a runner, a body where the run ended) stands on it: p.gy; on the sidewalk p.gy is unset.
+  function groundAt(x, z) {
+    const d = net ? roadDist(x, z) : 0;
+    if (d < ASPHALT + 0.015) return ASPHALT_HEIGHT;
+    if (d <= 0.25) return SIDEWALK_HEIGHT;
+    const h = window.scMountains ? window.scMountains.heightAt(x, z) : 0;
+    if (h > 0.001) return h;
+    return onLot(x, z) ? LOT_HEIGHT : 0;
+  }
+  const baseY = (p) => (p.gy !== undefined ? p.gy : SIDEWALK_HEIGHT);
 
   // the blood setting (core: 1, 2, 4, 8, 16× as much) and the room for drops it gets
   const bloodF = () => (window.scCore && window.scCore.blood ? window.scCore.blood() : 1);
@@ -1050,7 +1179,7 @@
   }
 
   function bleed(p, dx, dy, dz, pool = true, drops = 1) {
-    const y0 = SIDEWALK_HEIGHT + 0.08 * SCALE;                      // chest height
+    const y0 = baseY(p) + 0.08 * SCALE;                      // chest height
     for (let k = 0, n = Math.round(BLOOD_DROPS * bloodF() * drops); k < n; k++) {
       const back = Math.random() < 0.25 ? -0.5 : 1;                 // a quarter sprays back towards the shooter
       const sp = BLOOD_SPEED * rnd(0.25, 1) * back;
@@ -1323,9 +1452,9 @@
     const c = Math.cos(p.h), sn = Math.sin(p.h);
     const toLocal = (x, z) => [c * x - sn * z, sn * x + c * z];    // the inverse of the figure's turn (rotation y by h)
     const l = Math.hypot(d.x, d.z) || 1;
-    if (!at) at = { x: p.x - d.x / l * 0.02 * s, y: SIDEWALK_HEIGHT + (LEG + TORSO * 0.6) * s * kh, z: p.z - d.z / l * 0.02 * s };
+    if (!at) at = { x: p.x - d.x / l * 0.02 * s, y: baseY(p) + (LEG + TORSO * 0.6) * s * kh, z: p.z - d.z / l * 0.02 * s };
     let [lx, lz] = toLocal(at.x - p.x, at.z - p.z);
-    let ly = (at.y - SIDEWALK_HEIGHT) / kh;
+    let ly = (at.y - baseY(p)) / kh;
     lx /= kw; lz /= kw;
     const [dx, dz] = toLocal(d.x / l, d.z / l);
     // which box: legs or torso; then onto the face the bullet came in through (of the four sides,
@@ -1382,7 +1511,7 @@
     if (!p || p.state === 'down' || p.state === 'gone' || !V || !looseHeads) return false;
     const i = p.slot;
     const l = Math.hypot(d.x, d.z) || 1, dx = d.x / l, dz = d.z / l;
-    const neckY = SIDEWALK_HEIGHT + (HEAD_Y * (p.k || 1) + HEAD / 2) * SCALE;
+    const neckY = baseY(p) + (HEAD_Y * (p.k || 1) + HEAD / 2) * SCALE;
     const h = { x: p.x, y: neckY, z: p.z, vx: dx * HEAD_SPEED * rnd(0.6, 1.2) + rnd(-0.2, 0.2), vy: HEAD_SPEED * rnd(0.4, 0.9) + Math.max(0, d.y || 0),
       vz: dz * HEAD_SPEED * rnd(0.6, 1.2) + rnd(-0.2, 0.2), rx: 0, ry: p.h, rz: 0, wx: rnd(-25, 25), wy: rnd(-10, 10), wz: rnd(-25, 25),
       rest: false, trail: 0.8, person: i, bald: bald[i] };
@@ -1471,7 +1600,7 @@
     if (!p || p.state === 'inside' || p.state === 'gone' || !looseHeads || !looseLegs) return false;
     const i = p.slot;
     const dx0 = p.x - x, dz0 = p.z - z, l = Math.hypot(dx0, dz0) || 1, dx = dx0 / l, dz = dz0 / l;
-    const base = SIDEWALK_HEIGHT;
+    const base = baseY(p);
     if (p.state !== 'down') died(p, 'blast');                      // (a body blown apart again doesn't count twice)
     const kick = (y) => ({ x: p.x + rnd(-0.01, 0.01), y, z: p.z + rnd(-0.01, 0.01), vx: dx * power * rnd(0.4, 1.1) + rnd(-0.4, 0.4), vy: power * rnd(0.4, 1.0),
       vz: dz * power * rnd(0.4, 1.1) + rnd(-0.4, 0.4), rx: 0, ry: p.h, rz: 0, wx: rnd(-30, 30), wy: rnd(-15, 15), wz: rnd(-30, 30), rest: false, trail: 1.2 });
@@ -1655,8 +1784,9 @@
   whenCore((c) => c.warm && c.warm(() => (built && group ? [group] : null)));
 
   // ---------- loop ----------
-  let seenVersion = 0;
+  let seenVersion = 0, frameNo = 0;
   function frame(dt, t) {
+    frameNo++;
     const core = window.scCore;
     scene = scene || core.scene; trafficCars = core.traffic();
     if (!scene || !city) return;
@@ -1705,7 +1835,7 @@
     for (let i = 0; i < n; i++) {
       const p = own[i];
       if (!p) continue;
-      if (p.state === 'walk' && p.a === undefined && !p.stroll && !p.visit) ensurePlaced(p);
+      if (p.state === 'walk' && p.a === undefined && !p.stroll && !p.visit && !(p.panic > 0)) ensurePlaced(p);
       if (crowd) steer(p, crowd, dt);
       step(p, dt);
       // calm again (no panic, not in a place to stay away from, not burning): back to the app's crowd
@@ -1714,7 +1844,7 @@
       if (carsByTile && p.state !== 'inside' && p.state !== 'down' && p.state !== 'gone') hitByCar(p, carsByTile);
       if (p.state === 'inside' || p.state === 'gone') { for (const part of parts) part.setMatrixAt(i, hidden); continue; }
       m.makeRotationY(p.h);
-      let y = p.stroll && p.stroll.y !== undefined ? p.stroll.y : SIDEWALK_HEIGHT;   // (on a park's bridge: its deck)
+      let y = p.stroll && p.stroll.y !== undefined ? p.stroll.y : baseY(p);   // (on a park's bridge: its deck; off the sidewalk: the ground there)
       const lie = p.state === 'down' ? p.fall : p.lie || 0;
       if (lie > 0) {
         // tip over around the feet, away from the shot, speeding up like a real fall
@@ -1793,7 +1923,7 @@
     let k = 0;
     for (const p of burners) {
       const lie = p.state === 'down' ? p.fall : p.lie || 0, ang = (Math.PI / 2) * lie * lie, sa = Math.sin(ang), ca = Math.cos(ang);
-      const dx = p.axis ? -p.axis.z : 0, dz = p.axis ? p.axis.x : 0, kk = p.k || 1, y0 = SIDEWALK_HEIGHT + 0.004;
+      const dx = p.axis ? -p.axis.z : 0, dz = p.axis ? p.axis.x : 0, kk = p.k || 1, y0 = baseY(p) + 0.004;
       const fade = p.state === 'down' ? Math.max(0, Math.min(1, (BURN_CORPSE - (p.burn.dead || 0)) / 4)) : 1;   // dying down
       for (let j = 0; j < 3 && k < MAX_FLAMES; j++, k++) {
         const h = (0.025 + j * 0.04) * kk * SCALE, fl = 0.75 + 0.5 * Math.random();
@@ -1815,7 +1945,7 @@
       while (smokeAcc >= 1) {
         smokeAcc -= 1;
         const p = burners[(Math.random() * burners.length) | 0];
-        core.smoke('smoke', p.x + rnd(-0.01, 0.01), SIDEWALK_HEIGHT + (p.lie > 0.5 || p.state === 'down' ? 0.04 : 0.13), p.z + rnd(-0.01, 0.01),
+        core.smoke('smoke', p.x + rnd(-0.01, 0.01), baseY(p) + (p.lie > 0.5 || p.state === 'down' ? 0.04 : 0.13), p.z + rnd(-0.01, 0.01),
           { vy: rnd(0.15, 0.3), rise: rnd(0.2, 0.35), size: rnd(0.02, 0.035), grow: 3, life: rnd(1.5, 2.5), drag: 1 });
       }
     }
@@ -1953,7 +2083,6 @@
     if (p.parent) orphan(p);
     if (p.child) orphan(p.child);
     if (p.stroll) leaveStroll(p, 0);
-    ensurePlaced(p);
     addWound(p, d, at);
     const l = Math.hypot(d.x, d.z) || 1;
     if (BLOOD) bleed(p, d.x / l, d.y || 0, d.z / l, false, 0.5);
@@ -1975,7 +2104,7 @@
       for (const p of everyone()) {
         if (p.state === 'inside' || p.state === 'down' || p.state === 'gone') continue;
         const k = p.k || 1;                                       // children: shorter and slimmer, same head
-        const H = (0.135 - (1 - k) * HEAD_Y) * SCALE, R = 0.02 * (p.kw || (p.k ? CHILD_WIDTH : 1)) * SCALE, neck = SIDEWALK_HEIGHT + (HEAD_Y * k - 0.002) * SCALE;
+        const H = (0.135 - (1 - k) * HEAD_Y) * SCALE, R = 0.02 * (p.kw || (p.k ? CHILD_WIDTH : 1)) * SCALE, g0 = baseY(p), neck = g0 + (HEAD_Y * k - 0.002) * SCALE;
         const ex = o.x - p.x, ez = o.z - p.z;
         const ts = [];
         if (a > 1e-9) {
@@ -1983,11 +2112,11 @@
           const b = 2 * (ex * d.x + ez * d.z), c = ex * ex + ez * ez - R * R, disc = b * b - 4 * a * c;
           if (disc >= 0) { const sq = Math.sqrt(disc); ts.push((-b - sq) / (2 * a), (-b + sq) / (2 * a)); }
         }
-        if (Math.abs(d.y) > 1e-9) ts.push((SIDEWALK_HEIGHT + H - o.y) / d.y);   // the top of the head
+        if (Math.abs(d.y) > 1e-9) ts.push((g0 + H - o.y) / d.y);   // the top of the head
         for (const t of ts) {
           if (!(t > 0 && t < max)) continue;
           const y = o.y + d.y * t, x = o.x + d.x * t - p.x, z = o.z + d.z * t - p.z;
-          if (y >= SIDEWALK_HEIGHT && y < neck && x * x + z * z <= R * R * 1.0001 && (!best || t < best.t)) best = { index: idOf(p), t, head: false, person: p };
+          if (y >= g0 && y < neck && x * x + z * z <= R * R * 1.0001 && (!best || t < best.t)) best = { index: idOf(p), t, head: false, person: p };
         }
         // the head: narrower than the body, from the neck up (side or top)
         const hts = [];
@@ -1995,11 +2124,11 @@
           const b = 2 * (ex * d.x + ez * d.z), c = ex * ex + ez * ez - HR * HR, disc = b * b - 4 * a * c;
           if (disc >= 0) hts.push((-b - Math.sqrt(disc)) / (2 * a));
         }
-        if (Math.abs(d.y) > 1e-9) hts.push((SIDEWALK_HEIGHT + H - o.y) / d.y);
+        if (Math.abs(d.y) > 1e-9) hts.push((g0 + H - o.y) / d.y);
         for (const t of hts) {
           if (!(t > 0 && t < max)) continue;
           const y = o.y + d.y * t, x = o.x + d.x * t - p.x, z = o.z + d.z * t - p.z;
-          if (y >= neck && y <= SIDEWALK_HEIGHT + H + 1e-6 && x * x + z * z <= HR * HR * 1.0001 && (!best || t < best.t)) best = { index: idOf(p), t, head: true, person: p };
+          if (y >= neck && y <= g0 + H + 1e-6 && x * x + z * z <= HR * HR * 1.0001 && (!best || t < best.t)) best = { index: idOf(p), t, head: true, person: p };
         }
       }
       return best;
@@ -2014,7 +2143,7 @@
       if (p.state !== 'down') died(p, cause || 'skinned');
       p.state = 'gone'; p.squirt = 0; p.burn = null;
       const k = p.k || 1;
-      return { x: p.x, z: p.z, y: groundAt(p.x, p.z), k, h: (0.135 - (1 - k) * HEAD_Y) * SCALE, th: p.h, colors: colorsOf(p) };
+      return { x: p.x, z: p.z, y: baseY(p), k, h: (0.135 - (1 - k) * HEAD_Y) * SCALE, th: p.h, colors: colorsOf(p) };
     },
     // the app's crowd is n smaller for good: nobody is topped up to replace them (the snap)
     shrinkCrowd(n = 1) { crowdTarget = Math.max(0, crowdTarget - n); return crowdTarget; },

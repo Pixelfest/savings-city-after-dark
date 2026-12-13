@@ -17,12 +17,28 @@ gives the crowd, capped at 4000 (`iy`); `populate()` makes it; `density` is its 
   (`removeNative`: the last one takes the index, its colours and bald flag with it, its matrix is
   rewritten) and gets a slot of ours (`own`, residents' own four meshes, colours copied from the app's
   index). `adopt` also detaches a child from its parent (and a parent from its child, which walks on).
-- **Runners.** A panicking, burning or zone-escaping person walks on *our* copy of the road network
-  (`ensurePlaced`; `step`, `place`, `panic`, doors, `walkAway`). Calm again (no `panic`, `away`,
+- **Runners.** A panicking (or burning) person leaves the road network: `runStep` runs them in one
+  direction (`p.run`, away from `fleeFrom` + their own `p.runSpread`; a new alarm re-aims only when
+  the danger's bearing differs by more than 1 rad, so shot after shot doesn't make them zigzag),
+  sliding along walls (`wallAt`: `scBuildings.list()` boxes above the base slab, walk mode's tree
+  trunks, `city.water` tiles off the bridges, cars standing still, `scMountains` hills) and turning
+  round only at a dead end. Without the buildings script they run through buildings. A runner never enters a
+  door: only calm walkers do (`ENTER_CHANCE`). A zone-escaping (`walkAway`) or kept person walks on
+  *our* copy of the road network (`ensurePlaced`; `step`, `place`); `place` brings someone off the
+  sidewalk back onto it at walking pace at most, never faster. Calm again (no `panic`, `away`,
   `burn`, `frozen`, `keep`) and not inside: removed (`temp`, state `gone`), and `topUp(P)` fills the
   app's list up again (every 0.5 s to `crowdTarget`, the list length after the app's last
   `populate()`; `scResidents.shrinkCrowd(n)` lowers it for good, so the snap's dusted aren't
   replaced). No top-up while a zone that lasts for good exists (the nuke's ground zero).
+- **Ground height.** On the sidewalk a figure stands at `SIDEWALK_HEIGHT`; off it (a runner, a body
+  where a run ended) at `p.gy` = `groundAt(x, z)`: asphalt, the sidewalk band (≤ 0.25 from a road
+  line), a building's lot (`LOT_MARGIN` round its masses: `LOT_HEIGHT`), hills, else the bare
+  ground at 0. Everything person-relative uses `baseY(p)`: the draw, `hit()`, wounds, `behead`,
+  `gib`, bleeding, flames. A new person-relative height must too, or shots miss the figure.
+- **The app's `startExit` is wrapped** (`hookCrowd`): the app leaves someone coming out of a door
+  at the spot where they went in for a frame, and their child (`follow`, fresh while the parent is
+  inside) snaps there and then glides to the far door at 10/s – people flying across the city. The
+  wrapper puts them at the door at once and marks the child fresh. Our own `startExit` does the same.
 - **Top-ups only append; they never call the app's `populate()`.** `populate()` rebuilds the list and
   moves people around, and colours belong to the *index*: everyone whose index changed swaps colours.
   `topUp` (at most `TOPUP_MS` per call, the rest next time): `newPerson()`, `put()`, `state 'inside'`
@@ -47,7 +63,8 @@ gives the crowd, capped at 4000 (`iy`); `populate()` makes it; `density` is its 
 - **Three shots.** `knockDown(id, d)` with no cause or `'shot'` goes to `shoot()`: `p.shots` counts,
   `SHOTS_TO_KILL` kills (a head shot through `behead` kills at once; other causes knock down at once).
   Before that: a wound, drops without a pool (`bleed(…, pool = false)`), a scream, a panic run of
-  `HURT_PANIC` s, then `p.hurt` (and `keep`) stands still up to `HURT_WAIT` s, never into a door.
+  `HURT_PANIC` s, then `p.hurt` (and `keep`) walks back to the sidewalk at walking pace (the
+  ambulance stops at the road) and stands still there up to `HURT_WAIT` s.
   Event `sc:hurt { x, z, id }`.
 - **For the ambulance:** `casualties()` → `[{ id, x, z, dead, since }]` (hurt and standing still, or
   down and not taken); a vehicle only takes who is within 0.6 of it. `collect(id)` takes them away
