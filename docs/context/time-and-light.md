@@ -62,17 +62,13 @@
     script and scale it after the click) to see the flash and fireball.
 
 **Reflections, facade relief and the other GPU effects** (`window.scGraphics.reflect`).
-  - Both are code injected into the app's facade shader (`MeshLambertMaterial`, `onBeforeCompile`
-    = the app's, cache key `'facade'`). Every facade material (the app's, core's `darkFacade`
-    clones, buildings' `facade+scPieces`) shares that program and wraps the original's
-    `onBeforeCompile`, so ours must be in before the first compile: an `onRender` hook looks for
-    the material (`core.isFacade`) every 10th render of the scene until it finds it and wraps it.
-    If it was already compiled (Firefox), every material with key `'facade'` in the scene is
-    disposed, which releases the shared program; the next draw compiles it through our wrapper
-    (`state().rebuilt`). The settings only set uniforms afterwards (`scReflOn`, `scDetail`, …).
-    Check: `scGraphics.reflect.state()` (`found`, `injected` = programs that got the code,
-    `captured` = probe faces drawn), and the facade programs in `renderer.info.programs` have the
-    `sc*` uniforms. `scGraphics.reflect.U.scReflShow.value = 1` shows only the reflections.
+  - Both are code in the app's facade shader, put there through the core's shader hook
+    (`onShader('facade', …)`, `scripts.md` → "Shared shader hooks"): `PARS`, `NORMAL` (normal
+    slot, after the textures' part: the relief starts from `scNormalW`), `W_LIGHT`, and `INTERIOR`
+    + `REFLECT` (out slot). The settings only set uniforms (`scReflOn`, `scDetail`, …).
+    Check: `scGraphics.reflect.state()` (the core's `shaderState()` plus `captured` = probe faces
+    drawn), and the facade programs in `renderer.info.programs` have the `sc*` uniforms.
+    `scGraphics.reflect.U.scReflShow.value = 1` shows only the reflections.
   - Pane mask: the window texture (128², `ym()` in the bundle) has its glass at
     `fract(uv)` 0.43…0.625 × 0.25…0.805 – the same box the app's lit-windows code uses; frame
     0.352…0.648 × 0.219…0.89, sill 0.328…0.672 × 0.172…0.227. Wall tangent (where `u` grows) is
@@ -113,19 +109,10 @@
     missing): before, a late shadow map meant no borrow and silently no reflections.
   - Reflection levels (`REFL_SIZES`, `REFL_FACES`): Laag 96 px faces every other frame, Hoog
     192 px every frame, Ultra 320 px two faces a frame (the whole probe every 3 frames).
-  - **The rest of the world** (all other Lambert materials): the app's `lf()` puts one
-    `onBeforeCompile` (the night lights, `cf()`) on `MeshLambertMaterial.prototype`. `wrapWorld`
-    wraps that prototype function once (marker `__scWorld`; checked every 10th render because the
-    app sets it again when the view is rebuilt) and recompiles materials already compiled with it.
-    The program cache key is that function's text, the same for every material, so the injected
-    code is the same everywhere and differs only by uniforms (shared `U`, plus `scSway` per
-    material in `userData.scSwayU`). Materials with an `onBeforeCompile` of their own that still
-    call `cf()` (the ground: `waterMask`; the billboard) are found by `scanScene` (a few times at the
-    start, then every 120 frames) and wrapped one by one with key `<old key>+scWorld`; keys starting
-    `facade` or `sc-` are skipped. `injectWorld` leaves any shader without `vNightPos` alone.
-    `state()`: `world`, `worldInjected`, `ownWrapped`, `swayMats`.
-    What goes in (chunks `W_PARS`, `W_LIGHT` after `lights_fragment_end`, `W_OUT` before
-    `opaque_fragment`, `W_SWAY` after `begin_vertex`):
+  - **The rest of the world** (all other Lambert materials, the core's `'world'` family): the code
+    is the same everywhere and differs only by uniforms (shared `U`, plus `scSway` per material in
+    `userData.scSwayU`; graphics' `scanScene` gives the instanced crowns theirs, `state().swayMats`).
+    What goes in (`W_PARS`, `W_LIGHT` in the light slot, `W_OUT` in the out slot, `W_SWAY` in vbegin):
     cloud shadows (2-layer value noise in world xz, drifting; only `directDiffuse`, i.e. sunlit
     parts), light from the ground (upward-facing irradiance tinted `BOUNCE_GROUND` on walls, fading
     with height), water (the only material with define `NO_SNOW`: rippled normal, Fresnel mix with the

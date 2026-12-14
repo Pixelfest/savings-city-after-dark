@@ -13,5 +13,6 @@ Add new findings to the matching file, briefly, and keep it current.
 | [`weapons.md`](docs/context/weapons.md) | work on a walk-mode weapon: weapon slots, AK-47, car parts, skinner, yuletide, black hole, cryo, balloon, C4 |
 | [`disasters.md`](docs/context/disasters.md) | work on meteors, aliens or the snap |
 | [`landmarks.md`](docs/context/landmarks.md) | work on public buildings, chains, petrol pumps, or the services script (visitors, ambulances, fire engines) |
+| [`textures.md`](docs/context/textures.md) | work on the pixel-art windows: designs, grid remap, glass and bars, the building map |
 | [`time-and-light.md`](docs/context/time-and-light.md) | touch the clock, seasons, daylight, night lights, lights out, AO, explosion lights |
 | [`testing.md`](docs/context/testing.md) | test anything: the local runner, the test cities, the in-app browser, test hooks, the clip check |

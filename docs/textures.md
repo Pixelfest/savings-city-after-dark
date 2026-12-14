@@ -1,8 +1,10 @@
 # Textures for the city – implementation plan
 
-A proposal: nothing here is in the scripts yet. It says what realistic textures for everything in
-the city would take, how they fit in the way the app draws, and in which steps to build them. The
-example textures and preview renders are in [`docs/textures/`](textures/).
+The plan for realistic textures on everything in the city: what it takes, how it fits in the way
+the app draws, and in which steps to build it. Phase 0 (the core's shader hook) is in the
+scripts; of phase 1 only the window designs exist (`savings-city-textures.user.js`, how they work is
+in [`context/textures.md`](context/textures.md)): facade and roof materials were tried and dropped. The example textures and preview renders are in
+[`docs/textures/`](textures/).
 
 ## Short answers
 
@@ -61,8 +63,9 @@ so they can be changed and regenerated. Normal maps are OpenGL style (green up).
 | `grass` | 2 × 2 | the ground |
 | `carpaint-flakes-normal` | 256², repeated ~12× per car | metallic flakes under the clear coat |
 
-1 tile = 20 m, so a brick tile is 0.044 × 0.025 tiles: from the top view it is far below a pixel.
-That is why every material has two scales (see "Distance").
+The script scales by the app's people (1 world unit ≈ 14 m), so a brick tile is about 0.06 × 0.03
+units: from the top view it is far below a pixel. That is why every material has two scales (see
+"Distance").
 
 ## How it fits in the app
 
@@ -99,11 +102,13 @@ its facade relief. Two scripts each wrapping the same `onBeforeCompile` would fi
 - **Fallback, if it does not:** bake the same textures on the GPU at load (one render pass per map,
   the noise of `generate-textures.py` ported to GLSL). Less work to ship, more work to make look
   the same.
-- **Packing:** atlas A = albedo (RGB), atlas B = normal XY + roughness + height. Two samplers for
-  everything (WebGL2 gives 16 per shader, the app and graphics already use several). Tiles get
-  8 px of padding, wrapping is done in the shader (`fract`) and sampled with `textureGrad` on the
-  unwrapped coordinates, so mipmaps don't break at the seams. 9 materials at 512² → two 2048²
-  atlases ≈ 42 MB on the GPU with mipmaps; the Laag setting uses 256² tiles (≈ 11 MB).
+- **Packing:** sheet A = albedo (RGB), sheet B = normal XY + roughness (height comes as its own
+  file with parallax, phase 7), laid out at load into two atlases. Two samplers for everything
+  (WebGL2 gives 16 per shader, the app and graphics already use several). Pixel art at 1 px per
+  cm, each tile padded with copies of itself, wrapping in the shader (`fract`) and sampled with
+  `textureGrad` on the unwrapped coordinates, so mipmaps don't break at the seams. 15 materials →
+  two 2048 × 1240 atlases ≈ 27 MB on the GPU with mipmaps. The rules:
+  [`docs/context/textures.md`](context/textures.md).
 
 ### Which surface gets which material
 
@@ -148,8 +153,8 @@ uniform per material (like graphics' `scSway`) and a small table of the app's co
 The preview's top view shows the problem: repeated fine detail turns into moiré.
 
 - Mipmaps plus anisotropic filtering (the renderer's maximum).
-- Each material fades its fine detail by how many texels land on a pixel (`fwidth` of the texture
-  coordinate, as graphics' relief does): towards the tile's average colour, normal flat.
+- On Laag each material fades its fine detail by how many texels land on a pixel (towards the
+  tile's average colour, normal flat); on Hoog mipmaps alone carry it.
 - A large-scale variation on top (value noise in world space, metres to tens of metres) and per
   building (hash), so the top view gets stains, weathering and different bricks instead of tiling.
 - Result: from the top the city keeps its clean toy look with subtle material colour; the detail
@@ -174,8 +179,8 @@ then by you in your own browser.
 
 | # | Phase | What you get | Sessions |
 |---|---|---|---|
-| 0 | Shader hook in the core, graphics moved onto it; texture loading (atlas, CSP check, fallback decision); setting "Texturen" (Uit / Laag / Hoog / Ultra) | nothing visible changes – graphics keeps working | 2 |
-| 1 | Facades: brick / concrete / plaster per building, frames and sills, flat roofs | textured buildings | 2 |
+| 0 | Shader hook in the core, graphics moved onto it | done | 2 |
+| 1 | Facades: brick / concrete / plaster per building, flat roofs (frames and sills keep the app's look) | only the pixel-art window designs are in; the materials were dropped | 2 |
 | 2 | Gable roofs, base slabs, kerbs | roof tiles, concrete | 1 |
 | 3 | Streets and ground: asphalt, paving, grass, working with wet streets, snow, night | textured streets | 1–2 |
 | 4 | Cars: paint with flakes and clear coat, glass, rubber, lights; rounded body edges | shiny cars | 1–2 |
@@ -186,15 +191,16 @@ then by you in your own browser.
 Docs: a `docs/context/textures.md` with the rules (projection, material ids, slots), this plan
 deleted when it is done.
 
-## What decides the result (your call)
+## Decided
 
-- **Style:** realistic (as in the previews) or keeping more of the app's bright toy colours. The
-  textures can be tinted by the app's own colour per building – what the previews do – or replace it.
-- **Which buildings are brick:** by the app's colour, by height (high = concrete/glass offices) or
-  random per building.
-- **Target hardware:** if the city has to run smoothly on a laptop's integrated GPU, Laag becomes
-  the default and parallax stays in Ultra.
-- **Repo size:** the atlases add about 4 MB to the repository (and a one-time download per version).
+- **Windows:** six pixel-art designs at real size (a pixel per cm, never wider than 3 : 2), a hash
+  per building with weights by height, plus frame colour and windows per bay; the glass stays the
+  app's. Setting "Pixelramen" (Uit / Laag / Hoog).
+- **Facade and roof materials:** tried (pixel-art tiles from two sheets, tinted by the app's colour)
+  and dropped by the user; the text above is the plan if they come back.
+
+Still open: **target hardware** – if the city has to run smoothly on a laptop's integrated GPU, Laag
+becomes the default and parallax stays in Ultra.
 
 ## Regenerating the examples
 

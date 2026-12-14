@@ -23,8 +23,9 @@
 | landmarks | builds public buildings as fake projects (`userData.projectId` `sc-landmark:<kind>:<x>,<y>,<facing>`) that buildings, walk mode and the nuke handle like the app's; reads `scCore.view()` (`placed`, `roads`, `water`, `context.paving` / `parking`, `greenery`), `scBuildings.covers` / `isSolid` / `state`, `scAutoLayout.park` (the city park's lot); `window.scLandmarks` = `{ list, plan, refresh, only, pumps, boom, burning, walks }` (`walks()`: the parks' paths for strollers, see people.md) |
 | snap | `scResidents.people` / `skin(p, 'dust')` / `alarm` / `screamAt`, `scCops.officers()` / `skin(i, 'dust')`, `scCore.onFrame` / `audio` / `out`; Rampen entry `snap`; `window.scSnap` test hooks |
 | services | `scLandmarks.sites()` / `vehicle()`, `scResidents.casualties` / `collect` / `visit` / `visitNear` / `visiting` / `addRunner`, `scWalk.addTarget` / `impact`, `scCore.onCity` / `traffic` / `bits` / `smoke` / `audio`; listens to `sc:car-exploded`, `sc:pump-exploded`, `sc:blast`; `window.scServices` (see landmarks.md) |
-| mountains | one `Mesh` (`name 'sc-mountains'`, `raycast` a no-op, Lambert with cache key `sc-mountains`, so graphics leaves it alone) added to `scCore.scene`; city bounds from `scCore.view()` (`placed`, `roads`, `water` + the welcome sign); `window.scMountains` = `{ heightAt(x, z), bounds, mesh, rebuild() }`. Walk mode reads `heightAt`: `blocked(x, z)` is true where it's over 0.05 (so cops, drive, cryo, … stop there too), flying needs `eye > heightAt + 0.05`, and the eye stays 0.1 above the slope |
+| mountains | one `Mesh` (`name 'sc-mountains'`, `raycast` a no-op, Lambert with cache key `sc-mountains`, so the core's shader hook leaves it alone) added to `scCore.scene`; city bounds from `scCore.view()` (`placed`, `roads`, `water` + the welcome sign); `window.scMountains` = `{ heightAt(x, z), bounds, mesh, rebuild() }`. Walk mode reads `heightAt`: `blocked(x, z)` is true where it's over 0.05 (so cops, drive, cryo, … stop there too), flying needs `eye > heightAt + 0.05`, and the eye stays 0.1 above the slope |
 | nuke | plans its own ruins and flight with `scBuildings.geometry` + `chunkSet` + `launch`; claims the buildings it cuts (`claim`) at the flash; `blastWave` for buildings already in chunks |
+| textures (the pixel windows) | a facade part on the core's shader hook (order 10, before graphics); `window.scTextures` = `{ U, state() }` (see `textures.md`) |
 | car tyres | patches `BufferGeometry.translate` (route 1) and repairs car models in the scene (route 2) |
 
 Events: `window.dispatchEvent(new Event('sc:geometry-changed'))` after changing buildings, so walk
@@ -174,6 +175,33 @@ radius every frame makes the toll rise for good.
 - GPU uploads: use `attribute.addUpdateRange(...)` + `needsUpdate`, **never `clearUpdateRanges()`
   before adding** (if a frame isn't rendered in between, earlier changes are lost).
 
+## Shared shader hooks
+
+`scCore.onShader(family, part)` puts a script's GLSL into the app's Lambert shaders; the core does
+the wrapping once, so two scripts never wrap the same `onBeforeCompile`. Slots and the part's
+fields are in the core's comment ("shared shader hooks"); parts run by `order` (textures 10,
+graphics 50). Register in `whenCore`, at page start: the code must be in before the first compile.
+A part added later makes the core rebuild (facade materials disposed, world materials recompiled).
+- `'facade'`: the app's facade material (`onBeforeCompile` = the app's, cache key `'facade'`; found
+  by `isFacade` every 10th render of the scene until found, then wrapped; `facadeMaterial()`).
+  Every facade material (core's `darkFacade` clones, buildings' `facade+scPieces`) wraps that
+  function, so they share the code. Compiled before it was found (Firefox): every material whose key
+  starts with `facade` is disposed, releasing the program; the next draw compiles it through the
+  wrapper (`shaderState().rebuilt`). Needs `vFacadeNormal` and `vNightPos`.
+- `'world'`: the app's `lf()` puts one `onBeforeCompile` (the night lights, `cf()`) on
+  `MeshLambertMaterial.prototype`; it is wrapped once (marker `__scWorld`; checked every 10th render:
+  the app sets it again when the view is rebuilt). Its program key is the function's text, so the
+  wrapper's `toString` carries a version (a late part gives new programs) and the code is the same
+  for every material. Materials with an `onBeforeCompile` of their own that still call `cf()` (the
+  ground `waterMask`, the billboard) are wrapped one by one (a few scans at the start, then every 120
+  renders) with key `<old key>+scWorld<version>`; keys starting `facade` or `sc-` are skipped.
+  Shaders without `vNightPos` (our unlit materials) are left alone.
+- Shared fragment globals: `scNormalW` (world-space normal; parts that perturb it also set `normal`)
+  and `scRough`. A part's `need` lists strings the shader must contain (the textures need the app's
+  `facadeTexel`), else it is left out.
+- `scCore.shaderState()`: `found`, `injected` (facade programs), `world`, `worldInjected`,
+  `worldRecompiled`, `ownWrapped`, `rebuilt`, `parts`.
+
 ## Shader warm-up and sound
 
 `scCore.warm(fn(K) → objects | null)`: what a script draws later; null = not ready, asked again
@@ -214,4 +242,4 @@ flake), `spin` (rad/s; 0 none), `flutter` (0…1: sways and drifts with the wind
   takes a plain array), then lensing in view space: a point behind the centre (−z) is pushed
   out across the line of sight to θ' = (θ + √(θ² + 4E²)) / 2, E = `DISK_LENS` × r; and Doppler
   (`vColor` × 1 + 0.7·dot(orbit direction, towards the camera)). The material chains the core's
-  unlit `onBeforeCompile` and has its own cache key (`sc-blackhole-disk|…`; graphics skips `sc-` keys).
+  unlit `onBeforeCompile` and has its own cache key (`sc-blackhole-disk|…`; the core's shader hook skips `sc-` keys).

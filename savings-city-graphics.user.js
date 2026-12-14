@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.15
+// @version      1.16
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -715,9 +715,8 @@
   // glass set back, each pane tilted a little so reflections break up window by window). Computed
   // in the shader from the window texture's layout – no normal-map texture, a few dozen
   // instructions per pixel; faded out where a window is only a few pixels wide (it would shimmer).
-  // Both are injected into the app's facade shader. All facade materials share its program
-  // ('facade'), so this has to happen before it is first compiled: the material is found and
-  // wrapped in the first render that has it, and the settings only change uniforms after that.
+  // Both go into the app's facade shader through the core's shader hook (registered at page start,
+  // before the program is first compiled); the settings only change uniforms after that.
   const reflect = (() => {
     const FACES = [                // [forward, up] per probe face; atlas tile i = column i % 3, row floor(i / 3)
       [[1, 0, 0], [0, 1, 0]], [[-1, 0, 0], [0, 1, 0]],
@@ -770,8 +769,8 @@
     const lin = (hex) => { const n = parseInt(String(hex).slice(1), 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255].map((c) => Math.pow(c / 255, 2.2)); };
     const ZEN = lin(SKY_ZENITH), NH = lin(SKY_NIGHT_HORIZON), NZ = lin(SKY_NIGHT_ZENITH);
     let clearCol = null;
-    let mat = null, late = false, injected = 0, cam = null, atlas = null, size = 0, face = 0, captured = 0;
-    let frame = 0, lastFrame = -1, searched = 0, failed = false, done = 0, slot = 0;
+    let mat = null, cam = null, atlas = null, size = 0, face = 0, captured = 0;
+    let frame = 0, lastFrame = -1, failed = false, done = 0, slot = 0;
     // which probe face to draw next: the four sideways ones (what walls mirror most) twice as often
     // as straight down, four times as often as the sky straight up
     const ORDER = [0, 4, 1, 5, 3, 0, 4, 1, 5, 2];
@@ -965,7 +964,7 @@
       }`;
     // before the lights: the pane mask (as the app's lit windows have it) and the relief's normal
     const NORMAL = `
-      vec3 scN = vFacadeNormal;
+      vec3 scN = scNormalW;                                          // the geometric normal, or the textured wall's
       float scPane = 0.0;
       if ( abs( vFacadeNormal.y ) < 0.5 ) {
         vec2 scC = fract( vMapUv );
@@ -985,8 +984,9 @@
           float scWall = scWallId( vFacadePos, vFacadeNormal, vColor.rgb );
           vec2 scTilt = fract( sin( vec2( dot( scWin, vec2( 127.1, 311.7 ) ), dot( scWin, vec2( 269.5, 183.3 ) ) ) + scWall * 1.731 ) * 43758.5453 ) - 0.5;
           // a window bay is about 0.5 wide, a storey 0.22 high (uv units → world units)
-          scN = normalize( vFacadeNormal - scT * ( scG.x / 0.5 ) - vec3( 0.0, scG.y / 0.22, 0.0 )
+          scN = normalize( scN - scT * ( scG.x / 0.5 ) - vec3( 0.0, scG.y / 0.22, 0.0 )
                            + ( scT * scTilt.x + vec3( 0.0, scTilt.y, 0.0 ) ) * ${(PANE_TILT * 2).toFixed(3)} * scPane * scDetail );
+          scNormalW = scN;
           normal = normalize( ( viewMatrix * vec4( scN, 0.0 ) ).xyz );
         }
         // Livelier windows at night. First undo exactly what the app's lit-windows code just did (the
@@ -1153,134 +1153,35 @@
       }
       #endif`;
 
-    function wrap(m, r) {
-      mat = m;
-      const p = r && r.properties && r.properties.get(m);
-      late = !!(p && p.currentProgram);
-      const compile = m.onBeforeCompile;
-      m.onBeforeCompile = function (sh, rr) {
-        compile.call(this, sh, rr);
-        const f = sh.fragmentShader;
-        if (!f.includes('vFacadeNormal') || !f.includes('vNightPos') || !f.includes('#include <lights_lambert_fragment>')
-          || !f.includes('#include <lights_fragment_end>') || !f.includes('#include <opaque_fragment>')) {
-          console.warn('[graphics] facade shader changed: no window reflections or relief');
-          return;
-        }
-        Object.assign(sh.uniforms, U);
-        sh.fragmentShader = f
-          .replace('#include <common>', `#include <common>\n${PARS}`)
-          .replace('#include <lights_lambert_fragment>', `${NORMAL}\n#include <lights_lambert_fragment>`)
-          .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${W_LIGHT}`)
-          .replace('#include <opaque_fragment>', `${INTERIOR}\n${REFLECT}\n#include <opaque_fragment>`);
-        injected++;
-      };
+    // The code goes into the app's shaders through the core's shader hook (core.onShader): the facade
+    // program gets the pane mask, relief, night windows, rooms and the mirror; every other Lambert
+    // material (the world) cloud shadows, bounce light, water, wet streets and swaying crowns. The
+    // world's program key is the same for all its materials, so its code is too: only uniforms
+    // differ (shared ones from U, scSway per material).
+    function register(core) {
+      core.onShader('facade', { id: 'graphics', order: 50, uniforms: U, pars: PARS, normal: NORMAL, light: W_LIGHT, out: `${INTERIOR}\n${REFLECT}` });
+      core.onShader('world', { id: 'graphics', order: 50,
+        uniforms: (m) => Object.assign({}, U, { scSway: (m.userData.scSwayU = m.userData.scSwayU || { value: 0 }) }),
+        vpars: 'uniform float scSway, scTime;', vbegin: W_SWAY, pars: W_PARS, light: W_LIGHT, out: W_OUT });
     }
-
-    // Every other surface: the app gives all its Lambert materials one onBeforeCompile on the class'
-    // prototype (lf(): the night lights). That one is wrapped, so the same code goes into all of
-    // them – the program cache key is that function's text, the same for all, so the code must be
-    // the same for all and only uniforms differ (shared ones from U, and scSway per material).
-    // Materials with their own onBeforeCompile (the facade, the core's unlit class) are left alone.
-    // Done on a render of the scene (after the app's lf(), before most materials are compiled);
-    // those already compiled are compiled again once. Checked again now and then: the app sets the
-    // prototype's function again when the city view is rebuilt.
-    let worldProto = null, worldInjected = 0, worldRecompiled = 0;
-    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
     const mats = (o) => (!o.material ? [] : Array.isArray(o.material) ? o.material : [o.material]);
-    function injectWorld(sh, m) {
-      const f = sh.fragmentShader;
-      if (!f.includes('vNightPos') || !f.includes('#include <lights_fragment_end>') || !f.includes('#include <opaque_fragment>')
-        || !sh.vertexShader.includes('#include <begin_vertex>')) return;
-      Object.assign(sh.uniforms, U);                                // shared objects: the probe swap during a capture reaches them too
-      sh.uniforms.scSway = (m.userData.scSwayU = m.userData.scSwayU || { value: 0 });
-      sh.vertexShader = sh.vertexShader
-        .replace('#include <common>', '#include <common>\nuniform float scSway, scTime;')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n${W_SWAY}`);
-      sh.fragmentShader = f
-        .replace('#include <common>', `#include <common>\n${W_PARS}`)
-        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>\n${W_LIGHT}`)
-        .replace('#include <opaque_fragment>', `${W_OUT}\n#include <opaque_fragment>`);
-      worldInjected++;
-    }
-    function wrapWorld(core) {
-      const K = core.classes(); if (!K || !core.scene) return;
-      // the prototype that holds the app's function (above a subclass like the core's unlit one; never Material's own)
-      let proto = K.Lambert.prototype;
-      while (proto && !own(proto, 'onBeforeCompile')) proto = Object.getPrototypeOf(proto);
-      if (!proto || own(proto, 'setValues')) return;               // the app hasn't set it (yet): that would be Material's
-      if (proto.onBeforeCompile.__scWorld) return;
-      const orig = proto.onBeforeCompile;
-      const fn = function (sh, r) { orig.call(this, sh, r); injectWorld(sh, this); };
-      fn.__scWorld = true;
-      proto.onBeforeCompile = fn;
-      worldProto = proto;
-      const r = core.renderer;
-      core.scene.traverse((o) => {
-        for (const m of mats(o)) {
-          if (own(m, 'onBeforeCompile') || m.onBeforeCompile !== fn) continue;
-          const p = r.properties.get(m);
-          if (p && p.currentProgram) { m.needsUpdate = true; worldRecompiled++; }
-        }
-      });
-    }
 
-    // Now and then through the scene:
-    // - the crowns of the trees on open land: instanced dodecahedrons (the app's trees and bushes);
-    // - Lambert materials with an onBeforeCompile of their own that still use the app's night code
-    //   (the ground, which cuts out the water): wrapped one by one, each with its own cache key
-    //   (its old key + '+scWorld'), so materials with different code never share a program.
-    //   Facade materials (key 'facade…') have their own injection; injectWorld skips any shader
-    //   without the night code (our scripts' unlit materials and the like).
-    //   The app sets the ground's function again when the water changes: wrapped again then.
+    // Now and then through the scene: the crowns of the trees on open land, instanced polyhedra
+    // (the app's trees and bushes), get their own sway uniform.
     const swayMats = new Set();
-    let ownCount = 0, scans = 0, lastScan = -1e9;
+    let scans = 0, lastScan = -1e9;
     function scanScene(core, s) {
-      const r = core.renderer;
       s.traverse((o) => {
-        const ms = mats(o);
-        if (o.isInstancedMesh && o.geometry && /hedronGeometry$/.test(o.geometry.type)) {
-          for (const m of ms) { m.userData.scSwayU = m.userData.scSwayU || { value: 0 }; swayMats.add(m); }
-        }
-        for (const m of ms) {
-          if (!m.isMeshLambertMaterial || !own(m, 'onBeforeCompile') || m.onBeforeCompile.__scWorld) continue;
-          const key = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : '';
-          if (/^facade|^sc-/.test(key)) continue;
-          const f = m.onBeforeCompile;
-          const fn = function (sh, rr) { f.call(this, sh, rr); injectWorld(sh, this); };
-          fn.__scWorld = true;
-          m.onBeforeCompile = fn;
-          m.customProgramCacheKey = () => key + '+scWorld';
-          const p = r.properties.get(m);
-          if (p && p.currentProgram) m.needsUpdate = true;
-          ownCount++;
-        }
+        if (!(o.isInstancedMesh && o.geometry && /hedronGeometry$/.test(o.geometry.type))) return;
+        for (const m of mats(o)) { m.userData.scSwayU = m.userData.scSwayU || { value: 0 }; swayMats.add(m); }
       });
     }
 
-    // find the facade material before it is first drawn (every 10th render of the scene until found)
+    // the facade material (the window texture's pixels are swapped for the "Ramen" setting)
     function find(core, s) {
-      if (s !== core.scene) return false;
-      if (!worldProto || !worldProto.onBeforeCompile.__scWorld) { if (searched % 10 === 0) wrapWorld(core); }
-      if (mat || (searched++ % 10)) return false;
-      s.traverse((o) => {
-        if (mat || !o.material) return;
-        for (const m of mats(o)) if (!mat && core.isFacade(m)) wrap(m, core.renderer);
-      });
-      if (mat && late) rebuild(s);
+      if (s !== core.scene || mat) return false;
+      if (core.facadeMaterial) mat = core.facadeMaterial();
       return false;
-    }
-
-    // Found too late (Firefox can draw the city before this script's first look): the 'facade'
-    // program was compiled without our code, and every facade material shares it by its cache key.
-    // Disposing all of them releases it; the next draw compiles it again, now through our wrapper.
-    // (Broken pieces have keys of their own: they had our code all along.)
-    let rebuilt = 0;
-    function rebuild(s) {
-      const seen = new Set();
-      s.traverse((o) => { for (const m of mats(o)) if (!seen.has(m) && m.customProgramCacheKey && m.customProgramCacheKey() === 'facade') seen.add(m); });
-      for (const m of seen) m.dispose();
-      rebuilt = seen.size; late = false;
-      console.info(`[graphics] the facade shader was compiled before this script saw it: rebuilt for ${rebuilt} materials`);
     }
 
     function makeCamera(r) {
@@ -1385,7 +1286,7 @@
       lastFrame = frame;
       update(core, s, c, S);
       const level = S.get('reflections');
-      if (!level || !mat || late || failed) { U.scReflOn.value = 0; return false; }
+      if (!level || !mat || failed) { U.scReflOn.value = 0; return false; }
       if (!post.RT && frame % 30 === 0) {                          // borrow the render target class from the sun's shadow map ourselves
         let L = null;
         s.traverse((o) => { if (!L && o.isDirectionalLight && o.shadow && o.shadow.map) L = o; });
@@ -1455,10 +1356,10 @@
     }
 
     return {
-      U, find, capture, tick: () => { frame++; },
+      U, find, register, capture, tick: () => { frame++; },
       // for testing: state() shows whether the shaders got the code; U.scReflShow.value = 1 shows only the window reflections
-      state: () => ({ found: !!mat, late, rebuilt, injected, borrowed: !!post.RT, captured, size, failed,
-        world: !!(worldProto && worldProto.onBeforeCompile.__scWorld), worldInjected, worldRecompiled, ownWrapped: ownCount, swayMats: swayMats.size,
+      state: () => ({ ...(window.scCore && window.scCore.shaderState ? window.scCore.shaderState() : {}), borrowed: !!post.RT, captured, size, failed,
+        swayMats: swayMats.size,
         shadowMap: sun && sun.shadow ? sun.shadow.mapSize.x : 0 }),
       get atlas() { return atlas; },
     };
@@ -1650,6 +1551,7 @@
     applyClock(S);
     haze.define(S);
     core.onRenderer((r) => setupRenderer(core, r, S));
+    reflect.register(core);
     core.onRender((s) => reflect.find(core, s));
     core.onFrame(() => reflect.tick());
     core.onFrame((dt) => blastLight.frame(core, S, dt || 0));

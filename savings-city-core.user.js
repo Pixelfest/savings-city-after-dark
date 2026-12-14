@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.16
+// @version      1.17
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -32,6 +32,9 @@
  *   translate/rotateY there). Registered after it was found: called right away.
  * - app(): the app's own helpers (a Promise), found by the shape of their code – see findHelpers.
  * - classes(): three.js constructors borrowed from objects in the scene (there is no global THREE).
+ * - onShader('facade' | 'world', part): GLSL for the app's facade program and for every other
+ *   Lambert material, put in named slots in a fixed order (see "shared shader hooks" below);
+ *   shaderState() says what got it, facadeMaterial() is the app's facade material.
  * - city / onCity(fn): the /api/city data the app reads (every Response.json() is watched).
  * - traffic(): the app's list of traffic cars, revealed by its traffic.cars.forEach(...) call.
  *   No car drives faster than MAX_KMH (fleeing, on a call, on the highway): each car's speed is
@@ -116,6 +119,7 @@
       // the app's camera: the view's own once it's found (the app also draws the scene with other
       // orthographic cameras, e.g. the night map's top-down pass of what blocks the lamps' light)
       if (s && s.isScene && c && c.isOrthographicCamera && (!scene || s === scene)) { scene = s; camera = view && view.camera && view.camera.isOrthographicCamera ? view.camera : c; }
+      if (s && s === scene) { try { shaderFind(s); } catch (e) { console.warn('[core] shaders', e); } }
       for (const fn of renderFns) {
         let done = false;
         try { done = fn(s, c, render); } catch (e) { console.warn('[core] render', e); }
@@ -835,7 +839,7 @@
   // column of the tab their `tab` names (or the last tab).
   const SETTINGS_TABS = [
     ['Graphics', [
-      [['Beeld', ['pixel', 'shadows', 'sharpShadows', 'reflections', 'relief', 'windows', 'glints', 'ao', 'outlines', 'lens', 'tiltShift']],
+      [['Beeld', ['pixel', 'shadows', 'sharpShadows', 'textures', 'reflections', 'relief', 'windows', 'glints', 'ao', 'outlines', 'lens', 'tiltShift']],
        ['Licht', ['nightWindows', 'bloom', 'bounce', 'clouds', 'shafts']]],
       [['Tijd en seizoen', ['winter', 'daynight']],
        ['Natuur en weer', ['sway', 'wetStreets', 'waterMirror']],
@@ -1243,6 +1247,157 @@
   // the building (group with userData.projectId) an object belongs to, or null
   function projectOf(o) { for (let p = o; p; p = p.parent) if (p.userData && p.userData.projectId !== undefined) return p; return null; }
 
+  // ---------- shared shader hooks: the facade program and the rest of the world ----------
+  // Scripts add GLSL to the app's Lambert shaders through onShader(family, part); the core wraps
+  // the shaders once and puts every part's code into named slots, sorted by `order` (then by
+  // registration), so scripts never wrap the same onBeforeCompile twice.
+  //   family 'facade': the facade program (key 'facade'; also the dark clones and broken pieces,
+  //     which wrap its onBeforeCompile). 'world': every other Lambert material that has the app's
+  //     night code (vNightPos): the prototype's onBeforeCompile, and materials with one of their own.
+  //   part = { id, order, uniforms: {…} | (material) → {…}, need: [strings the fragment shader must
+  //   contain, else the part is left out], and code per slot }:
+  //     vpars / vbegin / vproject: vertex, after common / begin_vertex / project_vertex;
+  //     pars: fragment, after common; begin: first line of the fragment's main (before the app's
+  //     code: may #define over its names); albedo: before alphamap_fragment (diffuseColor is final);
+  //     normal: before lights_lambert_fragment; light: after lights_fragment_end;
+  //     out: before opaque_fragment.
+  //   Shared fragment globals: scNormalW (world-space shading normal; set to the geometric normal
+  //   at the start of the normal slot – parts perturb it and set `normal` from it) and scRough
+  //   (1.0 at the start of the albedo slot).
+  // Register at page start (whenCore): a part added after the programs were compiled forces a
+  // rebuild of every facade and world program.
+  const SHADER_ANCHORS = {
+    vpars: ['v', '#include <common>', 'after'], vbegin: ['v', '#include <begin_vertex>', 'after'], vproject: ['v', '#include <project_vertex>', 'after'],
+    pars: ['f', '#include <common>', 'after'], begin: ['f', 'void main() {', 'after'], albedo: ['f', '#include <alphamap_fragment>', 'before'], normal: ['f', '#include <lights_lambert_fragment>', 'before'],
+    light: ['f', '#include <lights_fragment_end>', 'after'], out: ['f', '#include <opaque_fragment>', 'before'],
+  };
+  const shaderParts = { facade: [], world: [] };
+  let shaderSeq = 0, worldVer = 0, shaderSearched = 0, shaderWarned = false;
+  const sh$ = { facade: null, late: false, rebuilt: 0, injected: 0, worldProto: null, worldFn: null, worldInjected: 0, worldRecompiled: 0, ownWrapped: 0, scans: 0, lastScan: -1e9, frame: 0 };
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const matsOf = (o) => (!o.material ? [] : Array.isArray(o.material) ? o.material : [o.material]);
+  function onShader(family, part) {
+    const list = shaderParts[family];
+    if (!list || !part) return;
+    list.push(Object.assign({ order: 50, seq: shaderSeq++ }, part));
+    list.sort((a, b) => a.order - b.order || a.seq - b.seq);
+    if (family === 'world') worldVer++;
+    // added after the first compile: build the programs again with it
+    if (family === 'facade' && sh$.injected && scene) shaderRebuild(scene);
+    if (family === 'world' && sh$.worldInjected && scene) shaderRefreshWorld();
+  }
+  function shaderInject(family, sh, m) {
+    const f = sh.fragmentShader, v = sh.vertexShader;
+    const need = family === 'facade' ? ['vFacadeNormal', 'vNightPos'] : ['vNightPos'];
+    const missing = need.find((x) => !f.includes(x)) || Object.values(SHADER_ANCHORS).find(([w, a]) => !(w === 'v' ? v : f).includes(a));
+    if (missing) {
+      if (family === 'facade' && !shaderWarned) { shaderWarned = true; console.warn('[core] facade shader changed (no ' + (missing[1] || missing) + '): no shader parts'); }
+      return false;
+    }
+    const code = {};
+    for (const k of Object.keys(SHADER_ANCHORS)) code[k] = '';
+    code.pars = '\nvec3 scNormalW;\nfloat scRough;\n';
+    code.albedo = '\nscRough = 1.0;\n';
+    code.normal = family === 'facade' ? '\nscNormalW = normalize( vFacadeNormal );\n' : '\nscNormalW = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );\n';
+    for (const p of shaderParts[family]) {
+      if (p.need && p.need.some((x) => !f.includes(x))) continue;   // the app's code it builds on isn't there
+      const u = typeof p.uniforms === 'function' ? p.uniforms(m) : p.uniforms;
+      if (u) Object.assign(sh.uniforms, u);
+      for (const k of Object.keys(SHADER_ANCHORS)) if (p[k]) code[k] += `\n// ${p.id || 'part'}\n${p[k]}\n`;
+    }
+    let vv = v, ff = f;
+    for (const [k, [w, a, where]] of Object.entries(SHADER_ANCHORS)) {
+      if (!code[k]) continue;
+      const rep = where === 'after' ? `${a}\n${code[k]}` : `${code[k]}\n${a}`;
+      if (w === 'v') vv = vv.replace(a, rep); else ff = ff.replace(a, rep);
+    }
+    sh.vertexShader = vv; sh.fragmentShader = ff;
+    return true;
+  }
+  // the facade: wrapped before its first compile (found by a look through the scene every 10th render)
+  function shaderWrapFacade(m) {
+    sh$.facade = m;
+    const p = renderer && renderer.properties && renderer.properties.get(m);
+    sh$.late = !!(p && p.currentProgram);
+    const compile = m.onBeforeCompile;
+    m.onBeforeCompile = function (sh, r) {
+      compile.call(this, sh, r);
+      if (shaderInject('facade', sh, this)) sh$.injected++;
+    };
+  }
+  // Compiled before we saw it (Firefox can draw the city first), or a part came late: every facade
+  // material shares the program by its key ('facade'). Disposing them all releases it; the next draw
+  // compiles it again through the wrapper. Broken pieces have keys of their own ('facade+…').
+  function shaderRebuild(s) {
+    const seen = new Set();
+    s.traverse((o) => { for (const m of matsOf(o)) if (!seen.has(m) && typeof m.customProgramCacheKey === 'function' && /^facade/.test(m.customProgramCacheKey())) seen.add(m); });
+    for (const m of seen) m.dispose();
+    sh$.rebuilt += seen.size; sh$.late = false;
+    console.info(`[core] facade shader built again for ${seen.size} materials`);
+  }
+  // The app gives all its Lambert materials one onBeforeCompile on the class' prototype (the night
+  // lights). That one is wrapped; its program cache key is the function's text, so the wrapper's
+  // text carries a version: a part added later gives new programs.
+  function shaderWrapWorld() {
+    if (!classes() || !scene) return;
+    let proto = K.Lambert.prototype;
+    while (proto && !own(proto, 'onBeforeCompile')) proto = Object.getPrototypeOf(proto);
+    if (!proto || own(proto, 'setValues')) return;               // the app hasn't set it (yet): that would be Material's
+    if (proto.onBeforeCompile.__scWorld) return;
+    const orig = proto.onBeforeCompile;
+    const fn = function (sh, r) { orig.call(this, sh, r); if (shaderInject('world', sh, this)) sh$.worldInjected++; };
+    fn.__scWorld = true;
+    fn.toString = () => `scWorld ${worldVer} ${orig.toString()}`;
+    proto.onBeforeCompile = fn;
+    sh$.worldProto = proto; sh$.worldFn = fn;
+    shaderRefreshWorld();
+  }
+  function shaderRefreshWorld() {
+    if (!scene || !renderer) return;
+    scene.traverse((o) => {
+      for (const m of matsOf(o)) {
+        if (!m.isMeshLambertMaterial || !(m.onBeforeCompile && m.onBeforeCompile.__scWorld)) continue;
+        const p = renderer.properties.get(m);
+        if (p && p.currentProgram) { m.needsUpdate = true; sh$.worldRecompiled++; }
+      }
+    });
+  }
+  // Lambert materials with an onBeforeCompile of their own that still call the app's night code (the
+  // ground, which cuts out the water; the billboard): wrapped one by one, key '<old key>+scWorld<v>'.
+  // Facade ('facade…') and our own ('sc-…') are skipped. The app sets the ground's function again
+  // when the water changes: wrapped again then.
+  function shaderScan(s) {
+    s.traverse((o) => {
+      for (const m of matsOf(o)) {
+        if (!m.isMeshLambertMaterial || !own(m, 'onBeforeCompile') || m.onBeforeCompile.__scWorld) continue;
+        const key = typeof m.customProgramCacheKey === 'function' ? m.customProgramCacheKey() : '';
+        if (/^facade|^sc-/.test(key)) continue;
+        const f = m.onBeforeCompile;
+        const fn = function (sh, rr) { f.call(this, sh, rr); if (shaderInject('world', sh, this)) sh$.worldInjected++; };
+        fn.__scWorld = true;
+        m.onBeforeCompile = fn;
+        m.customProgramCacheKey = () => key + '+scWorld' + worldVer;
+        const p = renderer.properties.get(m);
+        if (p && p.currentProgram) m.needsUpdate = true;
+        sh$.ownWrapped++;
+      }
+    });
+  }
+  function shaderFind(s) {
+    sh$.frame++;
+    if (!sh$.worldFn || !sh$.worldProto.onBeforeCompile.__scWorld) { if (shaderSearched % 10 === 0) shaderWrapWorld(); }
+    if (sh$.frame - sh$.lastScan >= (sh$.scans < 4 ? 15 : 120)) { sh$.lastScan = sh$.frame; sh$.scans++; shaderScan(s); }
+    if (sh$.facade || (shaderSearched++ % 10)) return;
+    s.traverse((o) => { if (!sh$.facade && o.material) for (const m of matsOf(o)) if (!sh$.facade && isFacade(m)) shaderWrapFacade(m); });
+    if (sh$.facade && sh$.late) shaderRebuild(s);
+  }
+  const shaderState = () => ({
+    found: !!sh$.facade, late: sh$.late, rebuilt: sh$.rebuilt, injected: sh$.injected,
+    world: !!(sh$.worldProto && sh$.worldProto.onBeforeCompile.__scWorld), worldInjected: sh$.worldInjected,
+    worldRecompiled: sh$.worldRecompiled, ownWrapped: sh$.ownWrapped,
+    parts: { facade: shaderParts.facade.map((p) => p.id), world: shaderParts.world.map((p) => p.id) },
+  });
+
   // ---------- lights out (destroyed buildings, broken street lamps) ----------
   // Most of the app's night light is not in the scene graph: the light pools under the street
   // lamps and the glow round every building are drawn into a "night map" (its own pass) from
@@ -1402,7 +1557,7 @@
     get cityVersion() { return cityVersion; },
     onCity(fn) { if (typeof fn === 'function') { cityFns.push(fn); if (city) try { fn(city); } catch (e) { console.warn('[core] city', e); } } },
     traffic: () => trafficCars,
-    maxSpeed: () => MAX_SPEED, out, audio, onAudio, noise, warm, compile: compileFor, warmStats: () => ({ ...warmStats, pending: warmFns.filter((w) => !w.done).length }), onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf,
+    maxSpeed: () => MAX_SPEED, out, audio, onAudio, noise, warm, compile: compileFor, warmStats: () => ({ ...warmStats, pending: warmFns.filter((w) => !w.done).length }), onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf, onShader, shaderState, facadeMaterial: () => sh$.facade,
     view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id),
     settings, detail, blood, openSettings, menu,
   };
