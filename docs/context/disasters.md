@@ -120,3 +120,29 @@
   ring overwrote crumbling figures in a full city). Per-piece state in one Float32Array; colours written straight into `instanceColor.array`.
 - `window.scSnap`: `start({ wind, share })`, `state` (`t`, `people`, `turnsLeft`, `killed`, pieces
   in `figure` / `loose` / `ground`, `maxDrift`), `wind`.
+
+## Giant worms
+
+- A 🪱 entry in the core's Rampen menu (`id: 'worms'`, order 28, label "Reuzenwormen"; clicking
+  again while active sends surviving worms into `leave`). Runs on `scCore.onFrame` (game time).
+- 3 worms (`WORMS`), radius 0.24–0.30 tiles, 38 articulated rings (`SEGMENTS`) plus a sculpted
+  Dune × Tremors head (dark gullet with two tooth rings, 3 hinged split beak-mandibles, inner
+  tongues). Body segments follow a dense 3D spine trail in a twist-free breach-plane frame; normal
+  rings and torn rim caps are two shared Lambert InstancedMeshes (`SNOW_COVER` `-0.50`).
+- Lifecycle: `approach` (underground from `START_DIST` outside the city box, pushing up an animated
+  earth mound, persistent raised furrows in `sc-worm-furrows`, quick dirt bits and short-lived dust)
+  → `roam` for `ROAM_TIME` (30 s), alternating `burrow` and `breach` arcs (each breach/dive stamps a
+  hole in `sc-worm-breaches`, bursts dirt/dust, shakes the camera and roars) → `leave` underground
+  out past `LEAVE_DIST`.
+- Destruction: targeted buildings are `prepare()`/`expect()`ed ahead of a breach and chewed with
+  `scBuildings.hit(bd, p, n, { radius, count: 2 })` (holes and rocket-like collapse); petrol pumps
+  and tankers within reach detonate via `scLandmarks.boom(i)`; cars are swallowed or blown up
+  (`scWalk.wreck` / `igniteCar`, plus `scServices.ignite`); people/officers are swallowed via
+  `skin(…, 'worm')` while nearby crowds flee (`alarm`, `avoid`); props/lamps knocked over; walking
+  player hurt on contact.
+- Rocket kill: worms register via `scWalk.addTarget` (bullets splash ichor without killing; live
+  worms also appear on `scWalk.addRadar`) and listen to `scCore.onDamage` for `source: 'rocket'`. A
+  rocket hit blows out 4 rings around the impact, caps both torn ends with charred/bloody rim rings,
+  triggers a fireball/gore burst and freezes the worm dead in place with a visible hole through its
+  body.
+- `window.scWorms`: `start(opts)`, `stop()`, `kill(i, at)`, `active`, `worms`, `stats`.
