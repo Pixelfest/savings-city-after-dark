@@ -92,6 +92,16 @@
     only to undo the app's glow.
   - Probe faces are drawn in `ORDER`: the four sideways faces twice as often as down, four times
     as often as up; reflections show once all six were drawn.
+  - A probe at the eye read as if everything were infinitely far grows what a window mirrors as you
+    walk away from it. So glass reads it box-projected (`scParallax`): the box is the walls around
+    the probe (`scReflBox`: walk mode's `rayBuildings` along ±x, ±z at the probe's height,
+    re-measured when the probe moves; without walk mode `REFL_STREET`), the street at the bottom,
+    open on top; glass outside the box keeps the plain direction.
+  - Far glass (`REFL_DETAIL`, by `fwidth(vMapUv)`) gets no probe detail – a few probe pixels per
+    window flicker, and every window catches the same far change at once – but `scEnvFar`: an
+    ambient cube of the probe's average colour per face (`avgRT`, 3×2 half-float pixels, a
+    full-screen pass over the atlas after each capture, blended in by `REFL_SETTLE`) and the sky
+    above. Only the facade uses these; water and wet streets read the probe plainly (`scEnv`).
   - Rooms behind the windows (`INTERIOR`, `scRoom`, uniform `scInterior`): interior mapping on the
     pane, after the lights and before the mirror. Room = one uv cell (bay × storey) × `ROOM_DEPTH`,
     in room space x = `fract(u)` along the wall tangent, y = `fract(v)`, z into the wall; furniture

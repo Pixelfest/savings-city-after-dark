@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.16
+// @version      1.17
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -53,7 +53,9 @@
  *   distortion; every sc:blast and every light burst kicks it up for a moment.
  * - Reflections in windows (Reflecties in ramen: off / low / high): a reflection probe – the scene
  *   drawn in six directions around the camera into a small 3×2 atlas, one face per frame – mirrored
- *   on the glass panes by Fresnel; where the probe sees nothing, a sky gradient. Costs one extra
+ *   on the glass panes by Fresnel; where the probe sees nothing, a sky gradient. Near windows read it
+ *   box-projected (the walls around the probe measured with walk mode's building ray), far ones
+ *   only its slowly settling average colour per face (no detail, no flicker). Costs one extra
  *   (small, culled) scene render per frame (Laag: every other frame). Needs the borrowed render
  *   target class (shadows on at load). See "window reflections" below.
  * - Relief on facades (Reliëf in gevels): per-pixel normals on walls (frames, sills, glass set back,
@@ -109,9 +111,14 @@
   // window reflections (a reflection probe) and window relief
   const REFL_SIZES = [0, 96, 192, 320];   // pixels per probe face for Uit / Laag / Hoog / Ultra
   const REFL_FACES = [0, 0.5, 1, 2];      // probe faces drawn per frame (Laag: one every other frame)
-  const REFL_F0 = 0.3;             // how much glass mirrors looking straight at it (coated glass; real clear glass ≈ 0.04)
-  const REFL_F0_ROOMS = 0.12;      // the same with rooms behind the windows (you look in, not at a mirror)
-  const REFL_MAX = 0.85;           // at most this much mirror (grazing angles)
+  const REFL_F0 = 0.22;            // how much glass mirrors looking straight at it (coated glass; real clear glass ≈ 0.04)
+  const REFL_F0_ROOMS = 0.09;      // the same with rooms behind the windows (you look in, not at a mirror)
+  const REFL_MAX = 0.65;           // at most this much mirror (grazing angles)
+  const REFL_STREET = 0.8;         // world units: the walls around the probe when they can't be measured (≈ 16 m)
+  const REFL_OPEN = 4;             // world units: no wall within this along an axis = open
+  const REFL_GROUND = 0.038;       // the street's height (the mirrored ray going down lands there)
+  const REFL_DETAIL = [0.015, 0.04]; // uv per pixel: the probe's detail fades into its average colours (a window 67 → 25 pixels wide)
+  const REFL_SETTLE = 0.12;        // share of a new probe average taken per update (far windows change slowly)
   const REFL_FAR = 60;             // world units the probe sees
   const REFL_HEIGHT = 0.6;         // world units: the probe's height seen from above (≈ 12 m, between the facades)
   const RELIEF_FADE = [0.012, 0.04]; // relief fades out between these uv per pixel (a window 80 → 25 pixels wide)
@@ -708,6 +715,8 @@
   // every other frame), so the probe follows the camera: in walk mode it sits at your eye, from
   // above on the street level under the middle of the view. The facade shader looks up the mirror
   // direction of the view in it on the glass panes, by Fresnel (more mirror at grazing angles).
+  // Near panes correct the direction for where the mirrored ray ends (scParallax); far panes fade
+  // to the average colour per face (scEnvFar), so a change far off doesn't flash in every window.
   // Screen-space reflections don't work for this view (the steep camera sees walls at an angle
   // where the mirrored ray leaves the screen at once) and ray tracing isn't something WebGL does
   // per frame for a whole city; a probe is how games do it.
@@ -732,6 +741,7 @@
       scNightWin: { value: 0 }, scCloud: { value: 0 }, scCloudCover: { value: 1 }, scCloudOff: { value: [0, 0] },
       scBounce: { value: 0 }, scGround: { value: [0, 0, 0] }, scWet: { value: 0 }, scWater: { value: 0 },
       scInterior: { value: 0 },
+      scReflPos: { value: [0, 0, 0] }, scReflBox: { value: [REFL_STREET, REFL_STREET, REFL_STREET, REFL_STREET] }, scReflAvg: { value: null }, scAvgOn: { value: 0 },
     };
     // The window texture: the app draws it (ym() in the bundle) on a 128² canvas with fillRect –
     // colour into rgb, a black/white copy into alpha (where the building's own colour shows) – and
@@ -770,6 +780,74 @@
     const ZEN = lin(SKY_ZENITH), NH = lin(SKY_NIGHT_HORIZON), NZ = lin(SKY_NIGHT_ZENITH);
     let clearCol = null;
     let mat = null, cam = null, atlas = null, size = 0, face = 0, captured = 0;
+    // the probe's average colour per face (3×2 pixels), for far windows: a full-screen pass over the
+    // atlas, blended into what was there by REFL_SETTLE (the first time in full)
+    let avgRT = null, avgMat = null, avgScene = null, avgFresh = true;
+    const AVG_U = { tAtlas: { value: null }, k: { value: 1 }, scSkyH: U.scSkyH, scSkyZ: U.scSkyZ };
+    const AVG_FRAG = `
+      uniform sampler2D tAtlas;
+      uniform float k;
+      uniform vec3 scSkyH, scSkyZ;
+      void main() {
+        vec2 tile = floor( gl_FragCoord.xy );
+        float f = tile.x + 3.0 * tile.y;
+        vec3 F = vec3( 0.0, 0.0, -1.0 ), Up = vec3( 0.0, 1.0, 0.0 );
+        if ( f < 0.5 ) F = vec3( 1.0, 0.0, 0.0 );
+        else if ( f < 1.5 ) F = vec3( -1.0, 0.0, 0.0 );
+        else if ( f < 2.5 ) { F = vec3( 0.0, 1.0, 0.0 ); Up = vec3( 0.0, 0.0, 1.0 ); }
+        else if ( f < 3.5 ) { F = vec3( 0.0, -1.0, 0.0 ); Up = vec3( 0.0, 0.0, -1.0 ); }
+        else if ( f < 4.5 ) F = vec3( 0.0, 0.0, 1.0 );
+        vec3 Rt = cross( F, Up ), sum = vec3( 0.0 );
+        for ( int i = 0; i < 12; i++ ) for ( int j = 0; j < 12; j++ ) {
+          vec2 uv = ( vec2( float( i ), float( j ) ) + 0.5 ) / 12.0;
+          vec3 d = normalize( F + Rt * ( uv.x * 2.0 - 1.0 ) + Up * ( uv.y * 2.0 - 1.0 ) );
+          vec3 sky = d.y > 0.0 ? mix( scSkyH, scSkyZ, smoothstep( 0.0, 0.7, d.y ) ) : scSkyH * 0.55;
+          vec4 hit = texture2D( tAtlas, ( tile + uv ) / vec2( 3.0, 2.0 ) );
+          sum += mix( sky, hit.rgb, hit.a );
+        }
+        gl_FragColor = vec4( sum / 144.0, k );
+      }`;
+    // the walls around the probe for the parallax: walk mode's building ray along ±x and ±z, now and
+    // then (when the probe moved); without walk mode the stand-in REFL_STREET
+    let boxAt = null;
+    function measureBox(x, y, z) {
+      const w = window.scWalk, B = U.scReflBox.value;
+      if (!w || !w.rayBuildings) { B.fill(REFL_STREET); return; }
+      if (boxAt && Math.hypot(x - boxAt[0], z - boxAt[1]) < 0.03 && frame - boxAt[2] < 30) return;
+      boxAt = [x, z, frame];
+      const o = { x, y, z };
+      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz], i) => {
+        const h = w.rayBuildings(o, { x: dx, y: 0, z: dz }, REFL_OPEN);
+        B[i] = h ? Math.max(0.05, h.t) : REFL_OPEN;
+      });
+    }
+    function avgSetup(core) {
+      if (avgMat) return true;
+      const K = core.classes();
+      if (!K) return false;
+      avgMat = new K.Basic({ color: 0xffffff });
+      avgMat.depthTest = avgMat.depthWrite = false;
+      avgMat.transparent = true; avgMat.blending = 1;             // NormalBlending: new × k + old × (1 − k)
+      avgMat.toneMapped = false;
+      avgMat.onBeforeCompile = (sh) => {
+        Object.assign(sh.uniforms, AVG_U);
+        sh.vertexShader = 'void main() { gl_Position = vec4( position.xy, 0.0, 1.0 ); }';
+        sh.fragmentShader = AVG_FRAG;
+      };
+      avgMat.customProgramCacheKey = () => 'sc-refl-avg';
+      const g = new K.Geometry();
+      g.setAttribute('position', new K.Attr(new Float32Array([-1, -1, 0, 3, -1, 0, -1, 3, 0]), 3));
+      const quad = new K.Mesh(g, avgMat);
+      quad.frustumCulled = false;
+      avgScene = new core.scene.constructor();
+      avgScene.add(quad);
+      return true;
+    }
+    whenCore((c) => c.warm && c.warm(() => {
+      if (!avgSetup(c)) return null;
+      if (c.camera && c.compile) c.compile(avgScene, c.camera);
+      return [];
+    }));
     let frame = 0, lastFrame = -1, failed = false, done = 0, slot = 0;
     // which probe face to draw next: the four sideways ones (what walls mirror most) twice as often
     // as straight down, four times as often as the sky straight up
@@ -798,13 +876,15 @@
         vec2 uv = clamp( vec2( dot( d, cross( F, Up ) ), dot( d, Up ) ) / dot( d, F ) * 0.5 + 0.5, scReflHalf, 1.0 - scReflHalf );
         return ( vec2( mod( face, 3.0 ), floor( face / 3.0 ) ) + uv ) / vec2( 3.0, 2.0 );
       }
-      // what a mirror sees in direction R: the probe, and the sky where the probe saw nothing (alpha 0)
-      vec3 scEnv( vec3 R ) {
-        vec3 sky = R.y > 0.0 ? mix( scSkyH, scSkyZ, smoothstep( 0.0, 0.7, R.y ) ) : scSkyH * 0.55;
+      vec3 scSky( vec3 R ) { return R.y > 0.0 ? mix( scSkyH, scSkyZ, smoothstep( 0.0, 0.7, R.y ) ) : scSkyH * 0.55; }
+      // what a mirror sees in direction R: the probe (looked up in direction L), and the sky where the probe saw nothing (alpha 0)
+      vec3 scEnvL( vec3 R, vec3 L ) {
+        vec3 sky = scSky( R );
         if ( scReflOn <= 0.0 ) return sky;
-        vec4 hit = texture2D( scReflMap, scAtlas( R ) );
+        vec4 hit = texture2D( scReflMap, scAtlas( L ) );
         return mix( sky, hit.rgb, hit.a );
       }
+      vec3 scEnv( vec3 R ) { return scEnvL( R, R ); }
       vec3 scViewDir( vec3 p ) {
         return isOrthographic ? -vec3( viewMatrix[0][2], viewMatrix[1][2], viewMatrix[2][2] ) : normalize( p - cameraPosition );
       }
@@ -837,7 +917,37 @@
       }`;
     // the facade's own
     const PARS = W_PARS + `
-      uniform float scReflF0, scReflMax, scDetail, scReflShow, scNightWin;
+      uniform float scReflF0, scReflMax, scDetail, scReflShow, scNightWin, scAvgOn;
+      uniform vec3 scReflPos;
+      uniform vec4 scReflBox;                                    // walls around the probe: +x, −x, +z, −z
+      uniform sampler2D scReflAvg;
+      // Parallax (a box-projected probe): the street around the probe is a box – its walls where rays
+      // from the probe met buildings, the street at the bottom, open at the top. The mirrored ray
+      // from the glass at X ends on that box and the probe is read in the direction of that point,
+      // not of the ray, so walking away from a window shrinks what it mirrors. Glass outside the box
+      // (round a corner, far down the street) keeps the plain direction.
+      vec3 scParallax( vec3 X, vec3 R ) {
+        vec3 lo = vec3( scReflPos.x - scReflBox.y, ${REFL_GROUND.toFixed(3)}, scReflPos.z - scReflBox.w );
+        vec3 hi = vec3( scReflPos.x + scReflBox.x, 1e4, scReflPos.z + scReflBox.z );
+        vec3 o = max( lo - X, 0.0 ) + max( X - hi, 0.0 );
+        float k = 1.0 - smoothstep( 0.03, 0.25, max( o.x, o.z ) );
+        if ( k <= 0.0 ) return R;
+        vec3 Rs = vec3( R.x >= 0.0 ? 1.0 : -1.0, R.y >= 0.0 ? 1.0 : -1.0, R.z >= 0.0 ? 1.0 : -1.0 ) * max( abs( R ), vec3( 1e-4 ) );
+        vec3 tb = ( mix( lo, hi, step( 0.0, Rs ) ) - X ) / Rs;
+        float t = max( min( min( tb.x, tb.y ), tb.z ), 0.0 );
+        vec3 D = X + R * t - scReflPos;
+        float l = length( D );
+        return l > 1e-4 ? normalize( mix( R, D / l, k ) ) : R;
+      }
+      // far away: no detail, only the probe's average colour per face (an ambient cube, settled over
+      // time) and the sky above, so a change somewhere in the city doesn't flash in every window
+      vec3 scFace( float f ) { return texture2D( scReflAvg, ( vec2( mod( f, 3.0 ), floor( f / 3.0 ) ) + 0.5 ) / vec2( 3.0, 2.0 ) ).rgb; }
+      vec3 scEnvFar( vec3 R ) {
+        if ( scAvgOn <= 0.0 ) return scSky( R );
+        vec3 q = R * R;
+        vec3 c = q.x * scFace( R.x > 0.0 ? 0.0 : 1.0 ) + q.y * scFace( R.y > 0.0 ? 2.0 : 3.0 ) + q.z * scFace( R.z > 0.0 ? 4.0 : 5.0 );
+        return mix( c, scSky( R ), smoothstep( 0.1, 0.6, R.y ) );
+      }
       uniform vec4 scFrame, scSill;                              // uv boxes (u0, v0, u1, v1) of the window in use
       float scBox( vec2 c, vec4 r, float w ) {
         vec2 a = smoothstep( r.xy - w, r.xy + w, c ) * ( 1.0 - smoothstep( r.zw - w, r.zw + w, c ) );
@@ -965,10 +1075,11 @@
     // before the lights: the pane mask (as the app's lit windows have it) and the relief's normal
     const NORMAL = `
       vec3 scN = scNormalW;                                          // the geometric normal, or the textured wall's
-      float scPane = 0.0;
+      float scPane = 0.0, scSharp = 0.0;
       if ( abs( vFacadeNormal.y ) < 0.5 ) {
         vec2 scC = fract( vMapUv );
         vec2 scPx = max( fwidth( vMapUv ), vec2( 1e-5 ) );
+        scSharp = 1.0 - smoothstep( ${REFL_DETAIL[0].toFixed(3)}, ${REFL_DETAIL[1].toFixed(3)}, max( scPx.x, scPx.y ) );
         vec2 scIn = clamp( ( scC - vec2( 0.43, 0.25 ) ) / scPx + 0.5, 0.0, 1.0 ) * clamp( ( vec2( 0.625, 0.805 ) - scC ) / scPx + 0.5, 0.0, 1.0 );
         scPane = scIn.x * scIn.y;
         if ( scDetail > 0.0 ) {
@@ -1053,7 +1164,8 @@
         vec3 scR = reflect( scV, scN );
         if ( scReflOn > 0.0 ) {
           float scF = scReflF0 + ( 1.0 - scReflF0 ) * pow( 1.0 - clamp( dot( -scV, scN ), 0.0, 1.0 ), 5.0 );
-          vec3 scRefl = scEnv( scR );
+          vec3 scRefl = scEnvFar( scR );
+          if ( scSharp > 0.0 ) scRefl = mix( scRefl, scEnvL( scR, scParallax( vFacadePos, scR ) ), scSharp );
           float scK = min( scF, scReflMax ) * scPane;
           outgoingLight = mix( outgoingLight - totalEmissiveRadiance, scRefl, scK ) + totalEmissiveRadiance;
           if ( scReflShow > 0.5 ) outgoingLight = scRefl * scPane;
@@ -1301,8 +1413,9 @@
         if (!atlas || size !== want) {
           if (atlas) atlas.dispose();
           atlas = new RT(want * 3, want * 2, { type: 1016 });      // HalfFloat: the sky and lit windows stay brighter than white
-          size = want; captured = 0; done = 0; slot = 0;
+          size = want; captured = 0; done = 0; slot = 0; avgFresh = true;
           U.scReflHalf.value = 0.5 / want;
+          if (!avgRT) avgRT = new RT(3, 2, { type: 1016, depthBuffer: false });
         }
         if (!cam) cam = makeCamera(r);
         // where the probe is: at the eye in walk mode; from above, at street level under the middle of the view
@@ -1340,6 +1453,14 @@
             done |= 1 << face;
             captured++;
           }
+          if (done === 63 && avgSetup(core)) {
+            AVG_U.tAtlas.value = atlas.texture;
+            AVG_U.k.value = avgFresh ? 1 : REFL_SETTLE;
+            r.autoClear = false;
+            r.setRenderTarget(avgRT);
+            raw(avgScene, cam);
+            avgFresh = false;
+          }
         } finally {
           r.setRenderTarget(prev);
           if (clearCol) r.setClearColor(clearCol, ca);
@@ -1348,6 +1469,10 @@
         }
         U.scReflMap.value = atlas.texture;
         U.scReflOn.value = done === 63 ? 1 : 0;                     // once every face has been drawn
+        U.scReflAvg.value = avgRT && !avgFresh ? avgRT.texture : null;
+        U.scAvgOn.value = U.scReflAvg.value ? 1 : 0;
+        U.scReflPos.value[0] = x; U.scReflPos.value[1] = Math.max(0.05, y); U.scReflPos.value[2] = z;
+        measureBox(x, Math.max(0.05, y), z);
       } catch (err) {
         failed = true; U.scReflOn.value = 0; U.scReflMap.value = null;
         console.warn('[graphics] reflections off:', err);
