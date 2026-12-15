@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.17
+// @version      1.18
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -54,7 +54,7 @@
  * - Reflections in windows (Reflecties in ramen: off / low / high): a reflection probe – the scene
  *   drawn in six directions around the camera into a small 3×2 atlas, one face per frame – mirrored
  *   on the glass panes by Fresnel; where the probe sees nothing, a sky gradient. Near windows read it
- *   box-projected (the walls around the probe measured with walk mode's building ray), far ones
+ *   box-projected in walk mode (the walls around you measured with walk mode's building ray), far ones
  *   only its slowly settling average colour per face (no detail, no flicker). Costs one extra
  *   (small, culled) scene render per frame (Laag: every other frame). Needs the borrowed render
  *   target class (shadows on at load). See "window reflections" below.
@@ -114,7 +114,6 @@
   const REFL_F0 = 0.22;            // how much glass mirrors looking straight at it (coated glass; real clear glass ≈ 0.04)
   const REFL_F0_ROOMS = 0.09;      // the same with rooms behind the windows (you look in, not at a mirror)
   const REFL_MAX = 0.65;           // at most this much mirror (grazing angles)
-  const REFL_STREET = 0.8;         // world units: the walls around the probe when they can't be measured (≈ 16 m)
   const REFL_OPEN = 4;             // world units: no wall within this along an axis = open
   const REFL_GROUND = 0.038;       // the street's height (the mirrored ray going down lands there)
   const REFL_DETAIL = [0.015, 0.04]; // uv per pixel: the probe's detail fades into its average colours (a window 67 → 25 pixels wide)
@@ -741,7 +740,7 @@
       scNightWin: { value: 0 }, scCloud: { value: 0 }, scCloudCover: { value: 1 }, scCloudOff: { value: [0, 0] },
       scBounce: { value: 0 }, scGround: { value: [0, 0, 0] }, scWet: { value: 0 }, scWater: { value: 0 },
       scInterior: { value: 0 },
-      scReflPos: { value: [0, 0, 0] }, scReflBox: { value: [REFL_STREET, REFL_STREET, REFL_STREET, REFL_STREET] }, scReflAvg: { value: null }, scAvgOn: { value: 0 },
+      scReflPos: { value: [0, 0, 0] }, scReflBox: { value: [0, 0, 0, 0] }, scParOn: { value: 0 }, scReflAvg: { value: null }, scAvgOn: { value: 0 },
     };
     // The window texture: the app draws it (ym() in the bundle) on a 128² canvas with fillRect –
     // colour into rgb, a black/white copy into alpha (where the building's own colour shows) – and
@@ -807,19 +806,22 @@
         }
         gl_FragColor = vec4( sum / 144.0, k );
       }`;
-    // the walls around the probe for the parallax: walk mode's building ray along ±x and ±z, now and
-    // then (when the probe moved); without walk mode the stand-in REFL_STREET
-    let boxAt = null;
-    function measureBox(x, y, z) {
+    // the walls around the probe for the parallax, in walk mode only (from above the windows are
+    // small and the probe isn't in a street): walk mode's building ray along +x, −x, +z, −z, one ray
+    // per capture in turn (a ray costs about a millisecond in a big city). Stored as world
+    // coordinates, so they stay put while the probe moves on.
+    const AXES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    let boxRay = 0, boxCount = 0;
+    function measureBox(x, y, z, walking) {
       const w = window.scWalk, B = U.scReflBox.value;
-      if (!w || !w.rayBuildings) { B.fill(REFL_STREET); return; }
-      if (boxAt && Math.hypot(x - boxAt[0], z - boxAt[1]) < 0.03 && frame - boxAt[2] < 30) return;
-      boxAt = [x, z, frame];
-      const o = { x, y, z };
-      [[1, 0], [-1, 0], [0, 1], [0, -1]].forEach(([dx, dz], i) => {
-        const h = w.rayBuildings(o, { x: dx, y: 0, z: dz }, REFL_OPEN);
-        B[i] = h ? Math.max(0.05, h.t) : REFL_OPEN;
-      });
+      if (!walking || !w || !w.rayBuildings) { U.scParOn.value = 0; boxCount = 0; return; }
+      const i = boxRay, [dx, dz] = AXES[i];
+      boxRay = (boxRay + 1) % 4;
+      const h = w.rayBuildings({ x, y, z }, { x: dx, y: 0, z: dz }, REFL_OPEN);
+      const t = h ? Math.max(0.05, h.t) : REFL_OPEN;
+      B[i] = i < 2 ? x + dx * t : z + dz * t;
+      if (boxCount < 4) boxCount++;
+      U.scParOn.value = boxCount >= 4 ? 1 : 0;
     }
     function avgSetup(core) {
       if (avgMat) return true;
@@ -919,22 +921,27 @@
     const PARS = W_PARS + `
       uniform float scReflF0, scReflMax, scDetail, scReflShow, scNightWin, scAvgOn;
       uniform vec3 scReflPos;
-      uniform vec4 scReflBox;                                    // walls around the probe: +x, −x, +z, −z
+      uniform vec4 scReflBox;                                    // walls around the probe (world x max, x min, z max, z min)
+      uniform float scParOn;
       uniform sampler2D scReflAvg;
-      // Parallax (a box-projected probe): the street around the probe is a box – its walls where rays
-      // from the probe met buildings, the street at the bottom, open at the top. The mirrored ray
-      // from the glass at X ends on that box and the probe is read in the direction of that point,
-      // not of the ray, so walking away from a window shrinks what it mirrors. Glass outside the box
-      // (round a corner, far down the street) keeps the plain direction.
-      vec3 scParallax( vec3 X, vec3 R ) {
-        vec3 lo = vec3( scReflPos.x - scReflBox.y, ${REFL_GROUND.toFixed(3)}, scReflPos.z - scReflBox.w );
-        vec3 hi = vec3( scReflPos.x + scReflBox.x, 1e4, scReflPos.z + scReflBox.z );
+      // Parallax (a box-projected probe, walk mode only): the street around the probe is a box – its
+      // walls where rays from the probe met buildings, the street at the bottom, open at the top. The
+      // mirrored ray from glass on one of those walls ends on the box and the probe is read in the
+      // direction of that point, not of the ray, so walking away from a window shrinks what it
+      // mirrors. Any other glass (not on a box wall, round a corner, far down the street), and rays
+      // the relief turns along or into the wall, keep the plain direction.
+      vec3 scParallax( vec3 X, vec3 R, vec3 Nw ) {
+        if ( scParOn <= 0.0 ) return R;
+        vec3 lo = vec3( scReflBox.y, ${REFL_GROUND.toFixed(3)}, scReflBox.w ), hi = vec3( scReflBox.x, 1e4, scReflBox.z );
+        float wall = abs( Nw.x ) > abs( Nw.z ) ? ( Nw.x < 0.0 ? hi.x - X.x : X.x - lo.x ) : ( Nw.z < 0.0 ? hi.z - X.z : X.z - lo.z );
         vec3 o = max( lo - X, 0.0 ) + max( X - hi, 0.0 );
-        float k = 1.0 - smoothstep( 0.03, 0.25, max( o.x, o.z ) );
+        float k = ( 1.0 - smoothstep( 0.06, 0.2, abs( wall ) ) ) * ( 1.0 - smoothstep( 0.03, 0.25, max( o.x, o.z ) ) )
+                * smoothstep( 0.05, 0.25, dot( R, Nw ) );
         if ( k <= 0.0 ) return R;
         vec3 Rs = vec3( R.x >= 0.0 ? 1.0 : -1.0, R.y >= 0.0 ? 1.0 : -1.0, R.z >= 0.0 ? 1.0 : -1.0 ) * max( abs( R ), vec3( 1e-4 ) );
         vec3 tb = ( mix( lo, hi, step( 0.0, Rs ) ) - X ) / Rs;
-        float t = max( min( min( tb.x, tb.y ), tb.z ), 0.0 );
+        tb = mix( tb, vec3( 1e4 ), step( tb, vec3( 0.01 ) ) );    // a plane the glass is on, or behind it
+        float t = min( min( tb.x, tb.y ), tb.z );
         vec3 D = X + R * t - scReflPos;
         float l = length( D );
         return l > 1e-4 ? normalize( mix( R, D / l, k ) ) : R;
@@ -1164,8 +1171,11 @@
         vec3 scR = reflect( scV, scN );
         if ( scReflOn > 0.0 ) {
           float scF = scReflF0 + ( 1.0 - scReflF0 ) * pow( 1.0 - clamp( dot( -scV, scN ), 0.0, 1.0 ), 5.0 );
-          vec3 scRefl = scEnvFar( scR );
-          if ( scSharp > 0.0 ) scRefl = mix( scRefl, scEnvL( scR, scParallax( vFacadePos, scR ) ), scSharp );
+          // the relief turns rays at the glass' edges along or into the wall: kept just out of it (no noise there)
+          vec3 scNw = normalize( vFacadeNormal );
+          vec3 scRo = normalize( scR - scNw * min( dot( scR, scNw ) - 0.05, 0.0 ) );
+          vec3 scRefl = scEnvFar( scRo );
+          if ( scSharp > 0.0 ) scRefl = mix( scRefl, scEnvL( scRo, scParallax( vFacadePos, scRo, scNw ) ), scSharp );
           float scK = min( scF, scReflMax ) * scPane;
           outgoingLight = mix( outgoingLight - totalEmissiveRadiance, scRefl, scK ) + totalEmissiveRadiance;
           if ( scReflShow > 0.5 ) outgoingLight = scRefl * scPane;
@@ -1472,7 +1482,7 @@
         U.scReflAvg.value = avgRT && !avgFresh ? avgRT.texture : null;
         U.scAvgOn.value = U.scReflAvg.value ? 1 : 0;
         U.scReflPos.value[0] = x; U.scReflPos.value[1] = Math.max(0.05, y); U.scReflPos.value[2] = z;
-        measureBox(x, Math.max(0.05, y), z);
+        measureBox(x, Math.max(0.05, y), z, c.isPerspectiveCamera);
       } catch (err) {
         failed = true; U.scReflOn.value = 0; U.scReflMap.value = null;
         console.warn('[graphics] reflections off:', err);

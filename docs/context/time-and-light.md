@@ -93,10 +93,13 @@
   - Probe faces are drawn in `ORDER`: the four sideways faces twice as often as down, four times
     as often as up; reflections show once all six were drawn.
   - A probe at the eye read as if everything were infinitely far grows what a window mirrors as you
-    walk away from it. So glass reads it box-projected (`scParallax`): the box is the walls around
-    the probe (`scReflBox`: walk mode's `rayBuildings` along ±x, ±z at the probe's height,
-    re-measured when the probe moves; without walk mode `REFL_STREET`), the street at the bottom,
-    open on top; glass outside the box keeps the plain direction.
+    walk away from it. So in walk mode glass reads it box-projected (`scParallax`, `scParOn`): the
+    box is the walls around the probe (`scReflBox`, world coordinates: walk mode's `rayBuildings`
+    along ±x, ±z at eye height, one ray per capture in turn – a ray costs ~1 ms in a big city, so
+    never all four every frame), the street at the bottom, open on top. Only glass on a box wall
+    gets it; box-projecting any other glass (from above: all of it) distorts badly.
+  - The relief tilts the normal steeply at the glass' edges, so the mirrored ray can point into the
+    wall: it is bent just out of it before the lookup, else those edges turn to noise.
   - Far glass (`REFL_DETAIL`, by `fwidth(vMapUv)`) gets no probe detail – a few probe pixels per
     window flicker, and every window catches the same far change at once – but `scEnvFar`: an
     ambient cube of the probe's average colour per face (`avgRT`, 3×2 half-float pixels, a
