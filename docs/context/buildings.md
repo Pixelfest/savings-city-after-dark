@@ -137,6 +137,34 @@ A collapse leaves walls and core standing to a jagged height (`stumpOf`, up to `
   `CLOUD_LINGER` the cloud lifts out of view on purpose. The cap's 'top' puffs drift from the centre to
   the ring and start again, so the cap keeps moving after the cloud stops growing.
 
+## Craters (core `craters`, made by the nuke)
+
+- `scCore.craters`: `add({ x, z, r, depth })`, `heightAt(x, z)` (below 0 in the bowl, above it on
+  the rim, 0 elsewhere), `slopeAt`, `at(x, z, margin)` (the crater whose hole it is in), `cut(material)`,
+  `list()`, `fallers()`. Bowl `1 − u^2.5` (u = distance ÷ r), rim crest at `CRATER_CREST`, gone at
+  `CRATER_LIP` radii. Everything that puts things on the ground reads `heightAt`: buildings'
+  `groundOf(fr)` (pieces also slide down a slope > 0.2), the nuke's rubble cubes, residents'
+  `groundAt` (in a hole nothing else counts), walk mode's `sink` (eye height above the bowl; every
+  "where am I" uses `eye + sink`), drive (`FALL_G` over the edge, `SLOPE_G` on the sides).
+- **The hole:** the world shader part `crater-hole` discards fragments inside up to `CRATER_MAX`
+  circles (`vNightPos` = world position) on materials whose `__scHoleOn.value` is 1: the app's two
+  4000-tile planes (found each second) and what `cut()` gets (the nuke's scorch disc). The value is an
+  object kept on the material, because three.js doesn't run `onBeforeCompile` again for a program
+  it already has: a uniform's value set at compile time can't be changed by recompiling.
+- **What's in the hole:** the app's instanced meshes in its layers (roads, sidewalks, trees; not
+  car batches, and not what the app rewrites every frame) lose their instances there; street lamps
+  fall (`lampsOut`). Merged meshes are the nuke's: triangles centred in the hole vanish, corners of
+  bigger ones (lots) sink under the bowl (`bury`). The bowl mesh has `userData.scTerrain` (the nuke
+  leaves it alone).
+- **Cars:** a traffic car whose centre is in a hole is taken (cryo's way: own mesh from its batch,
+  proxy shrunk, the traffic car parked off the map), rolls on its wheels down the side and lies at
+  the bottom (`stepFaller`); a hard landing kills its occupants (`sc:kill` cause `fall`). Cars the nuke
+  vaporised carry `car.scVaporized` and are never taken.
+- `sc:ground-changed`: buildings drops every still or resting piece within its r; residents make
+  the crater a zone to stay out of for good, and lying figures fall onto the slope (`dropIntoCrater`).
+- The nuke: radius `CRATER_PER_KT` × ∛kt, depth `CRATER_DEPTH` × r, none under `CRATER_MIN`; made
+  at the flash, after the swap to solid pieces.
+
 ## Fire on people and cars
 
 - `ignite(i, fromX, fromZ)` → `p.burn = { phase: 'run' | 'writhe', t, run, from }`: run 1–5 s away from

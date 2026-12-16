@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – walk mode (first person)
 // @namespace    savings-city-tweaks
-// @version      1.60
+// @version      1.61
 // @description  Adds a "Lopen" button: walk through the city in first person. Mouse to look, WASD to walk, Shift to run, scroll wheel for weapons (a number key again: the next weapon under that number), , and . for speed, R/F up and down (to 500 m), V for a top-down view, I for all keys, Esc to stop.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -327,6 +327,9 @@
 
   // the mountains around the city (savings-city-mountains): terrain height, 0 without them
   const hill = (x, z) => (window.scMountains ? window.scMountains.heightAt(x, z) : 0);
+  // a crater (core): you walk down into it; the eye height stays the same above its ground
+  const dip = (x, z) => { const c = window.scCore && window.scCore.craters; return c && c.count ? c.heightAt(x, z) : 0; };
+  let sink = 0, sinkV = 0;
 
   function blocked(x, z) {
     if (hill(x, z) > 0.05) return true;
@@ -388,7 +391,7 @@
       try { v = driver.step(dt, keys, driverLook); } catch (e) { console.warn('[walk] driver', e); }
       driverLook.x = driverLook.y = 0;
       if (v) { pos.x = v.x; pos.z = v.z; eye = v.eye ?? eye; yaw = v.yaw; pitch = v.pitch; }
-      const c = (v && v.cam) || { x: pos.x, y: eye, z: pos.z };
+      const c = (v && v.cam) || { x: pos.x, y: eye + sink, z: pos.z };
       const el = renderer.domElement;
       cam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
       fitDepth();
@@ -425,11 +428,14 @@
     if (keys.has('KeyF')) eye = Math.max(topDown ? 0.5 : 0.03, eye - climb);
     const ground = hill(pos.x, pos.z);
     if (ground > 0) eye = Math.max(eye, ground + 0.1);
+    const under = flying ? 0 : dip(pos.x, pos.z);
+    if (under < sink - 0.001) { sinkV -= 6 * dt; sink = Math.max(under, sink + sinkV * dt); }   // over the edge: you fall
+    else { sink = under; sinkV = 0; }
 
     const el = renderer.domElement;
     cam.aspect = (el.clientWidth || 1) / (el.clientHeight || 1);
     fitDepth();
-    cam.position.set(pos.x, eye, pos.z);
+    cam.position.set(pos.x, eye + sink, pos.z);
     cam.rotation.set(pitch, yaw, 0);   // top-down: pitch is straight down, so W = up on screen
     cam.updateMatrixWorld();
     followView();
@@ -931,7 +937,7 @@
       if (akReload >= 0 || akAmmo <= 0) return;
       akAmmo--; akLast = performance.now();
     }
-    const o = { x: pos.x, y: eye, z: pos.z };
+    const o = { x: pos.x, y: eye + sink, z: pos.z };
     let ay = yaw, ap = pitch;
     const spread = kind === 'minigun' ? MINIGUN_SPREAD : kind === 'ak47' ? AK_SPREAD[0] + (AK_SPREAD[1] - AK_SPREAD[0]) * Math.min(1, akHeat / 8) : 0;
     if (spread) {                                           // spray: a random point in a small cone
@@ -1595,7 +1601,7 @@
   function placeBullet(b) {
     const p = b.mesh.position;
     p.set(b.start.x + b.dir.x * b.t, b.start.y + b.dir.y * b.t, b.start.z + b.dir.z * b.t);
-    const dist = Math.hypot(p.x - pos.x, p.y - eye, p.z - pos.z);
+    const dist = Math.hypot(p.x - pos.x, p.y - eye - sink, p.z - pos.z);
     const k = Math.max(dist, 1e-3) * BULLET_APPARENT / BULLET_SIZE;
     b.mesh.scale.set(k, k, 1);
     b.mesh.visible = dist >= BULLET_MIN_DIST;
@@ -1692,7 +1698,7 @@
     const now = performance.now();
     if (now - (pluginShot[id] || 0) < (def.interval || 0.5) * 1000) return;
     pluginShot[id] = now;
-    const o = { x: pos.x, y: eye, z: pos.z };
+    const o = { x: pos.x, y: eye + sink, z: pos.z };
     const d = aimDir();
     gunFired();
     if (!def.quiet) {
@@ -1704,7 +1710,7 @@
   function altPlugin(id) {
     const W = WEAPONS[id], def = W && W.plugin;
     if (!def || typeof def.alt !== 'function' || swap > 0.3 || shown !== id) return;
-    try { def.alt({ o: { x: pos.x, y: eye, z: pos.z }, d: aimDir() }); } catch (e) { console.warn('[walk] weapon', id, e); }
+    try { def.alt({ o: { x: pos.x, y: eye + sink, z: pos.z }, d: aimDir() }); } catch (e) { console.warn('[walk] weapon', id, e); }
   }
   // the left button goes down (or a test pulls the trigger)
   function pullTrigger() {
@@ -1727,7 +1733,7 @@
   }
   // what other scripts may use
   window.scWalk = {
-    get player() { return { x: pos.x, y: eye, z: pos.z, yaw, pitch }; },
+    get player() { return { x: pos.x, y: eye + sink, z: pos.z, yaw, pitch }; },
     // test: the sun's altitude in degrees for the sky (null: the app's sun again)
     skyAltitude(deg) { skyOverride = deg == null ? null : Number(deg); skyAcc = 1; },
     // top-down flight on/off (like V) and your height in tiles (1 tile ≈ 20 m)
@@ -1737,7 +1743,7 @@
     set height(h) { eye = Math.max(0.03, Math.min(MAX_EYE, Number(h) || eye)); },
     leave: () => leave(),
     moveTo(x, z) { pos.x = x; pos.z = z; },
-    lookAt(x, y, z) { const dx = x - pos.x, dz = z - pos.z; yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(y - eye, Math.hypot(dx, dz)); },
+    lookAt(x, y, z) { const dx = x - pos.x, dz = z - pos.z; yaw = Math.atan2(-dx, -dz); pitch = Math.atan2(y - eye - sink, Math.hypot(dx, dz)); },
     blocked: (x, z) => blocked(x, z),
     // radar blips: fn() → [{ x, z, kind: 'cop' | 'enemy' (red) | 'car' (blue) }], called 20× a second while walking
     addRadar(fn) { if (typeof fn === 'function' && !radarSources.includes(fn)) radarSources.push(fn); },

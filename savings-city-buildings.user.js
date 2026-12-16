@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – solid buildings
 // @namespace    savings-city-tweaks
-// @version      1.15
+// @version      1.16
 // @description  Shared building destruction for the Savings City scripts: buildings turn into solid chunks (facade outside, concrete inside) that can be blasted into craters, collapse from an impact or be pushed over. Used by the rocket launcher, the monster and the nuke. Needs the core script.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -156,6 +156,18 @@
   // pieces: [{ tris: [[{p, n, c, uv} ×3], …], normal?: largest face's normal, …extra }]; the extra
   // fields are kept on the chunk (the nuke uses d, still, dark). Returns { mesh, g, pos, nor, col, frs }.
   const sets = new Set();
+  // the ground under a piece: GROUND, or lower in a crater (core's craters), higher on its rim
+  const craterY = (x, z) => { const c = C(); return c && c.craters && c.craters.count ? c.craters.heightAt(x, z) : 0; };
+  const groundOf = (fr) => GROUND + (fr.bb ? craterY((fr.bb[0] + fr.bb[2]) / 2, (fr.bb[1] + fr.bb[3]) / 2) : 0);
+  // a crater dug under pieces that lie still or stand: they drop into it
+  window.addEventListener('sc:ground-changed', (e) => {
+    const g = e.detail; if (!g || !(g.r > 0)) return;
+    for (const set of sets) for (const fr of set.frs) {
+      if (fr.state !== 'still' && fr.state !== 'rest') continue;
+      const x = fr.bb ? (fr.bb[0] + fr.bb[2]) / 2 : fr.pivot[0] + (fr.off ? fr.off[0] : 0), z = fr.bb ? (fr.bb[1] + fr.bb[3]) / 2 : fr.pivot[2] + (fr.off ? fr.off[2] : 0);
+      if (Math.hypot(x - g.x, z - g.z) < g.r) drop(set, fr);
+    }
+  });
   function* buildSet(pieces, material, opts = {}) {
     if (!classes()) throw new Error('[buildings] the scene is not ready yet');
     const total = pieces.reduce((s, p) => s + p.tris.length * 3, 0);
@@ -321,7 +333,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
   function drop(set, fr) {
     const lying = { off: fr.off, R: fr.R };
     launch(set, fr, [0, 0, 0], 0, 0.5);
-    Object.assign(fr, lying);
+    if (lying.off && lying.R) Object.assign(fr, lying);           // (a piece that stood still has none yet: as it was cut)
     if (set.st) landOn(set.st, set, fr);
   }
   // Settled rubble is left alone: every set keeps a list of its pieces that move (set.awake, filled
@@ -349,7 +361,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
           fr.R = R;
           for (let a = 0; a < 3; a++) fr.off[a] = b.P[a] + R[a * 3] * r[0] + R[a * 3 + 1] * r[1] + R[a * 3 + 2] * r[2] - fr.pivot[a];
           const minY = writeChunk(set, fr);
-          let floor = set.piles ? pileHeight(fr) : GROUND; if (fr.floorY > floor) floor = fr.floorY;
+          let floor = set.piles ? pileHeight(fr) : groundOf(fr); if (fr.floorY > floor) floor = fr.floorY;
           if (minY < floor) { fr.off[1] += floor - minY; writeChunk(set, fr); breakBlock(b); }
           moved.push(fr); awake.push(fr);
           continue;
@@ -366,18 +378,25 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
           fr.flat = tilt < 0.35;
           if (tilt > 0.01) { let ax = n[2], az = -n[0]; let l = Math.hypot(ax, az); if (l < 1e-6) { ax = 1; az = 0; l = 1; } fr.R = mul(rot(ax / l, 0, az / l, Math.min(tilt, 6 * dt)), R); }
           const f = Math.exp(-(fr.slide ? 2 : 5) * dt); fr.v[0] *= f; fr.v[2] *= f;
-          if ((tilt <= 0.01 && Math.hypot(fr.v[0], fr.v[2]) < 0.05) || fr.age > 12) fr.state = 'rest';
+          // on a crater's side: it slides down
+          let steep = false;
+          const c = C();
+          if (c && c.craters && c.craters.count && fr.bb) {
+            const sl = c.craters.slopeAt((fr.bb[0] + fr.bb[2]) / 2, (fr.bb[1] + fr.bb[3]) / 2), s2 = sl[0] * sl[0] + sl[1] * sl[1];
+            if (s2 > 0.04) { steep = true; fr.v[0] -= 6 * sl[0] / (1 + s2) * dt; fr.v[2] -= 6 * sl[1] / (1 + s2) * dt; }
+          }
+          if ((tilt <= 0.01 && !steep && Math.hypot(fr.v[0], fr.v[2]) < 0.05) || fr.age > 12) fr.state = 'rest';
         }
         const before = fr.bb ? fr.bb[4] : Infinity;                 // its lowest point last step
         let minY = writeChunk(set, fr);
         if (fr.holder && fr.holder.state !== 'still') {             // what it was falling onto is gone (cut finer, eaten): look again
           fr.holder = null; fr.floorY = undefined; if (set.st) landOn(set.st, set, fr);
         }
-        let floor = set.piles ? pileHeight(fr) : GROUND;            // the shell model's rubble piles up
+        let floor = set.piles ? pileHeight(fr) : groundOf(fr);      // the shell model's rubble piles up
         if (fr.floorY > floor) floor = fr.floorY;                   // it falls onto a floor that still stands (local collapse)
         // already below the heap's surface (the heap grew around it, or it tipped into it): it stays
         // in the heap where it is instead of jumping up out of it
-        if (minY < floor && before < floor - 0.02) floor = Math.max(fr.floorY ?? GROUND, Math.min(floor, before));
+        if (minY < floor && before < floor - 0.02) floor = Math.max(fr.floorY ?? groundOf(fr), Math.min(floor, before));
         if (minY < floor) {
           fr.off[1] += floor - minY;
           if (!fr.landed) {
@@ -400,7 +419,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
           minY = writeChunk(set, fr);
         }
         // lying (nearly) still and (nearly) flat: other rubble lands on it from now on
-        if (set.piles && fr.landed && !fr.stamp && !(fr.floorY > GROUND + 0.01) && (fr.state === 'rest' || (fr.flat && Math.hypot(fr.v[0], fr.v[2]) < 0.25))) stamp(set, fr);
+        if (set.piles && fr.landed && !fr.stamp && !(fr.floorY > groundOf(fr) + 0.01) && (fr.state === 'rest' || (fr.flat && Math.hypot(fr.v[0], fr.v[2]) < 0.25))) stamp(set, fr);
         moved.push(fr);
         if (fr.state === 'flying') awake.push(fr); else fr.awake = false;
       }
@@ -477,7 +496,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
   // a heap's height from the rubble added up: it rises with the amount but never above PILE_MAX
   const heap = (h) => PILE_MAX * (1 - Math.exp(-Math.max(0, h) / PILE_MAX));
   function pileHeight(fr) {
-    if (!pile.size || !fr.bb) return GROUND;
+    if (!pile.size || !fr.bb) return groundOf(fr);
     let hi = 0, sum = 0, n = 0;
     pileCells(fr.bb, (key) => {
       n++;
@@ -485,7 +504,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
       const t = fr.stamp && fr.stamp.has(key) ? c.h - fr.stampAdd : c.h;   // without its own share
       sum += t; if (t > hi) hi = t;
     });
-    return GROUND + (n ? heap((hi + sum / n) / 2) : 0);
+    return groundOf(fr) + (n ? heap((hi + sum / n) / 2) : 0);
   }
   // a piece's thickness: its thinnest side (the plates: the wall or slab thickness)
   const thickness = (fr) => (fr.lo ? Math.max(0.01, Math.min(fr.hi[0] - fr.lo[0], fr.hi[1] - fr.lo[1], fr.hi[2] - fr.lo[2])) : 0.03);
@@ -506,7 +525,7 @@ mat3 scL = mat3( scR0.x, scR1.x, scR2.x, scR0.y, scR1.y, scR2.y, scR0.z, scR1.z,
       c.list = c.list.filter((e) => e.fr !== fr); c.h -= fr.stampAdd;
       if (!c.list.length || c.h < 1e-4) { pile.delete(key); c.h = 0; }
       // what lay on it (higher up than what's left here) loses its footing
-      for (const e of c.list) if (e.bottom > GROUND + heap(c.h - e.fr.stampAdd) + 0.01) drop.add(e);
+      for (const e of c.list) if (e.bottom > groundOf(e.fr) + heap(c.h - e.fr.stampAdd) + 0.01) drop.add(e);
     }
     for (const e of drop) if (e.fr.stamp) { const lying = { off: e.fr.off, R: e.fr.R }; launch(e.set, e.fr, [0, 0, 0], 0, 0.5); Object.assign(e.fr, lying); }
   }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.18
+// @version      1.19
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -79,6 +79,8 @@
  *       source: 'rocket' | … }
  *   damage() returns the handlers' results ([] when nothing registered). Also sent as the window
  *   event 'sc:damage' (detail = the event).
+ * - craters: holes dug into the ground (add, heightAt, …); traffic that drives in falls in – see
+ *   "craters" below.
  * - lights out: lightsOut(ids) switches off a destroyed building's night glow, Christmas bulbs and
  *   wall glows; lampsOut(x, z, r, { fell }) the street lamps within r (blasts do this by
  *   themselves); darkFacade(material) is the facade without lit windows (for rubble); view() is
@@ -89,7 +91,7 @@
   if (window.scCore) return;                                       // installed twice: the first one wins
 
   // ---------- renderer, scene, camera ----------
-  let renderer = null, scene = null, camera = null, overlay = null;
+  let renderer = null, scene = null, camera = null, overlay = null, appLayers = null;
   const renderFns = [], drawFns = [], rendererFns = [];
   const hook = window.__THREE_DEVTOOLS__ || (window.__THREE_DEVTOOLS__ = new EventTarget());
   hook.addEventListener('observe', (e) => {
@@ -98,7 +100,7 @@
       // the app adds its layers in one call; the last one (selection + hover) is the overlay
       o.__scCoreAdd = true;
       const add = o.add;
-      o.add = function () { if (arguments.length >= 6 && !overlay) overlay = arguments[arguments.length - 1]; return add.apply(this, arguments); };
+      o.add = function () { if (arguments.length >= 6 && !overlay) { overlay = arguments[arguments.length - 1]; appLayers = Array.from(arguments); } return add.apply(this, arguments); };
     }
     if (!o || !o.isWebGLRenderer || o.__scCore) return;
     const r = o;
@@ -1544,6 +1546,249 @@
     return null;
   });
 
+  // ---------- craters: holes in the ground ----------
+  // A crater is a bowl dug into the flat ground: craters.add({ x, z, r, depth }). The app's ground
+  // and water planes get a hole cut by their shader ('crater-hole', a world part: vNightPos is the
+  // world position) and a bowl mesh with a thrown-up rim takes their place. heightAt(x, z) is the
+  // ground's height there (below 0 in the bowl, above it on the rim, 0 elsewhere): scripts that put
+  // things on the ground read it. What stands on the app's instanced layers (roads, sidewalks,
+  // trees) inside a hole is gone; traffic cars that drive in leave the road and fall in. Each new
+  // crater is announced as 'sc:ground-changed' { x, z, r } (r: how far the ground changed).
+  const CRATER_MAX = 8;            // holes the ground shader cuts at once (the oldest go first)
+  const CRATER_LIP = 1.6;          // the thrown-up rim reaches this many radii out
+  const CRATER_CREST = 1.12;       // the rim's crest, in radii
+  const CRATER_G = 6;              // gravity for falling cars (tiles/s², like the rubble)
+  const CRATER_CAR_Y = 0.002;      // a car's wheels stand this far above the ground
+  const CRATER_CAR_TOP = 0.05;     // a car that lands on another lies this much higher
+  const craterList = [];
+  const holeData = new Float32Array(CRATER_MAX * 4);
+  const holeU = { scHoles: { value: holeData }, scHoleN: { value: 0 } };
+  const holeOn = (m) => m.__scHoleOn || (m.__scHoleOn = { value: 0 });    // per material: does it get the hole?
+  onShader('world', {
+    id: 'crater-hole', order: 5, need: ['vNightPos'],
+    uniforms: (m) => ({ scHoles: holeU.scHoles, scHoleN: holeU.scHoleN, scHoleOn: holeOn(m) }),
+    pars: `uniform vec4 scHoles[ ${CRATER_MAX} ];\nuniform int scHoleN;\nuniform float scHoleOn;`,
+    begin: `if ( scHoleOn > 0.5 ) { for ( int i = 0; i < ${CRATER_MAX}; i++ ) { if ( i >= scHoleN ) break; vec2 scHoleD = vNightPos.xz - scHoles[ i ].xy; if ( dot( scHoleD, scHoleD ) < scHoles[ i ].z ) discard; } }`,
+  });
+  const smoothstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+  // the height of one crater at (x, z): the bowl (1 − u^2.5, a little uneven round the rim) and the
+  // rim (up to its crest, then down to nothing at CRATER_LIP radii)
+  function craterShape(c, x, z) {
+    const dx = x - c.x, dz = z - c.z, u = Math.hypot(dx, dz) / c.r;
+    if (u >= CRATER_LIP) return 0;
+    const a = Math.atan2(dz, dx);
+    let j = 0; for (let k = 0; k < c.jag.length; k++) j += c.jag[k][0] * Math.sin((k + 2) * a + c.jag[k][1]);
+    if (u < 1) return -c.depth * (1 + j * u) * (1 - Math.pow(u, 2.5));
+    const rise = u < CRATER_CREST ? Math.sin((u - 1) / (CRATER_CREST - 1) * Math.PI / 2) : Math.pow((CRATER_LIP - u) / (CRATER_LIP - CRATER_CREST), 2);
+    return c.lip * (1 + 2.5 * j) * rise;
+  }
+  // all craters together: the deepest hole, else the highest rim
+  function craterHeight(x, z) {
+    let lo = 0, hi = 0;
+    for (const c of craterList) {
+      if (Math.abs(x - c.x) > c.r * CRATER_LIP || Math.abs(z - c.z) > c.r * CRATER_LIP) continue;
+      const h = craterShape(c, x, z);
+      if (h < lo) lo = h; else if (h > hi) hi = h;
+    }
+    return lo < 0 ? lo : hi;
+  }
+  // the crater whose hole (x, z) is in (grown by `margin` tiles), or null
+  function craterAt(x, z, margin = 0) {
+    for (let i = craterList.length - 1; i >= 0; i--) { const c = craterList[i]; if (Math.hypot(x - c.x, z - c.z) < c.r + margin) return c; }
+    return null;
+  }
+  // the ground's slope at (x, z): [dh/dx, dh/dz]
+  function craterSlope(x, z) {
+    const e = 0.02;
+    return [(craterHeight(x + e, z) - craterHeight(x - e, z)) / (2 * e), (craterHeight(x, z + e) - craterHeight(x, z - e)) / (2 * e)];
+  }
+  function craterMesh(c) {
+    const NA = Math.max(36, Math.min(144, Math.round(c.r * 18)));
+    const U = [0, 0.15, 0.3, 0.45, 0.58, 0.7, 0.8, 0.88, 0.94, 0.98, 1, 1.04, 1.08, CRATER_CREST, 1.2, 1.3, 1.45, CRATER_LIP];
+    const bottom = new K.Color('#2a231e'), wall = new K.Color('#4b3e33'), crest = new K.Color('#6e5b49'), edge = new K.Color('#7f7a5c'), tc = new K.Color();
+    const colorAt = (u, n) => {
+      if (u < 0.6) tc.copy(bottom).lerp(wall, u / 0.6); else if (u < CRATER_CREST) tc.copy(wall).lerp(crest, (u - 0.6) / (CRATER_CREST - 0.6)); else tc.copy(crest).lerp(edge, (u - CRATER_CREST) / (CRATER_LIP - CRATER_CREST));
+      return tc.multiplyScalar(0.85 + 0.3 * n);
+    };
+    const pt = (i, k) => {
+      const a = (k / NA) * Math.PI * 2, u = U[i], x = c.x + Math.cos(a) * u * c.r, z = c.z + Math.sin(a) * u * c.r;
+      return [x, craterShape(c, x, z) + 0.006 * smoothstep(0.92, 1, u), z];
+    };
+    const P = [], N = [], C = [];
+    const tri = (A, B, D, u) => {
+      const ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = D[0] - A[0], vy = D[1] - A[1], vz = D[2] - A[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1;
+      if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; [B, D] = [D, B]; }
+      const col = colorAt(u, Math.abs(Math.sin(A[0] * 12.9898 + A[2] * 78.233) * 43758.5453) % 1);
+      for (const p of [A, B, D]) { P.push(p[0] - c.x, p[1], p[2] - c.z); N.push(nx / l, ny / l, nz / l); C.push(col.r, col.g, col.b); }
+    };
+    for (let i = 0; i < U.length - 1; i++) for (let k = 0; k < NA; k++) {
+      const a = pt(i, k), b = pt(i, k + 1), d = pt(i + 1, k), e = pt(i + 1, k + 1), u = (U[i] + U[i + 1]) / 2;
+      if (i > 0) tri(a, b, e, u);
+      tri(a, e, d, u);
+    }
+    const g = new K.Geometry();
+    g.setAttribute('position', new K.Attr(new Float32Array(P), 3));
+    g.setAttribute('normal', new K.Attr(new Float32Array(N), 3));
+    g.setAttribute('color', new K.Attr(new Float32Array(C), 3));
+    const mesh = new K.Mesh(g, new K.Lambert({ vertexColors: true }));
+    mesh.position.set(c.x, 0, c.z);
+    mesh.name = 'sc-crater'; mesh.userData.scTerrain = true;
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.raycast = () => {};
+    return mesh;
+  }
+  function holeUpdate() {
+    const list = craterList.slice(-CRATER_MAX);
+    holeData.fill(0);
+    list.forEach((c, i) => { const r = c.r * 0.995; holeData.set([c.x, c.z, r * r, 0], i * 4); });
+    holeU.scHoleN.value = list.length;
+  }
+  // the app's ground and water: the two big planes straight under the scene
+  function holeGround() {
+    if (!scene) return;
+    for (const o of scene.children) {
+      const p = o.isMesh && o.geometry && o.geometry.parameters;
+      if (p && p.width >= 1000 && p.height >= 1000) for (const m of matsOf(o)) holeOn(m).value = 1;
+    }
+  }
+  // the app's instanced roads, sidewalks and trees inside a hole: gone (looked at again whenever the
+  // app sets them; what it moves all the time – exhaust – is left alone)
+  const eaten = new WeakMap();
+  function eatInstances() {
+    if (!M4 && K) M4 = new K.M4();
+    if (!appLayers || !M4) return;
+    for (const layer of appLayers.slice(0, -1)) {
+      if (!layer || !layer.traverse) continue;
+      layer.traverse((o) => {
+        if (!o.isInstancedMesh || o.userData.cars || o.userData.scDarkHeads) return;
+        const v = o.instanceMatrix.version, seen = eaten.get(o);
+        if (seen && seen.key === v + ':' + craterList.length) { seen.moving = 0; return; }
+        if (seen && seen.key.split(':')[1] === String(craterList.length) && ++seen.moving > 2) return;
+        o.updateWorldMatrix(true, false);
+        const w = o.matrixWorld.elements, e = M4.elements;
+        let changed = false;
+        for (let i = 0; i < o.count; i++) {
+          o.getMatrixAt(i, M4);
+          if (!e[0] && !e[5] && !e[10]) continue;
+          const x = w[0] * e[12] + w[4] * e[13] + w[8] * e[14] + w[12], z = w[2] * e[12] + w[6] * e[13] + w[10] * e[14] + w[14];
+          if (!craterAt(x, z, 0.2)) continue;
+          o.setMatrixAt(i, M4.makeScale(0, 0, 0)); changed = true;
+        }
+        if (changed) o.instanceMatrix.needsUpdate = true;
+        eaten.set(o, { key: o.instanceMatrix.version + ':' + craterList.length, moving: seen ? seen.moving : 0 });
+      });
+    }
+  }
+  function addCrater(o) {
+    if (!classes() || !scene || !(o.r > 0)) return null;
+    const rand = typeof o.random === 'function' ? o.random : Math.random;
+    const c = { x: o.x, z: o.z, r: o.r, depth: o.depth ?? o.r * 0.4, lip: o.lip ?? (o.depth ?? o.r * 0.4) * 0.3,
+      jag: [0, 1, 2, 3, 4].map(() => [0.03 + 0.04 * rand(), rand() * Math.PI * 2]) };
+    craterList.push(c);
+    c.mesh = craterMesh(c);
+    scene.add(c.mesh);
+    holeUpdate(); holeGround();
+    lampsOut(c.x, c.z, c.r + 0.05, { fell: true });
+    craterTick = 1;                                                // look at the roads and the traffic right away
+    window.dispatchEvent(new CustomEvent('sc:ground-changed', { detail: { x: c.x, z: c.z, r: c.r * CRATER_LIP, crater: c } }));
+    return c;
+  }
+  // a material that should get the holes too (a scorch mark lying on the ground)
+  function cutMaterial(m) { for (const x of [].concat(m)) if (x) holeOn(x).value = 1; }
+
+  // Traffic cars that drive into a hole leave the road: an own mesh (the car's batch geometry and
+  // material) takes the car's place; it rolls over the edge, falls, slides down the bowl and stops
+  // at the bottom. A hard landing kills whoever is in it.
+  const fallers = [];
+  const CRATER_FALLERS = 60;       // cars lying in craters at most (the oldest stays put, new ones are not taken)
+  let craterTick = 0, carObjs = null;
+  function carObjects() {
+    const proxies = new Map(), batches = [];
+    scene.traverse((o) => {
+      if (o.userData && o.userData.car && typeof o.userData.car.index === 'number') proxies.set(o.userData.car.index, o);
+      if (o.isInstancedMesh && Array.isArray(o.userData.cars)) batches.push(o);
+    });
+    return { proxies, batches };
+  }
+  function takeCar(car, i) {
+    if (fallers.length >= CRATER_FALLERS) return;
+    if (!carObjs || !carObjs.proxies.get(i)) carObjs = carObjects();
+    const proxy = carObjs.proxies.get(i);
+    const batch = proxy && carObjs.batches.find((b) => b.userData.cars.includes(i));
+    if (!batch) return;
+    proxy.updateWorldMatrix(true, false);
+    const e = proxy.matrixWorld.elements;
+    const mesh = new K.Mesh(batch.geometry, batch.material);
+    mesh.castShadow = true; mesh.receiveShadow = true; mesh.frustumCulled = false; mesh.rotation.order = 'YXZ';
+    mesh.name = 'sc-crater-car';
+    scene.add(mesh);
+    proxy.scale.setScalar(0.0001);
+    const v = car.parked !== undefined ? 0 : Math.max(0, car.speed || 0);
+    const f = { mesh, src: car, x: e[12], y: e[13], z: e[14], h: car.heading, vx: Math.cos(car.heading) * v, vz: Math.sin(car.heading) * v, vy: 0, pitch: 0, roll: 0, rest: false, hard: false, air: 0 };
+    car.scTaken = true; car.scFallen = true;
+    Object.assign(car, { from: '100000,100000', to: '100000,100001', s: 0, lane: 1, prev: undefined, next: undefined, route: undefined, dest: undefined, side: undefined, parked: Infinity, speed: 0, passing: false, x: 100000, z: 100000 });
+    fallers.push(f);
+  }
+  function stepFaller(f, dt) {
+    const fx = Math.cos(f.h), fz = Math.sin(f.h), sx = -fz, sz = fx;
+    f.vy -= CRATER_G * dt;
+    f.x += f.vx * dt; f.y += f.vy * dt; f.z += f.vz * dt;
+    // on the ground, or on a car that fell in before it
+    let ground = craterHeight(f.x, f.z) + CRATER_CAR_Y;
+    for (const o of fallers) if (o !== f && o.y < f.y - 0.01 && Math.abs(o.x - f.x) < 0.14 && Math.abs(o.z - f.z) < 0.14 && Math.hypot(o.x - f.x, o.z - f.z) < 0.12) ground = Math.max(ground, o.y + CRATER_CAR_TOP);
+    let pitchTo, rollTo = f.roll;
+    if (f.y <= ground) {
+      const hit = -f.vy;
+      f.y = ground; f.vy = hit > 0.6 ? hit * 0.15 : 0;
+      if (hit > 1.2 && !f.hard) {
+        f.hard = true;
+        if (!f.src.scAbandoned && !f.src.scNuked) for (let n = 1 + (Math.random() < 0.5 ? 1 : 0); n > 0; n--) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x: f.x, z: f.z, cause: 'fall', who: 'occupant' } }));
+        for (let n = 0; n < 4; n++) puff(f.x, f.y + 0.03, f.z, { vx: (Math.random() - 0.5) * 0.6, vy: 0.1, vz: (Math.random() - 0.5) * 0.6, size: 0.12, life: 2.5, color: '#7a6a58' });
+      }
+      const [gx, gz] = craterSlope(f.x, f.z), s = gx * fx + gz * fz, sr = gx * sx + gz * sz;
+      // rolls on its wheels: downhill along its length, hardly sideways
+      let vf = f.vx * fx + f.vz * fz, vs = f.vx * sx + f.vz * sz;
+      vf += -CRATER_G * s / (1 + s * s) * dt; vs += -CRATER_G * sr / (1 + sr * sr) * dt;
+      vf *= Math.exp(-0.8 * dt); vs *= Math.exp(-5 * dt);
+      f.vx = fx * vf + sx * vs; f.vz = fz * vf + sz * vs;
+      pitchTo = Math.atan(s); rollTo = -Math.atan(sr);
+      f.air = 0;
+      if (Math.hypot(f.vx, f.vz) < 0.02 && Math.hypot(gx, gz) < 0.12 && !f.vy) f.rest = true;
+    } else {
+      f.air += dt;
+      pitchTo = Math.max(-1.2, Math.min(0.3, Math.atan2(f.vy, Math.hypot(f.vx, f.vz) + 0.3)));   // nose down as it drops
+    }
+    const k = Math.min(1, dt * 8);
+    f.pitch += (pitchTo - f.pitch) * k; f.roll += (rollTo - f.roll) * k;
+    // cars in a crater push each other apart
+    for (const o of fallers) {
+      if (o === f) continue;
+      const dx = f.x - o.x, dz = f.z - o.z, d = Math.hypot(dx, dz);
+      if (d > 0 && d < 0.16 && Math.abs(f.y - o.y) < CRATER_CAR_TOP * 0.8) { const p = (0.16 - d) / 2; f.x += dx / d * p; f.z += dz / d * p; o.x -= dx / d * p; o.z -= dz / d * p; if (o.rest && p > 0.004) o.rest = false; }
+    }
+    f.mesh.position.set(f.x, f.y, f.z);
+    f.mesh.rotation.set(f.roll, -f.h, f.pitch);
+  }
+  onFrame((dt) => {
+    if (!craterList.length || !scene) return;
+    if ((craterTick -= dt) <= 0) {
+      craterTick = 1;
+      holeGround();
+      try { eatInstances(); } catch (e) { console.warn('[core] craters', e); }
+      carObjs = null;
+    }
+    if (trafficCars) for (let i = 0; i < trafficCars.length; i++) {
+      const car = trafficCars[i];
+      if (!car || car.scTaken || car.scBurst || car.scFlat || car.scVaporized || !Number.isFinite(car.x)) continue;
+      if (craterAt(car.x, car.z)) takeCar(car, i);
+    }
+    if (dt) for (const f of fallers) if (!f.rest) stepFaller(f, dt);
+  });
+  const craters = {
+    add: addCrater, cut: cutMaterial, heightAt: craterHeight, slopeAt: craterSlope, at: craterAt,
+    list: () => craterList.slice(), fallers: () => fallers.slice(), get count() { return craterList.length; },
+  };
+
   window.scCore = {
     version: '1.13',
     get renderer() { return renderer; },
@@ -1560,7 +1805,7 @@
     onCity(fn) { if (typeof fn === 'function') { cityFns.push(fn); if (city) try { fn(city); } catch (e) { console.warn('[core] city', e); } } },
     traffic: () => trafficCars,
     maxSpeed: () => MAX_SPEED, out, audio, onAudio, noise, warm, compile: compileFor, warmStats: () => ({ ...warmStats, pending: warmFns.filter((w) => !w.done).length }), onFrame, puff, smoke, smokeStats, bits, bitsStats, damage, onDamage, isFacade, projectOf, onShader, shaderState, facadeMaterial: () => sh$.facade,
-    view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id),
+    view: findView, lightsOut, lampsOut, darkFacade, isDark: (id) => darkIds.has(id), craters,
     settings, detail, blood, openSettings, menu,
   };
   // scripts that loaded before the core and are waiting for it

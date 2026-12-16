@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – residents
 // @namespace    savings-city-tweaks
-// @version      2.15
+// @version      2.16
 // @description  The app's people (who walk the sidewalks, cross at junctions and go in and out of buildings) now react to everything: shot, blown up, set alight, run over, buried. Panicking people scream and run straight away from the danger, across streets and lawns. People stroll in the parks. A density slider.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -782,6 +782,12 @@
     }
     return null;
   }
+  // a crater (core) is a place to stay away from for good; who's in it is taken over and falls in
+  window.addEventListener('sc:ground-changed', (e) => {
+    const c = e.detail && e.detail.crater; if (!c) return;
+    zones.push({ x: c.x, z: c.z, r: c.r + 0.3, until: performance.now() + 1e10 });
+    for (const q of everyone()) if (ownSet.has(q) && q.state === 'walk' && !q.parent) { q.planFor = null; q.zoneT = rnd(0, 0.3); }
+  });
   const nodeZone = (n) => { const q = net.xy.get(n); return q ? zoneAt(q[0], q[1]) : null; };
   // walk (not run) away from (x, z) for a while: at junctions the way that leads furthest from it
   function walkAway(p, x, z, seconds) {
@@ -1148,6 +1154,12 @@
   // building's lot (round its masses), the hills, or the bare ground (y 0). Someone off the sidewalk
   // (a runner, a body where the run ended) stands on it: p.gy; on the sidewalk p.gy is unset.
   function groundAt(x, z) {
+    const c = craterH(x, z);
+    if (c < 0) return c;                                         // in a crater (core): nothing else is left there
+    return c + flatGround(x, z);                                 // (on its rim: higher)
+  }
+  const craterH = (x, z) => { const c = window.scCore && window.scCore.craters; return c && c.count ? c.heightAt(x, z) : 0; };
+  function flatGround(x, z) {
     const d = net ? roadDist(x, z) : 0;
     if (d < ASPHALT + 0.015) return ASPHALT_HEIGHT;
     if (d <= 0.25) return SIDEWALK_HEIGHT;
@@ -1156,6 +1168,15 @@
     return onLot(x, z) ? LOT_HEIGHT : 0;
   }
   const baseY = (p) => (p.gy !== undefined ? p.gy : SIDEWALK_HEIGHT);
+  // a crater opened under someone (standing, lying): they fall to its side or bottom
+  function dropIntoCrater(p, dt) {
+    if (p.drop === undefined && !craterH(p.x, p.z)) return;
+    const g = groundAt(p.x, p.z), y = baseY(p);
+    if (p.drop === undefined) { if (y > g + 0.002) p.drop = 0; else { if (craterH(p.x, p.z)) p.gy = g; return; } }
+    p.drop -= GRAVITY * dt;
+    p.gy = Math.max(g, y + p.drop * dt);
+    if (p.gy <= g) p.drop = undefined;
+  }
 
   // the blood setting (core: 1, 2, 4, 8, 16× as much) and the room for drops it gets
   const bloodF = () => (window.scCore && window.scCore.blood ? window.scCore.blood() : 1);
@@ -1843,6 +1864,7 @@
       if (p.temp && p.state === 'inside') p.state = 'gone';                  // indoors: out of sight
       if (carsByTile && p.state !== 'inside' && p.state !== 'down' && p.state !== 'gone') hitByCar(p, carsByTile);
       if (p.state === 'inside' || p.state === 'gone') { for (const part of parts) part.setMatrixAt(i, hidden); continue; }
+      if (dt > 0 && core.craters && core.craters.count) dropIntoCrater(p, dt);
       m.makeRotationY(p.h);
       let y = p.stroll && p.stroll.y !== undefined ? p.stroll.y : baseY(p);   // (on a park's bridge: its deck; off the sidewalk: the ground there)
       const lie = p.state === 'down' ? p.fall : p.lie || 0;

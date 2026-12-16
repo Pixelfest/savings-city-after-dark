@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – drive a car (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.10
+// @version      1.11
 // @description  In walk mode, walk up to a car and press E: the driver runs off and you drive it (W/S gas and brake, A/D steer, Shift handbrake, Space the Tesla jump (a barrel roll on rocket thrusters, like the app's selected car), E to get out; the camera follows behind the car). Bump into other cars, run people over; buildings, trees, lamps and fountains stop you.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -54,6 +54,8 @@
   const ENGINE = 0.8;              // acceleration from standstill (less and less towards top speed: 0–80 in about 4 s)
   const BRAKE = 1.6;               // braking with S (80 → 0 in about 0.7 s)
   const HANDBRAKE = 2.5;           // Shift
+  const FALL_G = 6;                // gravity over a crater's edge (tiles/s², like the rubble)
+  const SLOPE_G = 1.5;             // what pulls the car down a crater's side or rim (the engine, 0.8, gets it up a gentle one)
   const JUMP_TIME = 1.2;           // the Tesla jump (Space): as long as the app's barrel roll…
   const JUMP_HEIGHT = 0.16;        // …this high (+ a little more while upside down)…
   const JUMP_ROLL_LIFT = 0.06;     // …so the roof doesn't scrape the road (the app's numbers)
@@ -106,7 +108,14 @@
     return best;
   }
   let lotY = 0, lotAt = 0;
+  // a crater (core): its ground, roads and all gone
+  const craters = () => { const c = window.scCore && window.scCore.craters; return c && c.count ? c : null; };
   function groundAt(x, z, now) {
+    const cr = craters(), dip = cr ? cr.heightAt(x, z) : 0;
+    if (dip < 0) return dip + 0.002;
+    return dip + flatGround(x, z, now);
+  }
+  function flatGround(x, z, now) {
     const d = roadDistance(x, z);
     if (d < 0.16) return 0.04;                                     // asphalt
     if (d < 0.25) return 0.036;                                    // sidewalk
@@ -300,7 +309,7 @@
     const space = down('Space');
     if (space && !c.space && c.jump < 0) { c.jump = 0; jumpSound(); }
     c.space = space;
-    const air = c.jump >= 0;                                       // wheels off the ground: no grip
+    const air = c.jump >= 0 || !!c.vy;                             // wheels off the ground: no grip
     const gas = !air && down('KeyW', 'ArrowUp'), brake = !air && down('KeyS', 'ArrowDown'), hand = !air && down('ShiftLeft', 'ShiftRight');
     const steerIn = air ? 0 : (down('KeyD', 'ArrowRight') ? 1 : 0) - (down('KeyA', 'ArrowLeft') ? 1 : 0);
     // pedals
@@ -349,14 +358,24 @@
       if (o.traffic && o.traffic.parked !== Infinity) { o.traffic.parked = Math.max(o.traffic.parked || 0, BUMP_HOLD); o.traffic.speed = 0; }
     }
     if (!air) runOver(c);
-    // height, body motion
-    c.y += (groundAt(c.x, c.z, now) - c.y) * Math.min(1, dt * 12);
-    c.pitch += (Math.max(-0.06, Math.min(0.06, -c.accel * 0.012)) - c.pitch) * Math.min(1, dt * 8);
+    // height, body motion: over a crater's edge the car falls; on its sides it tilts and rolls downhill
+    const gy = groundAt(c.x, c.z, now), cr = craters();
+    if (gy < c.y - 0.03 || c.vy) {
+      c.vy = (c.vy || 0) - FALL_G * dt; c.y += c.vy * dt;
+      if (c.y <= gy) { const hit = -c.vy; c.y = gy; c.vy = 0; if (hit > 0.3) { shake = Math.min(1, shake + hit * 0.4); thud(Math.min(1, hit / 3)); } }
+    } else c.y += (gy - c.y) * Math.min(1, dt * 12);
+    let slopeF = 0, slopeS = 0;
+    if (cr && !c.vy) {
+      const [gx, gz] = cr.slopeAt(c.x, c.z), f = fwd(c.h), sd = side(c.h);
+      slopeF = gx * f[0] + gz * f[1]; slopeS = gx * sd[0] + gz * sd[1];
+      c.v -= SLOPE_G * slopeF / (1 + slopeF * slopeF) * dt;
+    }
+    c.pitch += (Math.atan(slopeF) + Math.max(-0.06, Math.min(0.06, -c.accel * 0.012)) - c.pitch) * Math.min(1, dt * 8);
     const lateral = c.v * c.v * Math.tan(c.steer) / WHEELBASE;
-    c.roll += (Math.max(-0.05, Math.min(0.05, lateral * 0.006)) - c.roll) * Math.min(1, dt * 6);
+    c.roll += (-Math.atan(slopeS) + Math.max(-0.05, Math.min(0.05, lateral * 0.006)) - c.roll) * Math.min(1, dt * 6);
     // the jump: up and down on a sine, one full roll around the car's length (the app's barrel roll)
     let lift = 0, spin = 0;
-    if (air) {
+    if (c.jump >= 0) {
       c.jump += dt;
       const u = Math.min(1, c.jump / JUMP_TIME);
       spin = 2 * Math.PI * u;

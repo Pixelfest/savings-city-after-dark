@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Savings City – nuke
 // @namespace    savings-city-tweaks
-// @version      4.4
-// @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
+// @version      4.5
+// @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, a crater that swallows what stood there and the cars that drive into it, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
 // @grant        none
@@ -77,6 +77,9 @@
   const BURST_FLASH = 1.5;         // light shafts (graphics script): extra strength right at the flash
   const FLASH_SECONDS = 0.6;       // white flash: short, so it doesn't hide the destruction
   const LIGHT_BOOST = 3.5;         // how much brighter the scene gets for a moment (was 7)
+  const CRATER_PER_KT = 1.6;       // crater radius in tiles for 1 kt (≈ 32 m: a burst on the ground); scales with the cube root
+  const CRATER_DEPTH = 0.4;        // crater depth as a share of its radius
+  const CRATER_MIN = 0.05;         // smaller craters are left out
   const FOUNDATION_HEIGHT = 0.03;  // things lower than this survive even at ground zero
   const MAX_DEBRIS = 1500;        // pieces of rubble (instanced cubes; each moves every frame until it lies still) – × the detail setting's factor
   const BLAST_SPEED = 22;          // how hard chunks and rubble are flung outward near the centre, for 15 kt (scales with the yield; was 10)
@@ -283,7 +286,7 @@
     let debrisChance = 1;
 
     function eligible(o) {
-      if (mine(o) || o.isInstancedMesh || o.isSkinnedMesh || o.userData.scSolid || o.userData.scPuff) return false;
+      if (mine(o) || o.isInstancedMesh || o.isSkinnedMesh || o.userData.scSolid || o.userData.scPuff || o.userData.scTerrain) return false;
       if (!(o.isMesh || o.isPoints) || !o.geometry || !o.geometry.attributes.position) return false;
       const ms = Array.isArray(o.material) ? o.material : [o.material];
       if (o.isMesh && ms.some((m) => m && m.isShaderMaterial)) return false;
@@ -337,8 +340,11 @@
         const dark = scorch(d);
         changed = true;
         if (job.solid && job.solid[k]) continue;                  // part of a solid building: handled as chunks
+        const gone = d < nuke.hole;                                 // in the crater: nothing is left
         if (job.triMode) {
           const i = k * 3;
+          if (gone) { if (!job.inv) job.inv = job.o.matrixWorld.clone().invert(); const w = new K.V3(nuke.cx, -1000, nuke.cz).applyMatrix4(job.inv); for (let v = i; v < i + 3; v++) pos.setXYZ(v, w.x, w.y, w.z); continue; }
+          if (d < nuke.hole + 4) bury(job, i);                       // a big triangle (a lot) reaching into the crater: its corners in it go under
           keep = Math.min(keep, ruinUnder((job.wx(i) + job.wx(i + 1) + job.wx(i + 2)) / 3, (job.wz(i) + job.wz(i + 1) + job.wz(i + 2)) / 3));
           const y0 = job.wy(i), y1 = job.wy(i + 1), y2 = job.wy(i + 2), cy = (y0 + y1 + y2) / 3;
           const lo = Math.min(y0, y1, y2), hi = Math.max(y0, y1, y2);
@@ -362,6 +368,7 @@
         } else {
           // indexed meshes and point clouds: squash vertices down to what may still stand
           keep = Math.min(keep, ruinUnder(job.wx(k), job.wz(k)));
+          if (gone) keep = -1000;
           const y = job.wy(k);
           if (y > keep) {
             if (job.o.isPoints) pos.setY(k, pos.getY(k) - 1000);           // lights in blown-away trees: gone
@@ -378,6 +385,17 @@
         pos.needsUpdate = true;
         if (col) col.needsUpdate = true;
         job.g.boundingSphere = null;
+      }
+    }
+
+    // corners of a triangle that lie in the crater sink under its surface (the bowl hides them)
+    function bury(job, i) {
+      for (let v = i; v < i + 3; v++) {
+        const x = job.wx(v), z = job.wz(v);
+        if (Math.hypot(x - nuke.cx, z - nuke.cz) >= nuke.hole) continue;
+        if (!job.inv) job.inv = job.o.matrixWorld.clone().invert();
+        const w = new K.V3(x, groundY(x, z) - 0.05, z).applyMatrix4(job.inv);
+        job.pos.setXYZ(v, w.x, w.y, w.z);
       }
     }
 
@@ -753,6 +771,7 @@
       debris.instanceColor.needsUpdate = true;
     }
 
+    const groundY = (x, z) => { const c = window.scCore; return c && c.craters ? c.craters.heightAt(x, z) : 0; };
     const tmpM = () => ({ m: new K.M4(), q: new K.Q(), e: new (scene.rotation.constructor)(), v: new K.V3(), s: new K.V3() });
     let T = null;
     function stepDebris(dt) {
@@ -764,10 +783,12 @@
         D.v[j + 1] -= 6 * dt;                                       // gravity
         D.p[j] += D.v[j] * dt; D.p[j + 1] += D.v[j + 1] * dt; D.p[j + 2] += D.v[j + 2] * dt;
         D.r[j] += D.w[j] * dt; D.r[j + 1] += D.w[j + 1] * dt; D.r[j + 2] += D.w[j + 2] * dt;
-        if (D.p[j + 1] < s / 2) {                                   // hits the ground: bounce a little, slide, stop
-          D.p[j + 1] = s / 2;
+        const gy = nuke.crater ? groundY(D.p[j], D.p[j + 2]) : 0;
+        if (D.p[j + 1] < gy + s / 2) {                              // hits the ground: bounce a little, slide, stop
+          D.p[j + 1] = gy + s / 2;
           D.v[j] *= 0.45; D.v[j + 2] *= 0.45; D.v[j + 1] = Math.abs(D.v[j + 1]) * 0.2;
           for (let a = 0; a < 3; a++) D.w[j + a] *= 0.4;
+          if (gy) { const sl = window.scCore.craters.slopeAt(D.p[j], D.p[j + 2]); D.v[j] -= sl[0] * 6 * dt * 3; D.v[j + 2] -= sl[1] * 6 * dt * 3; }   // down the crater's side
           if (Math.hypot(D.v[j], D.v[j + 1], D.v[j + 2]) < 0.05) D.rest[k] = 1;
         }
         T.e.set(D.r[j], D.r[j + 1], D.r[j + 2]);
@@ -926,6 +947,7 @@
         car.parked = Infinity; car.speed = 0;
         if (!carsDone.has(car)) {
           carsDone.add(car);
+          if (d <= nuke.total) car.scVaporized = true;                // (nothing left to fall into a crater)
           const first = !car.scNuked; car.scNuked = true;            // already a wreck from an earlier bomb: nobody left to kill
           if (first) window.dispatchEvent(new CustomEvent('sc:car-exploded', { detail: { x: car.x, z: car.z, cause: 'nuke' } }));
           if (first && !car.scAbandoned) for (let n = 1 + (Math.random() < 0.5 ? 1 : 0); n > 0; n--) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x: car.x, z: car.z, cause: 'nuke', who: 'occupant' } }));
@@ -938,7 +960,7 @@
         }
         if (!maintain) return;
         const proxy = proxies.get(i);
-        if (d <= nuke.total) { if (proxy) proxy.scale.setScalar(0.0001); }      // vaporised
+        if (d <= nuke.total) { car.scVaporized = true; if (proxy) proxy.scale.setScalar(0.0001); }      // vaporised
         else for (const b of batches) {                                       // burnt out
           const slot = b.userData.cars.indexOf(i);
           if (slot >= 0) { b.setColorAt(slot, new K.Color('#24201e')); b.instanceColor.needsUpdate = true; }
@@ -1030,8 +1052,20 @@
       flashEl.style.cssText = 'position:fixed;inset:0;background:#fffdf4;pointer-events:none;z-index:10000;opacity:1';
       document.body.appendChild(flashEl);
       try { showSolids(); } catch (e) { console.warn('[nuke] swap to solid buildings failed', e); }
+      try { makeCrater(); } catch (e) { console.warn('[nuke] crater', e); }
       boom();
       requestAnimationFrame(loop);
+    }
+
+    // The bomb went off on the ground: a crater where it stood. Whatever lies there drops into it
+    // (the buildings script and the residents listen to 'sc:ground-changed'); the scorch mark gets the hole too.
+    function makeCrater() {
+      const cr = window.scCore && window.scCore.craters;
+      if (!cr || nuke.crater < CRATER_MIN) return;
+      nuke.craterInfo = cr.add({ x: nuke.cx, z: nuke.cz, r: nuke.crater, depth: nuke.crater * CRATER_DEPTH });
+      if (!nuke.craterInfo) return;
+      nuke.hole = nuke.crater;
+      cr.cut(disc.material);
     }
 
     let last = 0, lastScan = 0;
@@ -1144,7 +1178,7 @@
     const kt = Math.max(1e-6, tons / 1000), k3 = Math.cbrt(kt);
     const total = TOTAL_PER_KT * k3, edge = EDGE_PER_KT * k3;
     return {
-      yield: tons, total, edge,
+      yield: tons, total, edge, crater: CRATER_PER_KT * k3,
       wave: Math.min(16, Math.max(0.8, edge / WAVE_TILES_PER_SECOND)),                // seconds for the wave to reach the edge
       speed: Math.min(60, Math.max(4, BLAST_SPEED * Math.sqrt(total / (TOTAL_PER_KT * Math.cbrt(15))))),
       H: Math.min(CLOUD_MAX, Math.max(2.4, CLOUD_PER_KT * Math.pow(kt, 0.25))),             // mushroom cloud height
@@ -1195,6 +1229,7 @@
         <div class="fx">
           <span>Alles plat binnen</span><b class="r-total"></b>
           <span>Schade tot</span><b class="r-edge"></b>
+          <span>Krater</span><b class="r-crater"></b>
           <span>Paddenstoelwolk</span><b class="r-cloud"></b>
           <span>Drukgolf</span><b class="r-wave"></b>
         </div>
@@ -1211,6 +1246,7 @@
       const fx = effects(tons);
       popup.querySelector('.r-total').textContent = fmtM(fx.total);
       popup.querySelector('.r-edge').textContent = fmtM(fx.edge);
+      popup.querySelector('.r-crater').textContent = fx.crater >= CRATER_MIN ? fmtM(fx.crater * 2) + ' breed, ' + fmtM(fx.crater * CRATER_DEPTH) + ' diep' : 'geen';
       popup.querySelector('.r-cloud').textContent = fmtM(fx.H) + ' hoog';
       popup.querySelector('.r-wave').textContent = fx.wave.toFixed(1).replace('.', ',') + ' s tot de rand';
     };
