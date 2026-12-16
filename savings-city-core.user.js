@@ -1698,7 +1698,9 @@
 
   // Traffic cars that drive into a hole leave the road: an own mesh (the car's batch geometry and
   // material) takes the car's place; it rolls over the edge, falls, slides down the bowl and stops
-  // at the bottom. A hard landing kills whoever is in it.
+  // at the bottom. A hard landing kills whoever is in it. Other scripts' vehicles (police, ambulances,
+  // fire engines) are handed over the same way with fall(mesh, { x, y, z, h, v, hard }): the script
+  // stops moving that mesh; hard(x, z) runs once at a hard landing (the default kills 1–2 occupants).
   const fallers = [];
   const CRATER_FALLERS = 60;       // cars lying in craters at most (the oldest stays put, new ones are not taken)
   let craterTick = 0, carObjs = null;
@@ -1724,10 +1726,20 @@
     scene.add(mesh);
     proxy.scale.setScalar(0.0001);
     const v = car.parked !== undefined ? 0 : Math.max(0, car.speed || 0);
-    const f = { mesh, src: car, x: e[12], y: e[13], z: e[14], h: car.heading, vx: Math.cos(car.heading) * v, vz: Math.sin(car.heading) * v, vy: 0, pitch: 0, roll: 0, rest: false, hard: false, air: 0 };
+    const empty = car.scAbandoned || car.scNuked;
+    fall(mesh, { x: e[12], y: e[13], z: e[14], h: car.heading, v, hard: empty ? () => {} : undefined });
     car.scTaken = true; car.scFallen = true;
     Object.assign(car, { from: '100000,100000', to: '100000,100001', s: 0, lane: 1, prev: undefined, next: undefined, route: undefined, dest: undefined, side: undefined, parked: Infinity, speed: 0, passing: false, x: 100000, z: 100000 });
+  }
+  const killOccupants = (x, z) => { for (let n = 1 + (Math.random() < 0.5 ? 1 : 0); n > 0; n--) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x, z, cause: 'fall', who: 'occupant' } })); };
+  function fall(mesh, o) {
+    if (!mesh || fallers.length >= CRATER_FALLERS) return null;
+    if (!mesh.parent && scene) scene.add(mesh);
+    mesh.rotation.order = 'YXZ';
+    const v = o.v || 0;
+    const f = { mesh, x: o.x, y: o.y ?? 0.04, z: o.z, h: o.h || 0, vx: Math.cos(o.h || 0) * v, vz: Math.sin(o.h || 0) * v, vy: 0, pitch: 0, roll: 0, rest: false, hard: false, air: 0, onHard: o.hard || killOccupants };
     fallers.push(f);
+    return f;
   }
   function stepFaller(f, dt) {
     const fx = Math.cos(f.h), fz = Math.sin(f.h), sx = -fz, sz = fx;
@@ -1742,7 +1754,7 @@
       f.y = ground; f.vy = hit > 0.6 ? hit * 0.15 : 0;
       if (hit > 1.2 && !f.hard) {
         f.hard = true;
-        if (!f.src.scAbandoned && !f.src.scNuked) for (let n = 1 + (Math.random() < 0.5 ? 1 : 0); n > 0; n--) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x: f.x, z: f.z, cause: 'fall', who: 'occupant' } }));
+        try { f.onHard(f.x, f.z); } catch (e) { console.warn('[core] crater landing', e); }
         for (let n = 0; n < 4; n++) puff(f.x, f.y + 0.03, f.z, { vx: (Math.random() - 0.5) * 0.6, vy: 0.1, vz: (Math.random() - 0.5) * 0.6, size: 0.12, life: 2.5, color: '#7a6a58' });
       }
       const [gx, gz] = craterSlope(f.x, f.z), s = gx * fx + gz * fz, sr = gx * sx + gz * sz;
@@ -1785,7 +1797,7 @@
     if (dt) for (const f of fallers) if (!f.rest) stepFaller(f, dt);
   });
   const craters = {
-    add: addCrater, cut: cutMaterial, heightAt: craterHeight, slopeAt: craterSlope, at: craterAt,
+    add: addCrater, cut: cutMaterial, fall, heightAt: craterHeight, slopeAt: craterSlope, at: craterAt,
     list: () => craterList.slice(), fallers: () => fallers.slice(), get count() { return craterList.length; },
   };
 

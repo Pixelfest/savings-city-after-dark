@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – services
 // @namespace    savings-city-tweaks
-// @version      1.1
+// @version      1.2
 // @description  Life around the public buildings: cars come and go at the petrol stations and car parks, people walk in and out. Ambulances, fire engines, a police patrol and a refuse lorry drive round the city; wound someone and an ambulance comes with its siren on and takes them away; now and then a hearse fetches the dead.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -266,6 +266,16 @@
     const i = vehicles.indexOf(v); if (i >= 0) vehicles.splice(i, 1);
     if (v.mesh) v.mesh.removeFromParent();
     v.gone = true;
+    freeSpot(v);
+  }
+  // into a crater (core): the core takes the mesh and lets it fall; for us the vehicle is gone
+  function fallIn(v, cr) {
+    for (const l of (v.mesh && v.mesh.userData.lights) || []) l.visible = false;
+    const crew = v.dead || v.wreck ? 0 : 1 + (v.role === 'fire' || v.role === 'ambulance' ? 1 : 0);
+    cr.fall(v.mesh, { x: v.x, y: ROAD_Y - 0.002, z: v.z, h: v.h, v: v.speed, hard: (x, z) => { for (let n = 0; n < crew; n++) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x, z, cause: 'fall', who: 'occupant' } })); } });
+    offCall(v);
+    const i = vehicles.indexOf(v); if (i >= 0) vehicles.splice(i, 1);
+    v.gone = true; v.tasks.length = 0; v.siren = false; v.flash = false;
     freeSpot(v);
   }
   function place(v) {
@@ -923,7 +933,8 @@
       for (let i = walkers.length - 1; i >= 0; i--) if (!res || !res.visiting || res.visiting(walkers[i]) !== 'walking') walkers.splice(i, 1);
       if (walkers.length < WALKERS) try { spawnWalker(); } catch (e) { console.warn('[services] walker', e); }
     }
-    for (const v of [...vehicles]) { stepVehicle(v, dt, t); stepSpray(v, dt); }
+    const cr = c.craters && c.craters.count ? c.craters : null;
+    for (const v of [...vehicles]) { if (cr && cr.at(v.x, v.z)) { fallIn(v, cr); continue; } stepVehicle(v, dt, t); stepSpray(v, dt); }
     holdTraffic();
     stepSirens();
   }

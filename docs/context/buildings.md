@@ -141,7 +141,7 @@ A collapse leaves walls and core standing to a jagged height (`stumpOf`, up to `
 
 - `scCore.craters`: `add({ x, z, r, depth })`, `heightAt(x, z)` (below 0 in the bowl, above it on
   the rim, 0 elsewhere), `slopeAt`, `at(x, z, margin)` (the crater whose hole it is in), `cut(material)`,
-  `list()`, `fallers()`. Bowl `1 − u^2.5` (u = distance ÷ r), rim crest at `CRATER_CREST`, gone at
+  `fall(mesh, …)`, `list()`, `fallers()`. Bowl `1 − u^2.5` (u = distance ÷ r), rim crest at `CRATER_CREST`, gone at
   `CRATER_LIP` radii. Everything that puts things on the ground reads `heightAt`: buildings'
   `groundOf(fr)` (pieces also slide down a slope > 0.2), the nuke's rubble cubes, residents'
   `groundAt` (in a hole nothing else counts), walk mode's `sink` (eye height above the bowl; every
@@ -159,7 +159,10 @@ A collapse leaves walls and core standing to a jagged height (`stumpOf`, up to `
 - **Cars:** a traffic car whose centre is in a hole is taken (cryo's way: own mesh from its batch,
   proxy shrunk, the traffic car parked off the map), rolls on its wheels down the side and lies at
   the bottom (`stepFaller`); a hard landing kills its occupants (`sc:kill` cause `fall`). Cars the nuke
-  vaporised carry `car.scVaporized` and are never taken.
+  vaporised carry `car.scVaporized` and are never taken. Cops' own cars and the services' vehicles
+  are handed over with `fall(mesh, { x, y, z, h, v, hard })` the moment they are in a hole: the
+  script drops them from its own lists (cops: `scFallen`, a traffic police car the core took is no
+  unit any more) and `hard(x, z)` kills whoever is still inside.
 - `sc:ground-changed`: buildings drops every still or resting piece within its r; residents make
   the crater a zone to stay out of for good, and lying figures fall onto the slope (`dropIntoCrater`).
 - The nuke: radius `CRATER_PER_KT` × ∛kt, depth `CRATER_DEPTH` × r, none under `CRATER_MIN`; made

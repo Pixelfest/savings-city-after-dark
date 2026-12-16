@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.24
+// @version      1.25
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -421,13 +421,30 @@
     for (const h of looseHeads) h.m.removeFromParent();
     looseHeads.length = 0;
     for (const c of cars) {
-      if (c.car.own) { c.mesh.removeFromParent(); continue; }
+      if (c.car.own) { if (!c.car.scFallen) c.mesh.removeFromParent(); continue; }
       if (!c.car.scBurst && !c.car.scFlat && c.car.parked === Infinity && !wrecked(c.car)) { c.car.parked = c.saved.parked; c.car.speed = c.saved.speed; c.car.scAbandoned = false; }
     }
     cars.length = 0;
     siren(null);
   }
   const wrecked = (car) => car.scWrecked;
+  // A crater (core): our own car in it is handed to the core and falls in (officers still inside die
+  // at a hard landing); a traffic police car the core took (scFallen) is no unit of ours any more.
+  function fallIntoCraters() {
+    const cr = window.scCore && window.scCore.craters;
+    if (!cr || !cr.count) return;
+    for (let i = cars.length - 1; i >= 0; i--) {
+      const c = cars[i], car = c.car;
+      if (car.scFallen) { if (!c.cops.length) cars.splice(i, 1); continue; }
+      if (!car.own || car.wreck || !cr.at(car.x, car.z)) continue;
+      for (const l of c.mesh.userData.lights || []) l.visible = false;
+      const crew = c.cops.length ? 0 : COPS_PER_CAR;
+      cr.fall(c.mesh, { x: car.x, y: c.mesh.userData.y, z: car.z, h: car.heading, v: c.driving ? c.speed : 0, hard: (x, z) => { for (let n = 0; n < crew; n++) window.dispatchEvent(new CustomEvent('sc:kill', { detail: { x, z, cause: 'fall', who: 'cop' } })); } });
+      car.wreck = true; car.scFallen = true; c.driving = false; c.done = true; c.exitAt = Infinity;
+      if (!c.cops.length) cars.splice(i, 1);
+      if (!cars.some((o) => o.driving)) siren(null);
+    }
+  }
   window.addEventListener('sc:car-exploded', (e) => { for (const c of cars) if (Math.hypot(c.car.x - e.detail.x, c.car.z - e.detail.z) < 0.02) c.car.scWrecked = true; });
 
   // ---------- officers ----------
@@ -438,6 +455,7 @@
     stepOwnCars(dt, now);
     stepBurning(dt, now);
     burningPeopleNear(now);
+    fallIntoCraters();
     for (const c of cars) if (!c.cops.length && now >= c.exitAt && !c.car.scWrecked && !c.car.wreck) getOut(c);
     for (const cop of cops) {
       if (cop.state === 'frozen') continue;                         // an ice statue (cryo gun): stands as it is
