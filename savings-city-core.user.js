@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – core
 // @namespace    savings-city-tweaks
-// @version      1.17
+// @version      1.18
 // @description  Shared base for the Savings City scripts: the app's scene and renderer, three.js classes, city data, traffic, sound, one frame loop, dust and the damage bus, the settings popup and the disasters menu. Install it first; other scripts build on it.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -116,9 +116,11 @@
     };
     if (renderer === r) for (const fn of rendererFns) { try { fn(r); } catch (e) { console.warn('[core] renderer', e); } }
     r.render = function (s, c) {
-      // the app's camera: the view's own once it's found (the app also draws the scene with other
-      // orthographic cameras, e.g. the night map's top-down pass of what blocks the lamps' light)
-      if (s && s.isScene && c && c.isOrthographicCamera && (!scene || s === scene)) { scene = s; camera = view && view.camera && view.camera.isOrthographicCamera ? view.camera : c; }
+      // the app's camera: the view's own once it's found, orthographic or (camera script) perspective
+      // (the app also draws the scene with other orthographic cameras, e.g. the night map's top-down
+      // pass of what blocks the lamps' light)
+      const vc = view && view.camera;
+      if (s && s.isScene && c && (vc ? c === vc : c.isOrthographicCamera) && (!scene || s === scene)) { scene = s; camera = c; }
       if (s && s === scene) { try { shaderFind(s); } catch (e) { console.warn('[core] shaders', e); } }
       for (const fn of renderFns) {
         let done = false;
@@ -846,7 +848,7 @@
        ['Nevel (zonnestralen)', ['hazeTop', 'hazeThick', 'hazeDim', 'hazeGlow', 'hazeColor', 'hazeTint', 'hazeWind']]],
     ]],
     ['Overig', [
-      [['Scherm', ['hideAppUi', 'stadstour']],
+      [['Scherm', ['projection', 'hideAppUi', 'stadstour']],
        ['Stad', ['residents', 'cops', 'carTopSpeed']]],
       [['Vernielen', ['detail', 'buildingModel', 'hitsToCollapse', 'blood']]],
     ]],

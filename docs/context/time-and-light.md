@@ -149,7 +149,7 @@
     masked by how much sun the spot gets (`directDiffuse / (diffuse · sunColour / π)`, so shadowed
     spots don't glint). Night windows (facade): the app's lit-window hash undone and redone per
     pane with on/off over `NIGHT_CYCLE` s, colour temperature, curtains and TV flicker.
-  - Tilt-shift: in the post chain's output pass (orthographic camera only), a 16-tap disc blur
+  - Tilt-shift: in the post chain's output pass (from above only: not at eye level, see graphics' `eyeLevel`), a 16-tap disc blur
     growing outside a sharp band of `TILT_BAND` around the middle, plus `TILT_SATURATE`.
   - Sharp shadows: shadow map 4096 (`SHARP_MAP`), and in walk mode the shadow camera narrowed to
     `SHARP_RADIUS` around the eye; back to the app's 2048 when off.

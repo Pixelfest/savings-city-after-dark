@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – graphics
 // @namespace    savings-city-tweaks
-// @version      1.18
+// @version      1.19
 // @description  Graphics settings in the settings popup (needs the core): winter on/off, day and night or always day/night, shadows, explosions that light up the city and cast shadows, ambient occlusion, outlines, light shafts and their haze, lens effects, window reflections, window relief, rooms behind the windows and bigger pixels.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -178,6 +178,8 @@
   const SKY_ZENITH = '#7fb2e0', SKY_NIGHT_HORIZON = '#1c2540', SKY_NIGHT_ZENITH = '#060912';   // the horizon by day is the fog colour
 
   const whenCore = (fn) => (window.scCore ? fn(window.scCore) : (window.scCoreWaiting = window.scCoreWaiting || []).push(fn));
+  // eye level (walk mode) – not the camera script's perspective overview
+  const eyeLevel = (c) => !!(c && c.isPerspectiveCamera) && !(window.scCore && window.scCore.view && window.scCore.view() && window.scCore.view().camera === c);
 
   // ---------- winter and day/night: URL parameters the app's clock reads ----------
   function applyClock(S) {
@@ -624,12 +626,12 @@
       const burst = shafts > 0 ? strongestBurst() : null;
       if (burst && lens > 0) kick = Math.max(kick, Math.min(1, (burst.strength - 0.6) * BURST_KICK));   // the flash, not the glow after it
       const aoOn = S.get('ao') && !night;
-      U.radius.value = c.isPerspectiveCamera ? AO_RADIUS_WALK : AO_RADIUS;
+      U.radius.value = eyeLevel(c) ? AO_RADIUS_WALK : AO_RADIUS;
       const edgeOn = S.get('outlines');
       const sunOn = shafts === 2 && !night && L && L.castShadow && r.shadowMap.enabled && L.shadow && L.shadow.map
         && L.shadow.map.depthTexture && L.intensity > 0.05;
       const always = lens === 2 ? 1 : 0, kicked = lens > 0 ? kick : 0;
-      const tiltPx = c.isPerspectiveCamera ? 0 : TILT_BLUR[S.get('tiltShift')] || 0;   // from above only
+      const tiltPx = eyeLevel(c) ? 0 : TILT_BLUR[S.get('tiltShift')] || 0;   // from above only
       if (!aoOn && !edgeOn && !sunOn && !burst && !always && kicked < 0.01 && !tiltPx) return false;
       if (!quad && !setup(core)) return false;
       try {
@@ -1388,7 +1390,7 @@
         L.shadow.mapSize.set(want, want);
         if (L.shadow.map) { L.shadow.map.dispose(); L.shadow.map = null; }
       }
-      if (!on || !c.isPerspectiveCamera || !(L.intensity > 0)) return;
+      if (!on || !eyeLevel(c) || !(L.intensity > 0)) return;
       const e = c.matrixWorld.elements;
       let fx = -e[8], fz = -e[10]; const fl = Math.hypot(fx, fz) || 1; fx /= fl; fz /= fl;
       const cx = e[12] + fx * SHARP_RADIUS * 0.5, cz = e[14] + fz * SHARP_RADIUS * 0.5;
@@ -1431,7 +1433,7 @@
         // where the probe is: at the eye in walk mode; from above, at street level under the middle of the view
         const e = c.matrixWorld.elements;
         let x = e[12], y = e[13], z = e[14];
-        if (!c.isPerspectiveCamera) {
+        if (!eyeLevel(c)) {
           const fx = -e[8], fy = -e[9], fz = -e[10];
           if (fy < -0.05) { const t = (REFL_HEIGHT - y) / fy; x += fx * t; z += fz * t; }
           y = REFL_HEIGHT;
@@ -1482,7 +1484,7 @@
         U.scReflAvg.value = avgRT && !avgFresh ? avgRT.texture : null;
         U.scAvgOn.value = U.scReflAvg.value ? 1 : 0;
         U.scReflPos.value[0] = x; U.scReflPos.value[1] = Math.max(0.05, y); U.scReflPos.value[2] = z;
-        measureBox(x, Math.max(0.05, y), z, c.isPerspectiveCamera);
+        measureBox(x, Math.max(0.05, y), z, eyeLevel(c));
       } catch (err) {
         failed = true; U.scReflOn.value = 0; U.scReflMap.value = null;
         console.warn('[graphics] reflections off:', err);

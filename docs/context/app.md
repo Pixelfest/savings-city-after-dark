@@ -65,6 +65,12 @@ things by their shape/strings.
   `view.callbacks` again on every render. **Don't swallow only the pointerup** (the nuke did before
   4.0): `view.down` stays, the map then follows the mouse with no button held. To stop a click from
   selecting, set `view.down.dragging = true` and let the pointerup through.
+- **The view's camera:** `updateCamera()` puts `view.camera` 150 from `view.target` along `az` and
+  `elevation` (far 400), height of view `16 / zoom`, and sets the fog for that distance (`placeHaze`,
+  also called from `updateDaylight`). Its frame step springs `az` to `π/4 + azIndex·π/2` and
+  `elevation` to its default unless `view.down.orbit` (Ctrl + left drag); zoom limits are module
+  constants (0.2 … 4, 18 driving), clamped in `zoomBy`, `zoomLimit()`, the zoom keys (`zoomKeys`), the
+  tour and `focusProject`. Every picking and screen position goes through `view.camera` (any type).
 - **Hiding the app's menus** (setting `hideAppUi`): CSS hides `.hz-tl`, `.hz-bc` and
   `.info-card`; `view.callbacks` is made a getter/setter that wraps every new object so
   `onSelect(id)` with an id is dropped; the hover label (`view.tooltip`, a `.city-tooltip` in
