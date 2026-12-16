@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – nuke
 // @namespace    savings-city-tweaks
-// @version      4.5
+// @version      4.6
 // @description  ☢ in the disasters menu: pick a yield and a target, after a 10 second countdown a nuclear bomb goes off. Flash, shockwave, buildings blown to pieces, a crater that swallows what stood there and the cars that drive into it, mushroom cloud, camera shake. As many bombs as you like. Only in your browser – reload to rebuild.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -771,6 +771,15 @@
       debris.instanceColor.needsUpdate = true;
     }
 
+    // a crater dug later (another bomb) under rubble cubes that lie still: they fall in again
+    function onGround(e) {
+      const g = e.detail; if (!debris || !g || !(g.r > 0)) return;
+      for (let k = 0; k < dN; k++) {
+        const j = k * 3;
+        if (D.rest[k] && Math.hypot(D.p[j] - g.x, D.p[j + 2] - g.z) < g.r) { D.rest[k] = 0; D.v[j] = D.v[j + 1] = D.v[j + 2] = 0; D.w[j] = D.w[j + 1] = D.w[j + 2] = 0; }
+      }
+    }
+    window.addEventListener('sc:ground-changed', onGround);
     const groundY = (x, z) => { const c = window.scCore; return c && c.craters ? c.craters.heightAt(x, z) : 0; };
     const tmpM = () => ({ m: new K.M4(), q: new K.Q(), e: new (scene.rotation.constructor)(), v: new K.V3(), s: new K.V3() });
     let T = null;
@@ -995,7 +1004,7 @@
         '· meshes', jobs.length, '· other pieces that will break', toBreak,
         '· building boxes', solid.boxes.length, '· chunk size', (solid.size || 0).toFixed(2), '· pieces', solid.pieces.length, '(' + (solid.verts / 3 | 0) + ' triangles)',
         solid.group ? '· floors and walls: ' + solid.group + ' storey(s) to a flying plate, ' + solid.plates + ' plates, ruins ' + ((solid.ruinVerts || 0) / 3 | 0) + ' triangles' : '');
-      window.scNukeDebug = { nuke, jobs, solid, debrisCount: () => dN };
+      window.scNukeDebug = { nuke, jobs, solid, debrisCount: () => dN, debris: () => D };
     }
 
     function prepareInBackground(done) {
@@ -1121,6 +1130,7 @@
     // a countdown that was stopped: nothing has changed yet, only the hidden pieces go
     function cancel() {
       aborted = true; onReady = null;
+      window.removeEventListener('sc:ground-changed', onGround);
       if (nukeRoot) nukeRoot.removeFromParent();
     }
     return {
