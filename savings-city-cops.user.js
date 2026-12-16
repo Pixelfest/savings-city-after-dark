@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Savings City – cops (walk mode)
 // @namespace    savings-city-tweaks
-// @version      1.25
+// @version      1.26
 // @description  Shoot in walk mode and nearby police cars stop: two officers get out and shoot back. You have 10 hearts; lose them all and you die. Hit? Hamburgers drop on the sidewalk: walk over one to fix a heart.
 // @match        https://your-savings-city-host.example/*
 // @run-at       document-start
@@ -451,6 +451,7 @@
   const alive = (c) => c.state === 'exit' || c.state === 'fight';
   function step(dt, now) {
     const w = W(), pl = w.player;
+    poseDt = dt;
     stepGore(dt);
     stepOwnCars(dt, now);
     stepBurning(dt, now);
@@ -581,9 +582,25 @@
     if (!w.blocked(cop.x + mx, cop.z)) cop.x += mx;
     if (!w.blocked(cop.x, cop.z + mz)) cop.z += mz;
   }
+  // the ground under an officer: the street, or a crater's side (core); a crater that opens under
+  // them (or its edge they walk over) drops them, and a hard landing kills
+  const FEET_Y = 0.038, FALL_G = 6, FALL_KILL = 2;               // tiles/s²; landing faster than FALL_KILL tiles/s is fatal
+  let poseDt = 0;
+  function feetY(cop) {
+    const cr = window.scCore && window.scCore.craters;
+    const g = cr && cr.count ? cr.heightAt(cop.x, cop.z) : 0, ground = g < 0 ? g : FEET_Y + g;
+    if (cop.gy === undefined || (ground >= cop.gy - 0.002 && !(cop.vy < 0))) { cop.gy = ground; cop.vy = 0; return ground; }
+    cop.vy = (cop.vy || 0) - FALL_G * poseDt;
+    cop.gy = Math.max(ground, cop.gy + cop.vy * poseDt);
+    if (cop.gy <= ground + 1e-6) {
+      if (-cop.vy > FALL_KILL && alive(cop)) kill(cop, { x: Math.cos(cop.h), z: Math.sin(cop.h) }, 'fall');
+      cop.vy = 0;
+    }
+    return cop.gy;
+  }
   function pose(cop) {
     const m = cop.mesh;
-    m.position.set(cop.x, 0.038, cop.z);
+    m.position.set(cop.x, feetY(cop), cop.z);
     const lie = cop.state === 'down' ? cop.fall : cop.lie || 0;
     if (lie > 0) {
       const t = performance.now(), shake = cop.state !== 'down' && cop.burn && cop.burn.phase === 'writhe';
@@ -889,7 +906,7 @@
           const ex = o.x - cop.x, ez = o.z - cop.z, b = 2 * (ex * d.x + ez * d.z), c = ex * ex + ez * ez - R * R, disc = b * b - 4 * a * c;
           if (disc < 0) continue;
           const t = (-b - Math.sqrt(disc)) / (2 * a), y = o.y + d.y * t;
-          const y0 = 0.038;
+          const y0 = cop.gy ?? FEET_Y;
           if (t > 0 && t < maxT && y >= y0 && y <= y0 + 0.134 && (!best || t < best.t)) best = { t, cop, head: y >= y0 + 0.103 };
         }
         return best;
@@ -994,7 +1011,7 @@
     console.warn(tag, e);
   }
   whenCore((c) => c.onFrame(frame));
-  window.scCops = { get hearts() { return hearts; }, get dead() { return dead; }, officers: () => cops.map((c) => ({ x: c.x, z: c.z, state: c.state, head: !!c.head, burning: !!c.burn })),
+  window.scCops = { get hearts() { return hearts; }, get dead() { return dead; }, officers: () => cops.map((c) => ({ x: c.x, z: c.z, y: c.gy, state: c.state, head: !!c.head, burning: !!c.burn })),
     cars: () => cars.map((c) => ({ own: !!c.car.own, driving: !!c.driving, x: c.car.x, z: c.car.z, wreck: !!c.car.wreck })), spawnCar: () => spawnCar(),
     hurt: (n) => hurt(n), skin: (i, cause) => skinOfficer(i, cause), freeze: (i) => freezeOfficer(i), placeAt: (x, z, h) => placeOfficer(x, z, h),
     // set officer i (as in officers()) on fire; the fire came from (fromX, fromZ)

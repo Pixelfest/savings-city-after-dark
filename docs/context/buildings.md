@@ -163,6 +163,8 @@ A collapse leaves walls and core standing to a jagged height (`stumpOf`, up to `
   are handed over with `fall(mesh, { x, y, z, h, v, hard })` the moment they are in a hole: the
   script drops them from its own lists (cops: `scFallen`, a traffic police car the core took is no
   unit any more) and `hard(x, z)` kills whoever is still inside.
+- Officers stand on `feetY(cop)`: the street, or the crater's side; a crater opening under them
+  drops them (`FALL_G`), landing faster than `FALL_KILL` kills (`sc:kill` cause `fall`).
 - `sc:ground-changed`: buildings drops every still or resting piece within its r, every bomb its
   resting rubble cubes; residents make the crater a zone to stay out of for good, and lying figures
   fall onto the slope (`dropIntoCrater`).
